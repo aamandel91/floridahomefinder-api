@@ -1,0 +1,1 @@
+{"version":3,"file":"favorites.d.ts","sourceRoot":"","sources":["../../src/validate/favorites.ts"],"names":[],"mappings":"AAAA,OAAO,GAAG,MAAM,KAAK,CAAA;AACrB,OAAO,EAAE,kBAAkB,EAAE,MAAM,mCAAmC,CAAA;AAEtE,eAAO,MAAM,qBAAqB,sCAGhC,CAAA;AACF,MAAM,WAAW,kBAAkB;IACjC,UAAU,EAAE,MAAM,CAAA;IAClB,QAAQ,EAAE,MAAM,CAAA;CACjB;AACD,eAAO,MAAM,qBAAqB,sCAIhC,CAAA"}

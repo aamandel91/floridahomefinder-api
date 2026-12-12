@@ -1,0 +1,1 @@
+{"version":3,"file":"selectScheduleParams.d.ts","sourceRoot":"","sources":["../../../../src/services/eventsCollection/selectors/selectScheduleParams.ts"],"names":[],"mappings":"AAGA,OAAO,2BAA2B,EAAE,EAClC,kCAAkC,EACnC,MAAM,kCAAkC,CAAA;AAEzC,MAAM,CAAC,OAAO,OAAO,oBAAqB,SAAQ,2BAA2B;IAC3E,MAAM,EAAE,kCAAkC,CA8BzC;CACF"}

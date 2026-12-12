@@ -1,0 +1,1 @@
+{"version":3,"file":"clubPathFilters.d.ts","sourceRoot":"","sources":["../../src/lib/clubPathFilters.ts"],"names":[],"mappings":"AAcA,eAAO,MAAM,uBAAuB,UAA4B,CAAA;AAEhE,wBAAgB,mBAAmB,IAAI,MAAM,EAAE,CAG9C;AAED,wBAAgB,yBAAyB,CAAC,KAAK,EAAE;IAC/C,UAAU,CAAC,EAAE,MAAM,CAAA;IACnB,WAAW,CAAC,EAAE,MAAM,CAAA;CACrB,GAAG,MAAM,CAAC,MAAM,EAAE,OAAO,CAAC,CAc1B"}

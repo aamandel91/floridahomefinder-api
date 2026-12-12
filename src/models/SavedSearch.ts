@@ -1,0 +1,120 @@
+import mongoose, { Schema, Document, Model } from 'mongoose'
+import { defaultSchemaOptions } from './schemaOptions.js'
+
+export interface IPolygonZone {
+  type: 'include' | 'exclude'
+  coords: number[][]
+}
+
+export interface IMapBounds {
+  ne: [number, number]
+  sw: [number, number]
+}
+
+export type SavedSearchSource = 'site' | 'crm_widget'
+export type SavedSearchDeliveryMode = 'repliers' | 'site_batch' | 'site_digest'
+export type SavedSearchDeliveryStatus = 'active' | 'completed' | 'paused'
+
+export interface ISavedSearch extends Document {
+  userId: mongoose.Types.ObjectId
+  name: string
+  filters: Record<string, unknown>
+  polygons: IPolygonZone[]
+  mapBounds?: IMapBounds
+  alertFrequency: string
+  lastAlertedAt?: Date
+  newCount: number
+  /** Repliers searchId when bridged; null/undefined for site-batch-only searches. */
+  repliersSearchId?: number
+  /** Who created this search. */
+  source: SavedSearchSource
+  /**
+   * `repliers` — alerts via Repliers webhooks (≤100 initial matches).
+   * `site_batch` — we email up to 100 matching listings per day from a snapshot.
+   * `site_digest` — daily new-matches digest (pending queue; no email when empty).
+   */
+  deliveryMode: SavedSearchDeliveryMode
+  deliveryStatus: SavedSearchDeliveryStatus
+  email?: string
+  suresendPersonId?: string
+  repliersClientId?: number
+  notes?: string
+  /** Total matches when the search was created (estimate). */
+  totalMatchCount?: number
+  /** Hash of the search criteria, for idempotent create (client + criteria). */
+  criteriaKey?: string
+  /** Remaining MLS numbers to email (FIFO, 100/day). */
+  pendingMlsNumbers: string[]
+  /** Already emailed MLS numbers (for audit / idempotency). */
+  sentMlsNumbers: string[]
+  /** MLS numbers from the most recent digest email (for in-app Updates). */
+  lastDigestMlsNumbers: string[]
+  /** When the most recent digest email was sent. */
+  lastDigestAt?: Date
+  createdAt: Date
+  updatedAt: Date
+}
+
+const SavedSearchSchema = new Schema<ISavedSearch>(
+  {
+    userId: { type: Schema.Types.ObjectId, ref: 'SiteUser', required: true },
+    name: { type: String, required: true },
+    filters: { type: Schema.Types.Mixed, required: true },
+    polygons: { type: Schema.Types.Mixed, default: [] },
+    mapBounds: { type: Schema.Types.Mixed },
+    alertFrequency: { type: String, default: 'daily' },
+    lastAlertedAt: { type: Date },
+    newCount: { type: Number, default: 0 },
+    repliersSearchId: { type: Number },
+    source: {
+      type: String,
+      enum: ['site', 'crm_widget'],
+      default: 'site',
+    },
+    deliveryMode: {
+      type: String,
+      enum: ['repliers', 'site_batch', 'site_digest'],
+      default: 'repliers',
+    },
+    deliveryStatus: {
+      type: String,
+      enum: ['active', 'completed', 'paused'],
+      default: 'active',
+    },
+    email: { type: String, index: true },
+    suresendPersonId: { type: String },
+    repliersClientId: { type: Number },
+    notes: { type: String },
+    totalMatchCount: { type: Number },
+    criteriaKey: { type: String },
+    pendingMlsNumbers: { type: [String], default: [] },
+    sentMlsNumbers: { type: [String], default: [] },
+    lastDigestMlsNumbers: { type: [String], default: [] },
+    lastDigestAt: { type: Date },
+  },
+  {
+    timestamps: true,
+    ...defaultSchemaOptions,
+  },
+)
+
+SavedSearchSchema.index({ userId: 1 })
+SavedSearchSchema.index({
+  deliveryMode: 1,
+  deliveryStatus: 1,
+  lastAlertedAt: 1,
+})
+SavedSearchSchema.index({ email: 1, source: 1 })
+// S-43: same client + same criteria must not create two digests/batches
+// (retries / concurrent clicks). Partial so legacy docs without a key stay valid.
+SavedSearchSchema.index(
+  { userId: 1, deliveryMode: 1, criteriaKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { criteriaKey: { $type: 'string' } },
+  },
+)
+
+export const SavedSearchModel: Model<ISavedSearch> =
+  mongoose.models['SavedSearch'] ||
+  mongoose.model<ISavedSearch>('SavedSearch', SavedSearchSchema)

@@ -1,0 +1,562 @@
+/**
+ * Comparative Market Analysis (CMA) engine.
+ *
+ * Comp selection (Ruuster-style defaults):
+ *  1. Same property type / style family, sale only (never lease), timeshares excluded
+ *  2. Default 0.75 mi, sold last 6 months, living area ±20%
+ *  3. Score by distance, size, age, beds/baths; keep top maxComps
+ *  4. If below minComps, widen radius → sold window → living-area band
+ *
+ * Valuation stays weighted sold comps (no dollar adjustments in this phase).
+ * Range is size-normalized IQR of top comps, capped by confidence (±3–12%).
+ */
+import config from '../config.js';
+import { RplLastStatus, RplStatus } from '../types/repliers.js';
+import { buildEstimateRange } from './cmaRange.js';
+import { repliersListings as repliersListingsInstance } from './instances.js';
+export { buildEstimateRange };
+// ─── Defaults ─────────────────────────────────────────────────────────────────
+const DEFAULT_RADIUS = 0.75;
+const DEFAULT_SOLD_MONTHS = 6;
+const DEFAULT_LIVING_AREA_PCT = 0.2;
+const DEFAULT_MIN_COMPS = 3;
+const DEFAULT_MAX_COMPS = 6;
+/** Radius widen ladder (miles). */
+const RADIUS_LADDER = [0.75, 1, 2, 3, 5];
+/** Sold-window widen ladder (months). */
+const SOLD_MONTHS_LADDER = [6, 12];
+/** Living-area band widen ladder. */
+const LIVING_AREA_LADDER = [0.2, 0.3, 0.4];
+// ─── Property type → Repliers style ───────────────────────────────────────────
+/**
+ * Map subject propertyType / style labels to Repliers `style` values.
+ * Mirrors families in config/subTypes.ts (sale subtypes only).
+ */
+export function stylesForPropertyType(propertyType) {
+    if (!propertyType)
+        return undefined;
+    const t = propertyType.toLowerCase().trim();
+    if (t === 'residential' ||
+        t.includes('single family') ||
+        t === 'detached' ||
+        t === 'house' ||
+        t === 'sfr') {
+        return ['Single Family Residence'];
+    }
+    if (t.includes('condo') || t === 'apartment' || t.includes('cooperative')) {
+        return ['Condominium', 'Apartment', 'Stock Cooperative'];
+    }
+    if (t.includes('town')) {
+        return ['Townhouse'];
+    }
+    if (t.includes('villa')) {
+        return ['Villa'];
+    }
+    if (t.includes('multi') ||
+        t.includes('duplex') ||
+        t.includes('triplex') ||
+        t.includes('quad')) {
+        return ['Multi Family', 'Duplex', 'Triplex', 'Quadruplex'];
+    }
+    // Unknown label — do not force a style filter (still sale-only + exclusions).
+    return undefined;
+}
+// ─── Geocoding ────────────────────────────────────────────────────────────────
+async function geocode(addr) {
+    const query = addr.fullText ?? [
+        addr.streetNumber,
+        addr.streetName,
+        addr.streetSuffix,
+        addr.city,
+        addr.state ?? 'FL',
+        addr.zip,
+    ].filter(Boolean).join(' ');
+    const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(query)}.json` +
+        `?access_token=${config.mapbox.access_token}` +
+        `&country=US&types=address&limit=1` +
+        `&proximity=${config.repliers.autosuggest.long ?? '-80.1373'},${config.repliers.autosuggest.lat ?? '26.1224'}`;
+    try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+        if (!res.ok)
+            return null;
+        const data = await res.json();
+        const feat = data.features?.[0];
+        if (!feat)
+            return null;
+        const [lng, lat] = feat.center;
+        return { lat, long: lng };
+    }
+    catch {
+        return null;
+    }
+}
+// ─── Haversine distance (miles) ───────────────────────────────────────────────
+function haversine(lat1, lon1, lat2, lon2) {
+    const R = 3958.8; // Earth radius in miles
+    const dLat = ((lat2 - lat1) * Math.PI) / 180;
+    const dLon = ((lon2 - lon1) * Math.PI) / 180;
+    const a = Math.sin(dLat / 2) ** 2 +
+        Math.cos((lat1 * Math.PI) / 180) *
+            Math.cos((lat2 * Math.PI) / 180) *
+            Math.sin(dLon / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+// ─── Similarity score (0–1, higher = more similar) ────────────────────────────
+function similarityScore(comp, subject, subjectCoords) {
+    let score = 1.0;
+    // Distance penalty (exponential decay, 0.5 at 0.5 miles, ~0.1 at 2 miles)
+    if (comp.lat !== undefined && comp.long !== undefined) {
+        const miles = haversine(subjectCoords.lat, subjectCoords.long, comp.lat, comp.long);
+        score *= Math.exp(-1.2 * miles);
+    }
+    // How long ago it sold (fresher = better)
+    if (comp.soldDate) {
+        const soldMs = Date.parse(comp.soldDate);
+        if (Number.isFinite(soldMs)) {
+            const monthsAgo = (Date.now() - soldMs) / (30.44 * 24 * 60 * 60 * 1000);
+            if (monthsAgo <= 3)
+                score *= 1.0;
+            else if (monthsAgo <= 6)
+                score *= 0.92;
+            else if (monthsAgo <= 12)
+                score *= 0.8;
+            else
+                score *= 0.65;
+        }
+    }
+    // Bedroom match
+    if (subject.numBedrooms !== undefined && comp.beds !== undefined) {
+        const diff = Math.abs(subject.numBedrooms - comp.beds);
+        score *= diff === 0 ? 1.0 : diff === 1 ? 0.75 : 0.4;
+    }
+    // Bathroom match
+    if (subject.numBathrooms !== undefined && comp.baths !== undefined) {
+        const diff = Math.abs(subject.numBathrooms - comp.baths);
+        score *= diff === 0 ? 1.0 : diff <= 1 ? 0.8 : 0.5;
+    }
+    // Sqft match (within 30% = no penalty, beyond 50% = heavy penalty)
+    if (subject.sqft && comp.sqft) {
+        const ratio = comp.sqft / subject.sqft;
+        if (ratio >= 0.7 && ratio <= 1.3) {
+            score *= 1.0;
+        }
+        else if (ratio >= 0.5 && ratio <= 1.5) {
+            score *= 0.7;
+        }
+        else {
+            score *= 0.35;
+        }
+    }
+    // Year built match (within 10 years = no penalty)
+    if (subject.yearBuilt && comp.yearBuilt) {
+        const diff = Math.abs(subject.yearBuilt - comp.yearBuilt);
+        if (diff <= 10)
+            score *= 1.0;
+        else if (diff <= 20)
+            score *= 0.9;
+        else if (diff <= 35)
+            score *= 0.75;
+        else
+            score *= 0.55;
+    }
+    // Property type match
+    if (subject.propertyType && comp.propertyType) {
+        const sType = subject.propertyType.toLowerCase();
+        const cType = comp.propertyType.toLowerCase();
+        if (sType === cType)
+            score *= 1.0;
+        else if (bothResidential(sType, cType))
+            score *= 0.85;
+        else
+            score *= 0.4;
+    }
+    return Math.max(0, score);
+}
+function bothResidential(a, b) {
+    const res = ['residential', 'single family', 'detached'];
+    return res.some(t => a.includes(t)) && res.some(t => b.includes(t));
+}
+function formatListingAddress(address) {
+    if (!address)
+        return 'Address on file';
+    const street = [
+        address['streetNumber'],
+        address['streetDirectionPrefix'] || address['streetDirection'],
+        address['streetName'],
+        address['streetSuffix'],
+    ]
+        .filter(Boolean)
+        .map(String)
+        .join(' ');
+    const unit = address['unitNumber'] || address['unitNum'];
+    const city = address['city'] ? String(address['city']) : '';
+    const zip = address['zip'] || address['postalCode'];
+    const parts = [
+        unit ? `${street} #${unit}` : street,
+        city,
+        zip ? String(zip) : '',
+    ].filter(Boolean);
+    return parts.join(', ') || 'Address on file';
+}
+function addressDedupKey(address) {
+    if (!address)
+        return undefined;
+    const parts = [
+        address['streetNumber'],
+        address['streetName'],
+        address['streetSuffix'],
+        address['unitNumber'] || address['unitNum'],
+        address['city'],
+        address['zip'] || address['postalCode'],
+    ]
+        .map((p) => String(p || '').trim().toLowerCase())
+        .filter(Boolean);
+    return parts.length ? parts.join('|') : undefined;
+}
+function firstPhotoUrl(images) {
+    if (!Array.isArray(images) || !images.length)
+        return undefined;
+    const first = images[0];
+    if (typeof first !== 'string' || !first)
+        return undefined;
+    return first.startsWith('http') ? first : `https://cdn.repliers.io/${first}?class=medium`;
+}
+// ─── Repliers sold listings query ─────────────────────────────────────────────
+// Board IDs from env defaults
+const BOARD_IDS = (() => {
+    const raw = process.env['APP_DEFAULTS_BOARDIDS'] ?? '175,177';
+    return raw.split(',').map(Number).filter(Boolean);
+})();
+async function fetchComparables(coords, details, fetch) {
+    const minDate = new Date();
+    minDate.setMonth(minDate.getMonth() - fetch.soldMonths);
+    const soldMinDate = minDate.toISOString().split('T')[0];
+    const params = {
+        boardId: BOARD_IDS,
+        type: 'sale',
+        status: [RplStatus.U],
+        lastStatus: [RplLastStatus.Sld],
+        minSoldDate: soldMinDate,
+        lat: String(coords.lat),
+        long: String(coords.long),
+        radius: fetch.radiusMiles,
+        resultsPerPage: 50,
+        fields: 'mlsNumber,soldPrice,listPrice,address,details,map,boardId,soldDate,lastStatus,images',
+        displayInternetEntireListing: 'Y',
+    };
+    const styles = stylesForPropertyType(details.propertyType);
+    if (styles?.length) {
+        params.style = styles;
+    }
+    // Narrow by beds/baths if provided
+    if (details.numBedrooms !== undefined) {
+        params.minBeds = Math.max(1, details.numBedrooms - 1);
+        params.maxBeds = details.numBedrooms + 1;
+    }
+    if (details.numBathrooms !== undefined) {
+        params.minBaths = Math.max(1, details.numBathrooms - 1);
+        params.maxBaths = details.numBathrooms + 1;
+    }
+    // Living-area band
+    if (details.sqft) {
+        const pct = fetch.livingAreaPct;
+        params.minSqft = Math.floor(details.sqft * (1 - pct));
+        params.maxSqft = Math.ceil(details.sqft * (1 + pct));
+    }
+    try {
+        const resp = await repliersListingsInstance.search(params);
+        const listings = resp.listings ?? [];
+        return dedupeComps(listings.map(mapComp).filter((c) => c.soldPrice > 0));
+    }
+    catch {
+        return [];
+    }
+}
+/**
+ * Same home on overlapping boards (175/177): keep the most recent sale.
+ * Prefer addressKey; fall back to mlsNumber.
+ */
+function dedupeComps(comps) {
+    const byKey = new Map();
+    for (const c of comps) {
+        const key = c.addressKey || (c.mlsNumber ? `mls:${c.mlsNumber}` : undefined);
+        if (!key) {
+            // No key — keep as-is under a unique slot
+            byKey.set(`anon:${byKey.size}:${c.soldPrice}`, c);
+            continue;
+        }
+        const existing = byKey.get(key);
+        if (!existing) {
+            byKey.set(key, c);
+            continue;
+        }
+        const existingDate = existing.soldDate ? Date.parse(existing.soldDate) : 0;
+        const nextDate = c.soldDate ? Date.parse(c.soldDate) : 0;
+        if (nextDate >= existingDate) {
+            byKey.set(key, c);
+        }
+    }
+    return Array.from(byKey.values());
+}
+function mapComp(l) {
+    const listing = l;
+    const details = (listing.details ?? {});
+    const map = (listing.map ?? {});
+    const address = (listing.address ?? {});
+    const soldPrice = parseFloat(String(listing.soldPrice ?? 0));
+    const sqft = parseFloat(String(details.sqft ?? details.grossArea ?? 0)) || undefined;
+    const beds = parseFloat(String(details.numBedrooms ?? details.numBeds ?? 0)) || undefined;
+    const baths = parseFloat(String(details.numBathrooms ?? details.numBaths ?? 0)) || undefined;
+    const yearBuilt = parseInt(String(details.yearBuilt ?? 0), 10) || undefined;
+    const propertyType = String(details.propertyType ?? listing.propertyType ?? '');
+    const style = details.style != null ? String(details.style) : undefined;
+    const lat = parseFloat(String(map.latitude ?? map.lat ?? 0)) || undefined;
+    const long = parseFloat(String(map.longitude ?? map.long ?? 0)) || undefined;
+    const mlsNumber = listing.mlsNumber ? String(listing.mlsNumber) : undefined;
+    const soldDate = listing.soldDate ? String(listing.soldDate) : undefined;
+    return {
+        mlsNumber,
+        address: formatListingAddress(address),
+        addressKey: addressDedupKey(address),
+        soldPrice,
+        sqft,
+        beds,
+        baths,
+        yearBuilt,
+        propertyType,
+        style,
+        lat,
+        long,
+        soldDate,
+        photoUrl: firstPhotoUrl(listing.images),
+    };
+}
+// ─── Core estimate calculator ─────────────────────────────────────────────────
+function computeFromComps(comps, subject, coords, maxComps, search) {
+    // Score and filter
+    const scored = comps
+        .map(c => ({ comp: c, score: similarityScore(c, subject, coords) }))
+        .filter(x => x.score > 0.02)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 20); // top 20 for valuation weights
+    if (scored.length === 0) {
+        throw new Error('NO_COMPS');
+    }
+    const totalWeight = scored.reduce((s, x) => s + x.score, 0);
+    let estimatedValue;
+    let pricePerSqft;
+    if (subject.sqft && subject.sqft > 0) {
+        // Price-per-sqft method (preferred when sqft known)
+        const validPpsf = scored.filter(x => x.comp.sqft && x.comp.sqft > 0);
+        if (validPpsf.length >= 3) {
+            const ppsfWeight = validPpsf.reduce((s, x) => s + x.score, 0);
+            const weightedPpsf = validPpsf.reduce((s, x) => {
+                return s + (x.comp.soldPrice / x.comp.sqft) * x.score;
+            }, 0) / ppsfWeight;
+            pricePerSqft = Math.round(weightedPpsf);
+            estimatedValue = Math.round(weightedPpsf * subject.sqft);
+        }
+        else {
+            // Fall back to weighted sold price
+            estimatedValue = Math.round(scored.reduce((s, x) => s + x.comp.soldPrice * x.score, 0) / totalWeight);
+        }
+    }
+    else {
+        // No sqft — use weighted sold price directly
+        estimatedValue = Math.round(scored.reduce((s, x) => s + x.comp.soldPrice * x.score, 0) / totalWeight);
+    }
+    // Confidence: based on comp count + average similarity
+    const avgScore = totalWeight / scored.length;
+    const confidence = Math.min(95, Math.max(35, Math.round(40 + scored.length * 2.5 + avgScore * 20)));
+    const { low, high } = buildEstimateRange(estimatedValue, scored.map(({ comp, score }) => ({
+        soldPrice: comp.soldPrice,
+        sqft: comp.sqft,
+        score,
+    })), subject.sqft, confidence);
+    const comparables = scored.slice(0, maxComps).map(({ comp, score }) => {
+        const distanceMi = comp.lat !== undefined && comp.long !== undefined
+            ? Math.round(haversine(coords.lat, coords.long, comp.lat, comp.long) * 100) / 100
+            : undefined;
+        return {
+            mlsNumber: comp.mlsNumber,
+            address: comp.address || 'Address on file',
+            soldPrice: comp.soldPrice,
+            beds: comp.beds,
+            baths: comp.baths,
+            sqft: comp.sqft,
+            yearBuilt: comp.yearBuilt,
+            soldDate: comp.soldDate,
+            distanceMi,
+            photoUrl: comp.photoUrl,
+            score: Math.round(score * 1000) / 1000,
+            lat: comp.lat,
+            long: comp.long,
+        };
+    });
+    return {
+        value: estimatedValue,
+        low,
+        high,
+        confidence,
+        comparablesUsed: scored.length,
+        pricePerSqft,
+        comparables,
+        lat: coords.lat,
+        long: coords.long,
+        search,
+    };
+}
+function resolveOptions(options) {
+    return {
+        radiusMiles: options?.radiusMiles ?? DEFAULT_RADIUS,
+        soldMonths: options?.soldMonths ?? DEFAULT_SOLD_MONTHS,
+        livingAreaPct: options?.livingAreaPct ?? DEFAULT_LIVING_AREA_PCT,
+        minComps: options?.minComps ?? DEFAULT_MIN_COMPS,
+        maxComps: options?.maxComps ?? DEFAULT_MAX_COMPS,
+        autoWiden: options?.autoWiden !== false,
+        publicRecordSanity: options?.publicRecordSanity === true,
+    };
+}
+function ladderFrom(start, ladder) {
+    const idx = ladder.findIndex((v) => v >= start - 1e-9);
+    if (idx < 0)
+        return [...ladder];
+    // Include start even if not exactly on ladder
+    const rest = ladder.slice(idx);
+    if (rest[0] !== start)
+        return [start, ...rest.filter((v) => v > start)];
+    return [...rest];
+}
+// ─── Public API ───────────────────────────────────────────────────────────────
+export async function runCma(input) {
+    const opts = resolveOptions(input.options);
+    // Resolve coordinates
+    let coords = null;
+    if (input.lat && input.long) {
+        coords = { lat: input.lat, long: input.long };
+    }
+    if (!coords) {
+        coords = await geocode(input.address);
+    }
+    if (!coords) {
+        throw new Error('GEOCODE_FAILED');
+    }
+    const widened = [];
+    let radiusMiles = opts.radiusMiles;
+    let soldMonths = opts.soldMonths;
+    let livingAreaPct = opts.livingAreaPct;
+    let comps = [];
+    const radiusSteps = opts.autoWiden
+        ? ladderFrom(opts.radiusMiles, RADIUS_LADDER)
+        : [opts.radiusMiles];
+    const soldSteps = opts.autoWiden
+        ? ladderFrom(opts.soldMonths, SOLD_MONTHS_LADDER)
+        : [opts.soldMonths];
+    const livingSteps = opts.autoWiden
+        ? ladderFrom(opts.livingAreaPct, LIVING_AREA_LADDER)
+        : [opts.livingAreaPct];
+    // 1) Widen radius at the starting sold/living bands
+    for (const r of radiusSteps) {
+        comps = await fetchComparables(coords, input.details, {
+            radiusMiles: r,
+            soldMonths,
+            livingAreaPct,
+        });
+        radiusMiles = r;
+        if (r !== opts.radiusMiles && !widened.includes(`radius:${r}`)) {
+            widened.push(`radius:${r}`);
+        }
+        if (comps.length >= opts.minComps)
+            break;
+    }
+    // 2) Widen sold window at the last radius
+    if (opts.autoWiden && comps.length < opts.minComps) {
+        for (const m of soldSteps) {
+            if (m === soldMonths)
+                continue;
+            comps = await fetchComparables(coords, input.details, {
+                radiusMiles,
+                soldMonths: m,
+                livingAreaPct,
+            });
+            soldMonths = m;
+            widened.push(`soldMonths:${m}`);
+            if (comps.length >= opts.minComps)
+                break;
+        }
+    }
+    // 3) Widen living-area band
+    if (opts.autoWiden && comps.length < opts.minComps && input.details.sqft) {
+        for (const pct of livingSteps) {
+            if (Math.abs(pct - livingAreaPct) < 1e-9)
+                continue;
+            comps = await fetchComparables(coords, input.details, {
+                radiusMiles,
+                soldMonths,
+                livingAreaPct: pct,
+            });
+            livingAreaPct = pct;
+            widened.push(`livingAreaPct:${pct}`);
+            if (comps.length >= opts.minComps)
+                break;
+        }
+    }
+    if (comps.length === 0) {
+        throw new Error('NO_COMPS');
+    }
+    // Drop "widened" notes that match the starting defaults (no actual widen)
+    const cleanedWidened = widened.filter((w) => {
+        if (w === `radius:${opts.radiusMiles}`)
+            return false;
+        if (w === `soldMonths:${opts.soldMonths}`)
+            return false;
+        if (w === `livingAreaPct:${opts.livingAreaPct}`)
+            return false;
+        return true;
+    });
+    const search = {
+        radiusMiles,
+        soldMonths,
+        livingAreaPct,
+        widened: cleanedWidened,
+        minComps: opts.minComps,
+        maxComps: opts.maxComps,
+    };
+    const result = computeFromComps(comps, input.details, coords, opts.maxComps, search);
+    if (!opts.publicRecordSanity)
+        return result;
+    const { extractBuildingFacts, lookupPublicRecordByPoint, publicRecordSanityFlags, } = await import('./publicRecord.js');
+    const annotated = await Promise.all(result.comparables.map(async (comp) => {
+        if (!Number.isFinite(comp.lat) ||
+            !Number.isFinite(comp.long) ||
+            comp.lat == null ||
+            comp.long == null) {
+            return comp;
+        }
+        try {
+            const locations = await lookupPublicRecordByPoint(comp.lat, comp.long, {
+                includeOwner: false,
+            });
+            const facts = extractBuildingFacts(locations[0]);
+            const flags = publicRecordSanityFlags({
+                mlsSqft: comp.sqft,
+                mlsYearBuilt: comp.yearBuilt,
+                recordSqft: facts.sqft,
+                recordYearBuilt: facts.yearBuilt,
+            });
+            return {
+                ...comp,
+                publicRecordSanity: {
+                    recordSqft: facts.sqft,
+                    recordYearBuilt: facts.yearBuilt,
+                    ...flags,
+                },
+            };
+        }
+        catch {
+            return comp;
+        }
+    }));
+    return { ...result, comparables: annotated };
+}
+//# sourceMappingURL=cma.js.map

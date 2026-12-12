@@ -1,0 +1,363 @@
+import { Router } from 'express';
+import multer from 'multer';
+import { adminSettingsService, mlsSubdivisionCurationService, } from '../services/instances.js';
+import { getClubNeighborhoods, getClubCities } from '../lib/clubCommunityScope.js';
+import { tenant } from '../config/tenant.config.js';
+import { ctaAssetFilePath, storeCtaImage, } from '../lib/ctaImageStorage.js';
+import { normalizeCtaSettingsImages, rejectEmbeddedImagesInPatch, } from '../lib/ctaSettingsNormalize.js';
+const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 2 * 1024 * 1024 }, // 2 MB
+    fileFilter: (_req, file, cb) => {
+        if (file.mimetype.startsWith('image/'))
+            cb(null, true);
+        else
+            cb(new Error('Only image files are allowed'));
+    },
+});
+const router = Router();
+const CTA_KEY = 'cta_settings';
+const DEFAULT_CTA_SETTINGS = {
+    homeEvalBanner: {
+        enabled: true,
+        eyebrow: 'Thinking of Selling?',
+        title: 'Need to sell your current home?',
+        subtitle: 'Find out how much it will sell for today!',
+        buttonLabel: 'Home Evaluation',
+        buttonUrl: '/home-value',
+        pages: {
+            home: true,
+            area: true,
+            city: true,
+            club: true,
+            property: true,
+        },
+    },
+    searchCtaCard: {
+        enabled: true,
+        ctas: [
+            {
+                eyebrow: 'Ready to Buy?',
+                headline: 'Get Pre-Approved',
+                sub: 'Know your buying power before you make an offer.',
+                buttonLabel: 'Get Pre-Approved',
+                buttonUrl: '/home-value',
+            },
+            {
+                eyebrow: 'Selling Your Home?',
+                headline: 'Get a Cash Offer',
+                sub: 'Find out what your home is worth, fast.',
+                buttonLabel: 'Get Cash Offer',
+                buttonUrl: '/home-value',
+            },
+        ],
+    },
+    mortgagePartner: {
+        enabled: false,
+        companyName: '',
+        nmlsNumber: '',
+        logoUrl: '',
+        tagline: '',
+        ctaLabel: 'Ask a Lender',
+        ctaUrl: '/contact',
+        crmUserId: '',
+    },
+    insurancePartner: {
+        enabled: false,
+        companyName: '',
+        licenseNumber: '',
+        logoUrl: '',
+        tagline: '',
+        ctaLabel: 'Get a Quote',
+        ctaUrl: '/contact',
+    },
+    agentCta: {
+        enabled: false,
+        name: '',
+        phone: '',
+        email: '',
+        brokerage: '',
+        photoUrl: '',
+    },
+};
+// Public PATCH — no auth required (for admin use until auth is wired up)
+router.patch('/ctas', async (req, res, next) => {
+    try {
+        const { value: normalized } = await normalizeCtaSettingsImages(req.body);
+        const reject = rejectEmbeddedImagesInPatch(normalized);
+        if (reject) {
+            res.status(400).json({ error: reject });
+            return;
+        }
+        await adminSettingsService.updateSetting(CTA_KEY, normalized);
+        res.json({ ok: true });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+// Public GET — no auth required
+router.get('/ctas', async (_req, res, next) => {
+    try {
+        const setting = await adminSettingsService.getSetting(CTA_KEY);
+        const value = setting?.value ?? DEFAULT_CTA_SETTINGS;
+        // Deep-merge defaults so missing keys are always present
+        const merged = {
+            homeEvalBanner: { ...DEFAULT_CTA_SETTINGS.homeEvalBanner, ...value.homeEvalBanner, pages: { ...DEFAULT_CTA_SETTINGS.homeEvalBanner.pages, ...(value.homeEvalBanner?.pages ?? {}) } },
+            searchCtaCard: { ...DEFAULT_CTA_SETTINGS.searchCtaCard, ...value.searchCtaCard },
+            mortgagePartner: { ...DEFAULT_CTA_SETTINGS.mortgagePartner, ...value.mortgagePartner },
+            insurancePartner: { ...DEFAULT_CTA_SETTINGS.insurancePartner, ...value.insurancePartner },
+            agentCta: { ...DEFAULT_CTA_SETTINGS.agentCta, ...value.agentCta },
+        };
+        const { value: normalized, changed } = await normalizeCtaSettingsImages(merged);
+        if (changed) {
+            await adminSettingsService.updateSetting(CTA_KEY, normalized);
+        }
+        res
+            .setHeader('Cache-Control', 'public, max-age=300, s-maxage=300')
+            .json(normalized);
+    }
+    catch (err) {
+        next(err);
+    }
+});
+// Public GET — search area config (map clamp, location scoping)
+router.get('/search-area', async (_req, res, next) => {
+    try {
+        res.json(await adminSettingsService.getSearchAreaConfig());
+    }
+    catch (err) {
+        next(err);
+    }
+});
+// Public GET — curated MLS subdivision map snapshot (admin / tooling).
+router.get('/mls-subdivision-curation', async (_req, res, next) => {
+    try {
+        const map = await mlsSubdivisionCurationService.getCurationMap();
+        res
+            .setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600')
+            .json(map);
+    }
+    catch (err) {
+        next(err);
+    }
+});
+/**
+ * Public GET — Subdivision / Community picker options for selected cities.
+ * Source of truth: Mongo mls_subdivision_groups (curated labels + raw spellings).
+ * Query: ?cities=Boca%20Raton,Delray%20Beach
+ */
+router.get('/mls-subdivision-curation/groups', async (req, res, next) => {
+    try {
+        const raw = typeof req.query.cities === 'string' ? req.query.cities : '';
+        const cities = raw
+            .split(',')
+            .map((c) => c.trim())
+            .filter(Boolean);
+        const result = await mlsSubdivisionCurationService.listPickerGroups(cities);
+        res
+            .setHeader('Cache-Control', 'public, max-age=300, s-maxage=300')
+            .json(result);
+    }
+    catch (err) {
+        next(err);
+    }
+});
+/**
+ * Public GET — rich page content + curation group for one subdivision slug.
+ * Powers the /{city}/{subdivision-slug} catch-all: published content renders
+ * the club-style layout; group.raw[] gives the MLS spellings listings and
+ * stats must filter by (all variants of the label, like the picker).
+ */
+router.get('/mls-subdivision-curation/content/:slug', async (req, res, next) => {
+    try {
+        // ?clubId=… scopes the subdivision to a club, so /{city}/{club}/{sub}
+        // cannot resolve a subdivision that belongs to a different club.
+        const clubId = typeof req.query.clubId === 'string' && req.query.clubId.trim()
+            ? req.query.clubId.trim()
+            : undefined;
+        const result = await mlsSubdivisionCurationService.getPublicContentBySlug(req.params.slug, clubId);
+        res
+            .setHeader('Cache-Control', 'public, max-age=300, s-maxage=300')
+            .json(result);
+    }
+    catch (err) {
+        next(err);
+    }
+});
+// Public GET — listing scope for the active tenant.
+// Used by the frontend CSR path to inject neighborhood constraints into
+// direct Repliers CSR API calls for the club-communities-only tenant.
+// Response is intentionally cacheable (1 hour) — neighborhoods change rarely.
+router.get('/listing-scope', async (_req, res, next) => {
+    try {
+        const listingFilter = tenant.siteScope.listingFilter;
+        const [neighborhoods, cities] = await Promise.all([
+            getClubNeighborhoods(),
+            getClubCities(),
+        ]);
+        res
+            .setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600')
+            .json({ listingFilter, neighborhoods, cities });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+// Public POST — upload a logo/photo; returns a short HTTPS URL (never base64).
+router.post('/upload-logo', upload.single('logo'), async (req, res, next) => {
+    try {
+        if (!req.file) {
+            res.status(400).json({ error: 'No file uploaded' });
+            return;
+        }
+        const url = await storeCtaImage(req.file.buffer, req.file.mimetype, req.file.originalname);
+        res.json({ url });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+/** Self-hosted CTA assets when Cloudinary is not configured. */
+router.get('/cta-assets/:filename', async (req, res, next) => {
+    try {
+        const filePath = ctaAssetFilePath(req.params.filename);
+        if (!filePath) {
+            res.status(400).json({ error: 'Invalid filename' });
+            return;
+        }
+        res
+            .setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+            .sendFile(filePath, { dotfiles: 'deny' }, (err) => {
+            if (err && !res.headersSent)
+                res.status(404).end();
+        });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+// ─── Link-settings ────────────────────────────────────────────────────────────
+const LINK_SETTINGS_KEY = 'link_settings';
+/**
+ * All link types that can be independently enabled / disabled.
+ *
+ * sections   — controls whole page-type groups (affects robots + sitemaps too)
+ * propertyTypes — per-slug toggles for /{city}/{slug} subtype pages
+ */
+export const DEFAULT_LINK_SETTINGS = {
+    sections: {
+        areas: true, // /area/* pages
+        clubs: true, // /club/* pages
+        neighborhoods: true, // /{city}/{neighborhood} pages
+        zipCodes: true, // /{city}/{zip} pages
+        cities: true, // /{city} city-directory pages
+        marketStats: true, // /market-statistics/* pages
+        blogs: true, // /blog/* links
+        relatedReading: true, // Related reading / blog-post sections
+        popularSearches: true, // "Popular Searches" link sections
+        browseByType: true, // "Browse by Type" link sections
+        quickActions: true, // Just Listed, Open Houses, Price Reduced, etc.
+    },
+    propertyTypes: {
+        'single-family-homes': true,
+        'condos': true,
+        'townhomes': true,
+        'multi-family': true,
+        'rentals': true,
+        'land': true,
+        'luxury': true,
+        'waterfront': true,
+        'ocean-access': true,
+        'country-club': true,
+        'pool-homes': true,
+        'new-construction': true,
+        'gated-communities': true,
+        '55-plus': true,
+        'one-story': true,
+        'two-story': true,
+        'one-acre-plus': true,
+        'pet-friendly-condos': true,
+        'no-hoa': true,
+        'fha-approved': true,
+        'va-approved': true,
+        'foreclosures': true,
+    },
+};
+function mergeLinkSettings(stored) {
+    return {
+        sections: {
+            ...DEFAULT_LINK_SETTINGS.sections,
+            ...(stored.sections ?? {}),
+        },
+        propertyTypes: {
+            ...DEFAULT_LINK_SETTINGS.propertyTypes,
+            ...(stored.propertyTypes ?? {}),
+        },
+    };
+}
+// Public GET — no auth required (used by robots.ts, sitemaps, link components)
+router.get('/link-settings', async (_req, res, next) => {
+    try {
+        const setting = await adminSettingsService.getSetting(LINK_SETTINGS_KEY);
+        const merged = mergeLinkSettings(setting?.value ?? {});
+        res
+            .setHeader('Cache-Control', 'public, max-age=300, s-maxage=300')
+            .json(merged);
+    }
+    catch (err) {
+        next(err);
+    }
+});
+// Admin PATCH — update link settings (requires admin JWT)
+router.patch('/link-settings', async (req, res, next) => {
+    try {
+        const current = await adminSettingsService.getSetting(LINK_SETTINGS_KEY);
+        const currentVal = mergeLinkSettings(current?.value ?? {});
+        const body = req.body;
+        const updated = {
+            sections: {
+                ...currentVal.sections,
+                ...(body.sections ?? {}),
+            },
+            propertyTypes: {
+                ...currentVal.propertyTypes,
+                ...(body.propertyTypes ?? {}),
+            },
+        };
+        await adminSettingsService.updateSetting(LINK_SETTINGS_KEY, updated);
+        res.json(updated);
+    }
+    catch (err) {
+        next(err);
+    }
+});
+// ─── Custom Link Sections ─────────────────────────────────────────────────────
+const CUSTOM_LINK_SECTIONS_KEY = 'custom_link_sections';
+// Public GET — read enabled custom sections (cached 5 min)
+router.get('/custom-link-sections', async (_req, res, next) => {
+    try {
+        const setting = await adminSettingsService.getSetting(CUSTOM_LINK_SECTIONS_KEY);
+        const sections = Array.isArray(setting?.value) ? setting.value : [];
+        res
+            .setHeader('Cache-Control', 'public, max-age=300, s-maxage=300')
+            .json({ sections });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+// Admin PUT — replace the full list of custom sections
+router.put('/custom-link-sections', async (req, res, next) => {
+    try {
+        const sections = Array.isArray(req.body?.sections) ? req.body.sections : [];
+        await adminSettingsService.updateSetting(CUSTOM_LINK_SECTIONS_KEY, sections);
+        res.json({ sections });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+export default router;
+export { DEFAULT_CTA_SETTINGS, CTA_KEY, DEFAULT_LINK_SETTINGS as DEFAULT_LINK_SETTINGS_EXPORT, LINK_SETTINGS_KEY, CUSTOM_LINK_SECTIONS_KEY };
+//# sourceMappingURL=publicSettings.js.map

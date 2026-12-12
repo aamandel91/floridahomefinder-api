@@ -1,0 +1,1 @@
+{"version":3,"file":"base.d.ts","sourceRoot":"","sources":["../../../src/services/oauth/base.ts"],"names":[],"mappings":"AAAA,OAAO,EAAE,UAAU,EAAE,MAAM,cAAc,CAAA;AACzC,MAAM,WAAW,yBAA0B,SAAQ,MAAM,CAAC,MAAM,EAAE,OAAO,CAAC;IACxE,OAAO,EAAE,MAAM,CAAA;CAChB;AACD,MAAM,CAAC,OAAO,WAAW,gBAAgB;IACvC,eAAe,CACb,gBAAgB,EAAE,UAAU,EAC5B,YAAY,CAAC,EAAE,MAAM,GACpB,OAAO,CAAC,yBAAyB,CAAC,CAAA;CACtC"}

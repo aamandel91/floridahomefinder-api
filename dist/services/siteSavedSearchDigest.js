@@ -1,0 +1,684 @@
+/**
+ * Site saved-search daily digest.
+ *
+ * On create: silently baseline current matches into sentMlsNumbers (no email).
+ * Daily cron: discover net-new MLS → pending queue → email up to BATCH_SIZE;
+ * remainder carries to the next day. Empty pending → no email.
+ */
+import { tenant as backendTenant } from '../config/tenant.config.js';
+import { SavedSearchModel, } from '../models/SavedSearch.js';
+import { SiteUserModel } from '../models/SiteUser.js';
+import { applyClubCommunityScope } from '../lib/clubCommunityScope.js';
+import { CRM_BATCH_SIZE, CRM_MAX_SNAPSHOT, filtersToListingsSearchParams, } from './crmSavedSearchBatch.js';
+import { savedSearchCriteriaKey } from './savedSearchCriteria.js';
+import { openPixelTag, trackedListingUrl } from './emailEngagement.js';
+import { trackLeadActivitySafe } from './leadActivity.js';
+import { buildSavedSearchUpdateActivity, diffCriteria, } from './savedSearchUpdate.js';
+import { RplStatus } from '../types/repliers.js';
+const GOLD = '#7d6824';
+const NAVY = '#0F1621';
+const MAGIC_TTL_DAYS = 30;
+function isDuplicateKeyError(err) {
+    return Boolean(err &&
+        typeof err === 'object' &&
+        'code' in err &&
+        err.code === 11000);
+}
+function escapeHtml(s) {
+    if (!s)
+        return '';
+    return s
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+function formatPrice(n) {
+    if (n == null || n <= 0)
+        return null;
+    return new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency: 'USD',
+        maximumFractionDigits: 0,
+    }).format(n);
+}
+function listingPreview(raw) {
+    const mlsNumber = String(raw['mlsNumber'] || '');
+    if (!mlsNumber)
+        return null;
+    const address = (raw['address'] || {});
+    const streetParts = [
+        address['streetNumber'],
+        address['streetDirectionPrefix'] || address['streetDirection'],
+        address['streetName'],
+        address['streetSuffix'],
+    ]
+        .filter(Boolean)
+        .map(String);
+    if (address['unitNumber'] || address['unitNum']) {
+        streetParts.push(`#${address['unitNumber'] || address['unitNum']}`);
+    }
+    const details = (raw['details'] || {});
+    const images = raw['images'];
+    let imageUrl;
+    if (Array.isArray(images) && images.length) {
+        const first = images[0];
+        if (typeof first === 'string') {
+            imageUrl = first.startsWith('http')
+                ? first
+                : `https://cdn.repliers.io/${first}?class=medium`;
+        }
+    }
+    return {
+        mlsNumber,
+        listPrice: typeof raw['listPrice'] === 'number' ? raw['listPrice'] : undefined,
+        addressLine: streetParts.join(' ') || 'Address on file',
+        cityLine: [address['city'], address['state'], address['zip']]
+            .filter(Boolean)
+            .map(String)
+            .join(', '),
+        beds: details['numBedrooms'] ?? undefined,
+        baths: details['numBathrooms'] ?? undefined,
+        sqft: details['sqft'] ?? undefined,
+        imageUrl,
+        urlPath: `/listing/${mlsNumber}`,
+    };
+}
+function isMongoObjectId(id) {
+    return /^[a-f0-9]{24}$/i.test(id);
+}
+export function isSiteDigestSearchId(id) {
+    return typeof id === 'string' && isMongoObjectId(id);
+}
+export class SiteSavedSearchDigestService {
+    logger;
+    config;
+    listings;
+    sendgrid;
+    magicLink;
+    constructor(logger, config, listings, sendgrid, magicLink) {
+        this.logger = logger;
+        this.config = config;
+        this.listings = listings;
+        this.sendgrid = sendgrid;
+        this.magicLink = magicLink;
+    }
+    async create(input) {
+        const email = input.email.trim().toLowerCase();
+        if (!email)
+            throw new Error('email is required');
+        if (!input.name?.trim())
+            throw new Error('name is required');
+        const user = input.userId
+            ? await SiteUserModel.findById(input.userId)
+            : await this.findOrCreateSiteUser({
+                email,
+                fullName: input.fullName,
+                phone: input.phone,
+            });
+        if (!user)
+            throw new Error('Site user not found');
+        // Keep email on the user in sync when saving for an existing id.
+        if (input.userId && user.email?.toLowerCase() !== email) {
+            // Prefer the authenticated user's email for self-saves; do not overwrite
+            // a different account. Require email match.
+            if (user.email && user.email.toLowerCase() !== email) {
+                throw new Error('Email does not match the signed-in user');
+            }
+        }
+        // Idempotent create (S-43): same client + same criteria returns the
+        // existing search, so a retry never creates a duplicate (or re-baselines).
+        const criteriaKey = savedSearchCriteriaKey({
+            filters: input.filters,
+            polygons: input.polygons || [],
+            mapBounds: input.mapBounds,
+        });
+        const existing = await this.findExistingDigest(user._id, email, criteriaKey);
+        if (existing) {
+            this.logger.info({ data: { searchId: String(existing._id), email } }, '[SiteDigest] duplicate create — returning existing search');
+            return this.toApiShape(existing);
+        }
+        const { mlsNumbers, totalCount } = await this.snapshotMatches(input.filters);
+        let doc;
+        try {
+            doc = await SavedSearchModel.create({
+                userId: user._id,
+                criteriaKey,
+                name: input.name.trim(),
+                filters: input.filters,
+                polygons: input.polygons || [],
+                mapBounds: input.mapBounds,
+                alertFrequency: 'daily',
+                source: 'site',
+                deliveryMode: 'site_digest',
+                deliveryStatus: 'active',
+                email,
+                // Intentionally not writing repliersClientId — digests do not use Repliers alerts.
+                totalMatchCount: totalCount,
+                // Silent baseline — already-known inventory, never emailed as "new".
+                pendingMlsNumbers: [],
+                sentMlsNumbers: mlsNumbers,
+                lastAlertedAt: new Date(),
+                newCount: 0,
+            });
+        }
+        catch (err) {
+            // Concurrent retry raced past findOne — unique index wins; return the winner.
+            if (isDuplicateKeyError(err)) {
+                const raced = await this.findExistingDigest(user._id, email, criteriaKey);
+                if (raced) {
+                    this.logger.info({ data: { searchId: String(raced._id), email } }, '[SiteDigest] duplicate key on create — returning existing search');
+                    return this.toApiShape(raced);
+                }
+            }
+            throw err;
+        }
+        this.logger.info({
+            data: {
+                searchId: String(doc._id),
+                email,
+                baselineCount: mlsNumbers.length,
+                totalMatchCount: totalCount,
+            },
+        }, '[SiteDigest] created with silent baseline');
+        return this.toApiShape(doc);
+    }
+    async findExistingDigest(userId, email, criteriaKey) {
+        const byKey = (await SavedSearchModel.findOne({
+            userId,
+            source: 'site',
+            deliveryMode: 'site_digest',
+            criteriaKey,
+        })) ||
+            // Agent-for-client retries: also match on recipient email in case the
+            // SiteUser row was re-resolved between attempts.
+            (await SavedSearchModel.findOne({
+                email,
+                source: 'site',
+                deliveryMode: 'site_digest',
+                criteriaKey,
+            }));
+        if (byKey)
+            return byKey;
+        // Legacy docs created before criteriaKey existed: compare by hash.
+        const legacy = await SavedSearchModel.find({
+            $or: [{ userId }, { email }],
+            source: 'site',
+            deliveryMode: 'site_digest',
+            criteriaKey: { $exists: false },
+        });
+        return (legacy.find((doc) => savedSearchCriteriaKey({
+            filters: doc.filters || {},
+            polygons: doc.polygons || [],
+            mapBounds: doc.mapBounds,
+        }) === criteriaKey) || null);
+    }
+    async findOrCreateSiteUser(input) {
+        const email = input.email.trim().toLowerCase();
+        const existing = await SiteUserModel.findOne({ email });
+        if (existing) {
+            const updates = {};
+            if (!existing.name && input.fullName)
+                updates['name'] = input.fullName;
+            if (!existing.phone && input.phone)
+                updates['phone'] = input.phone;
+            if (Object.keys(updates).length) {
+                await SiteUserModel.updateOne({ _id: existing._id }, { $set: updates });
+            }
+            return existing;
+        }
+        return SiteUserModel.create({
+            email,
+            name: input.fullName || undefined,
+            phone: input.phone || undefined,
+            favorites: [],
+            searchHistory: [],
+        });
+    }
+    async listForUser(userId) {
+        const docs = await SavedSearchModel.find({
+            userId,
+            source: 'site',
+            deliveryMode: 'site_digest',
+        })
+            .sort({ createdAt: -1 })
+            .limit(100);
+        return docs.map((d) => this.toApiShape(d));
+    }
+    async update(searchId, userId, patch) {
+        if (!isMongoObjectId(searchId))
+            return null;
+        const doc = await SavedSearchModel.findOne({
+            _id: searchId,
+            userId,
+            deliveryMode: 'site_digest',
+            source: 'site',
+        });
+        if (!doc)
+            return null;
+        if (patch.name?.trim())
+            doc.name = patch.name.trim();
+        if (patch.deliveryStatus)
+            doc.deliveryStatus = patch.deliveryStatus;
+        // Criteria edit (Ruuster parity: "saved search updated"). When the
+        // normalized criteria actually change, apply them and silently
+        // re-baseline — inventory under the NEW criteria is already known to the
+        // lead, so it must not arrive as "new matches" tomorrow (mirrors create).
+        if (patch.criteria) {
+            const oldFilters = (doc.filters || {});
+            const newKey = savedSearchCriteriaKey({
+                filters: patch.criteria.filters,
+                polygons: patch.criteria.polygons || [],
+                mapBounds: patch.criteria.mapBounds ?? doc.mapBounds,
+            });
+            const oldKey = doc.criteriaKey ||
+                savedSearchCriteriaKey({
+                    filters: oldFilters,
+                    polygons: doc.polygons || [],
+                    mapBounds: doc.mapBounds,
+                });
+            if (newKey !== oldKey) {
+                const changes = diffCriteria(oldFilters, patch.criteria.filters);
+                const { mlsNumbers, totalCount } = await this.snapshotMatches(patch.criteria.filters);
+                doc.filters = patch.criteria.filters;
+                if (patch.criteria.polygons)
+                    doc.polygons = patch.criteria.polygons;
+                if (patch.criteria.mapBounds)
+                    doc.mapBounds = patch.criteria.mapBounds;
+                doc.criteriaKey = newKey;
+                doc.totalMatchCount = totalCount;
+                doc.pendingMlsNumbers = [];
+                doc.sentMlsNumbers = mlsNumbers;
+                doc.lastAlertedAt = new Date();
+                doc.newCount = 0;
+                await doc.save();
+                if (doc.email) {
+                    await trackLeadActivitySafe(buildSavedSearchUpdateActivity({
+                        email: doc.email,
+                        searchName: doc.name,
+                        searchId: String(doc._id),
+                        changes,
+                        totalMatchCount: totalCount,
+                    }));
+                }
+                this.logger.info({
+                    data: {
+                        searchId: String(doc._id),
+                        changes: changes.length,
+                        baselineCount: mlsNumbers.length,
+                    },
+                }, '[SiteDigest] criteria updated — silent re-baseline + activity');
+                return this.toApiShape(doc);
+            }
+        }
+        // Digests are always daily.
+        doc.alertFrequency = 'daily';
+        await doc.save();
+        return this.toApiShape(doc);
+    }
+    async delete(searchId, userId) {
+        if (!isMongoObjectId(searchId))
+            return false;
+        const result = await SavedSearchModel.deleteOne({
+            _id: searchId,
+            userId,
+            deliveryMode: 'site_digest',
+            source: 'site',
+        });
+        return result.deletedCount === 1;
+    }
+    async getOne(searchId, userId) {
+        if (!isMongoObjectId(searchId))
+            return null;
+        const doc = await SavedSearchModel.findOne({
+            _id: searchId,
+            userId,
+            deliveryMode: 'site_digest',
+            source: 'site',
+        });
+        return doc ? this.toApiShape(doc) : null;
+    }
+    /** In-app Updates: pending queue + most recent emailed digest MLS numbers. */
+    async getUpdates(searchId, userId) {
+        if (!isMongoObjectId(searchId))
+            return null;
+        const doc = await SavedSearchModel.findOne({
+            _id: searchId,
+            userId,
+            deliveryMode: 'site_digest',
+            source: 'site',
+        }).lean();
+        if (!doc)
+            return null;
+        const pendingMlsNumbers = [...(doc.pendingMlsNumbers || [])];
+        let lastDigestMlsNumbers = [...(doc.lastDigestMlsNumbers || [])];
+        // Backfill for digests emailed before lastDigestMlsNumbers existed.
+        if (!lastDigestMlsNumbers.length && (doc.newCount || 0) > 0) {
+            const sent = doc.sentMlsNumbers || [];
+            lastDigestMlsNumbers = sent.slice(-Math.min(doc.newCount || 0, sent.length));
+        }
+        const seen = new Set();
+        const updateMlsNumbers = [];
+        for (const mls of [...pendingMlsNumbers, ...lastDigestMlsNumbers]) {
+            if (!mls || seen.has(mls))
+                continue;
+            seen.add(mls);
+            updateMlsNumbers.push(mls);
+        }
+        return {
+            searchId: String(doc._id),
+            name: doc.name,
+            pendingMlsNumbers,
+            lastDigestMlsNumbers,
+            updateMlsNumbers,
+            newCount: doc.newCount || lastDigestMlsNumbers.length,
+            pendingCount: pendingMlsNumbers.length,
+            lastDigestAt: doc.lastDigestAt,
+            lastAlertedAt: doc.lastAlertedAt,
+        };
+    }
+    /** Daily: discover new matches, enqueue, send up to BATCH_SIZE (or skip if empty). */
+    async processDueDigests(limit = 25) {
+        const startOfToday = new Date();
+        startOfToday.setHours(0, 0, 0, 0);
+        const due = await SavedSearchModel.find({
+            deliveryMode: 'site_digest',
+            deliveryStatus: 'active',
+            source: 'site',
+            $or: [
+                { lastAlertedAt: { $exists: false } },
+                { lastAlertedAt: { $lt: startOfToday } },
+            ],
+        })
+            .sort({ lastAlertedAt: 1 })
+            .limit(limit);
+        let emailed = 0;
+        let skippedEmpty = 0;
+        let errors = 0;
+        for (const doc of due) {
+            try {
+                const result = await this.processOne(doc);
+                if (result.sent)
+                    emailed += 1;
+                else
+                    skippedEmpty += 1;
+            }
+            catch (err) {
+                errors += 1;
+                this.logger.error({ err, data: { searchId: String(doc._id) } }, '[SiteDigest] process failed');
+            }
+        }
+        return {
+            processed: due.length,
+            emailed,
+            skippedEmpty,
+            errors,
+        };
+    }
+    async processOne(doc) {
+        await this.discoverAndEnqueue(doc);
+        const pending = [...(doc.pendingMlsNumbers || [])];
+        if (!pending.length) {
+            doc.lastAlertedAt = new Date();
+            doc.newCount = 0;
+            await doc.save();
+            return { sent: false };
+        }
+        const batch = pending.splice(0, CRM_BATCH_SIZE);
+        const listings = await this.fetchPreviews(batch);
+        const email = (doc.email || '').toLowerCase();
+        if (!email)
+            throw new Error('Saved search missing email');
+        await this.sendDigestEmail({
+            email,
+            userId: String(doc.userId),
+            searchId: String(doc._id),
+            searchName: doc.name,
+            listings,
+            remainingCount: pending.length,
+        });
+        doc.pendingMlsNumbers = pending;
+        doc.sentMlsNumbers = [...(doc.sentMlsNumbers || []), ...batch];
+        doc.lastDigestMlsNumbers = batch;
+        doc.lastDigestAt = new Date();
+        doc.lastAlertedAt = doc.lastDigestAt;
+        doc.newCount = batch.length;
+        // Digests stay active — empty pending just means nothing new today.
+        await doc.save();
+        return { sent: true };
+    }
+    async discoverAndEnqueue(doc) {
+        const { mlsNumbers, totalCount } = await this.snapshotMatches(doc.filters || {});
+        doc.totalMatchCount = totalCount;
+        const known = new Set([
+            ...(doc.sentMlsNumbers || []),
+            ...(doc.pendingMlsNumbers || []),
+        ]);
+        const fresh = mlsNumbers.filter((mls) => !known.has(mls));
+        if (fresh.length) {
+            doc.pendingMlsNumbers = [...(doc.pendingMlsNumbers || []), ...fresh];
+        }
+        return fresh.length;
+    }
+    async snapshotMatches(filters) {
+        const base = filtersToListingsSearchParams(filters);
+        await applyClubCommunityScope(base);
+        const mlsNumbers = [];
+        let pageNum = 1;
+        let totalCount = 0;
+        const pageSize = 100;
+        while (mlsNumbers.length < CRM_MAX_SNAPSHOT) {
+            const params = {
+                ...base,
+                pageNum,
+                resultsPerPage: pageSize,
+                listings: true,
+            };
+            const result = (await this.listings.search(params));
+            if (pageNum === 1)
+                totalCount = result.count ?? 0;
+            const listings = result.listings || [];
+            if (!listings.length)
+                break;
+            for (const raw of listings) {
+                const mls = String(raw['mlsNumber'] || '');
+                if (!mls || mlsNumbers.includes(mls))
+                    continue;
+                mlsNumbers.push(mls);
+                if (mlsNumbers.length >= CRM_MAX_SNAPSHOT)
+                    break;
+            }
+            const numPages = result.numPages ?? pageNum;
+            if (pageNum >= numPages)
+                break;
+            pageNum += 1;
+        }
+        return { mlsNumbers, totalCount };
+    }
+    async fetchPreviews(mlsNumbers) {
+        if (!mlsNumbers.length)
+            return [];
+        const out = [];
+        const chunkSize = 50;
+        for (let i = 0; i < mlsNumbers.length; i += chunkSize) {
+            const chunk = mlsNumbers.slice(i, i + chunkSize);
+            try {
+                const result = (await this.listings.search({
+                    mlsNumber: chunk,
+                    status: [RplStatus.A, RplStatus.U],
+                    resultsPerPage: chunk.length,
+                    listings: true,
+                }));
+                const byMls = new Map();
+                for (const raw of result.listings || []) {
+                    const preview = listingPreview(raw);
+                    if (preview)
+                        byMls.set(preview.mlsNumber, preview);
+                }
+                for (const mls of chunk) {
+                    const p = byMls.get(mls);
+                    if (p)
+                        out.push(p);
+                    else
+                        out.push({
+                            mlsNumber: mls,
+                            addressLine: `Listing ${mls}`,
+                            cityLine: '',
+                            urlPath: `/listing/${mls}`,
+                        });
+                }
+            }
+            catch (err) {
+                this.logger.warn({ err, data: { chunk } }, '[SiteDigest] preview fetch failed');
+                for (const mls of chunk) {
+                    out.push({
+                        mlsNumber: mls,
+                        addressLine: `Listing ${mls}`,
+                        cityLine: '',
+                        urlPath: `/listing/${mls}`,
+                    });
+                }
+            }
+        }
+        return out;
+    }
+    async sendDigestEmail(opts) {
+        const { url: viewUrl } = await this.magicLink.generate({
+            userId: opts.userId,
+            purpose: 'site_saved_search_digest',
+            destinationPath: `/account/saved-searches/${opts.searchId}`,
+            ttlDays: MAGIC_TTL_DAYS,
+        });
+        const team = backendTenant.brand.teamName;
+        const baseUrl = backendTenant.brand.siteUrl.replace(/\/$/, '');
+        const engagement = { email: opts.email, campaign: `digest:${opts.searchId}` };
+        const n = opts.listings.length;
+        const subject = n === 1
+            ? `1 new listing matches “${opts.searchName}”`
+            : `${n} new listings match “${opts.searchName}”`;
+        const remainingNote = opts.remainingCount > 0
+            ? `<p style="margin:12px 0 0;color:#555;font-size:14px;">We’ll send up to ${CRM_BATCH_SIZE} more tomorrow (${opts.remainingCount.toLocaleString()} still queued).</p>`
+            : '';
+        const cards = opts.listings
+            .map((l) => {
+            const price = formatPrice(l.listPrice);
+            const details = [
+                l.beds != null ? `${l.beds} bed` : null,
+                l.baths != null ? `${l.baths} bath` : null,
+                l.sqft != null ? `${l.sqft} sqft` : null,
+            ]
+                .filter(Boolean)
+                .join(' · ');
+            const href = trackedListingUrl(`${baseUrl}${l.urlPath}`, {
+                ...engagement,
+                mlsNumber: l.mlsNumber,
+            });
+            const img = l.imageUrl
+                ? `<img src="${escapeHtml(l.imageUrl)}" alt="" width="280" style="display:block;width:100%;max-width:280px;height:160px;object-fit:cover;border-radius:8px 8px 0 0;" />`
+                : '';
+            return `<a href="${escapeHtml(href)}" style="display:block;text-decoration:none;color:${NAVY};border:1px solid #ebe7db;border-radius:8px;overflow:hidden;margin:0 0 12px;">
+              ${img}
+              <div style="padding:12px 14px;">
+                <div style="font-weight:700;font-size:16px;">${escapeHtml(price || 'Price on request')}</div>
+                <div style="font-size:13px;color:#444;margin-top:4px;">${escapeHtml(l.addressLine)}</div>
+                <div style="font-size:12px;color:#777;">${escapeHtml(l.cityLine)}</div>
+                ${details ? `<div style="font-size:12px;color:#666;margin-top:4px;">${escapeHtml(details)}</div>` : ''}
+              </div>
+            </a>`;
+        })
+            .join('');
+        const html = `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#f7f5ef;font-family:Georgia,serif;">
+      <div style="max-width:560px;margin:24px auto;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #ebe7db;">
+        <div style="background:${NAVY};color:#fff;padding:20px 24px;">
+          <div style="font-size:13px;letter-spacing:0.08em;text-transform:uppercase;color:${GOLD};">${escapeHtml(team)}</div>
+          <div style="font-size:22px;font-weight:700;margin-top:6px;">New matches</div>
+        </div>
+        <div style="padding:24px;">
+          <p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#333;">
+            <strong>${n}</strong> new listing${n === 1 ? '' : 's'} match your saved search
+            <strong>${escapeHtml(opts.searchName)}</strong>.
+          </p>
+          ${cards}
+          ${remainingNote}
+          <p style="margin:20px 0 0;">
+            <a href="${escapeHtml(viewUrl)}" style="display:inline-block;background:${GOLD};color:#fff;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:8px;">View updates</a>
+          </p>
+        </div>
+      </div>
+      ${openPixelTag(baseUrl, engagement)}
+    </body></html>`;
+        const text = [
+            `${n} new listing${n === 1 ? '' : 's'} match “${opts.searchName}”.`,
+            opts.remainingCount > 0
+                ? `${opts.remainingCount} more will be emailed tomorrow.`
+                : '',
+            `View: ${viewUrl}`,
+        ]
+            .filter(Boolean)
+            .join('\n\n');
+        await this.sendgrid.send({
+            to: { email: opts.email },
+            fromName: team,
+            subject,
+            html,
+            text,
+        });
+    }
+    toApiShape(doc) {
+        const filters = (doc.filters || {});
+        const listingStatus = String(filters['listingStatus'] || 'active');
+        const type = listingStatus === 'rent' ? 'lease' : 'sale';
+        const cities = filters['city'];
+        const neighborhoods = filters['neighborhood'];
+        const polygons = doc.polygons || [];
+        const includes = polygons.filter((p) => p.type === 'include').map((p) => p.coords);
+        const excludes = polygons
+            .filter((p) => p.type === 'exclude')
+            .map((p) => p.coords);
+        return {
+            searchId: String(doc._id),
+            clientId: doc.repliersClientId || 0,
+            name: doc.name,
+            notificationFrequency: 'daily',
+            deliveryMode: 'site_digest',
+            deliveryStatus: doc.deliveryStatus,
+            status: doc.deliveryStatus === 'active',
+            type,
+            class: Array.isArray(filters['class'])
+                ? filters['class']
+                : ['residential'],
+            customFilters: filters,
+            cities: Array.isArray(cities)
+                ? cities
+                : cities
+                    ? [String(cities)]
+                    : undefined,
+            neighborhoods: neighborhoods,
+            minBeds: typeof filters['minBeds'] === 'number' ? filters['minBeds'] : undefined,
+            minBaths: typeof filters['minBaths'] === 'number' ? filters['minBaths'] : undefined,
+            minPrice: typeof filters['minPrice'] === 'number' ? filters['minPrice'] : undefined,
+            maxPrice: typeof filters['maxPrice'] === 'number' ? filters['maxPrice'] : undefined,
+            minGarageSpaces: typeof filters['minGarageSpaces'] === 'number'
+                ? filters['minGarageSpaces']
+                : undefined,
+            minParkingSpaces: typeof filters['minParkingSpaces'] === 'number'
+                ? filters['minParkingSpaces']
+                : undefined,
+            maxMaintenanceFee: typeof filters['maxMaintenanceFee'] === 'number'
+                ? filters['maxMaintenanceFee']
+                : undefined,
+            map: includes.length ? includes : undefined,
+            excludePolygons: excludes.length ? excludes : undefined,
+            pendingCount: (doc.pendingMlsNumbers || []).length,
+            sentCount: (doc.sentMlsNumbers || []).length,
+            newCount: doc.newCount || 0,
+            lastAlertedAt: doc.lastAlertedAt,
+            lastDigestAt: doc.lastDigestAt,
+            lastDigestMlsNumbers: [...(doc.lastDigestMlsNumbers || [])],
+            pendingMlsNumbers: [...(doc.pendingMlsNumbers || [])],
+            totalMatchCount: doc.totalMatchCount,
+            createdAt: doc.createdAt,
+        };
+    }
+}
+//# sourceMappingURL=siteSavedSearchDigest.js.map

@@ -1,0 +1,1 @@
+{"version":3,"file":"oauth.d.ts","sourceRoot":"","sources":["../../src/validate/oauth.ts"],"names":[],"mappings":"AAAA,OAAO,EAAE,cAAc,EAAE,MAAM,iBAAiB,CAAA;AAChD,OAAO,GAAG,MAAM,KAAK,CAAA;AACrB,eAAO,MAAM,cAAc,kCAKzB,CAAA;AACF,MAAM,WAAW,cAAc;IAC7B,QAAQ,EAAE,cAAc,CAAA;CACzB"}

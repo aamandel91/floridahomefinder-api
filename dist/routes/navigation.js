@@ -1,0 +1,145 @@
+import { Router } from 'express';
+import { NavigationService } from '../services/navigation.js';
+import { NavigationRepository } from '../repository/navigation.js';
+const router = Router();
+function getService() {
+    return new NavigationService(new NavigationRepository());
+}
+function requireId(req) {
+    const id = req.params.id;
+    if (!id) {
+        return null;
+    }
+    return id;
+}
+function requireOrgId(req) {
+    return BigInt(req.orgId);
+}
+router.get('/', async (req, res, next) => {
+    try {
+        const service = getService();
+        const orgId = requireOrgId(req);
+        const filters = {};
+        if (req.query.position) {
+            filters.position = req.query.position;
+        }
+        if (req.query.is_visible !== undefined) {
+            filters.visible = req.query.is_visible === 'true';
+        }
+        const items = await service.getItems(orgId, filters);
+        res.json({ items });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.post('/reorder', async (req, res, next) => {
+    try {
+        const service = getService();
+        const orgId = requireOrgId(req);
+        const { position, itemIds } = req.body;
+        if (!position || !itemIds || !Array.isArray(itemIds)) {
+            return res.status(400).json({
+                error: 'Position and itemIds array are required',
+            });
+        }
+        const items = await service.reorderItems(orgId, position, itemIds.map((id) => BigInt(id)));
+        res.json({ items });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.get('/:id', async (req, res, next) => {
+    try {
+        const service = getService();
+        const orgId = requireOrgId(req);
+        const idParam = requireId(req);
+        if (!idParam) {
+            return res.status(400).json({ error: 'Id is required' });
+        }
+        const item = await service.getItemById(orgId, BigInt(idParam));
+        if (!item) {
+            return res.status(404).json({ error: 'Navigation item not found' });
+        }
+        res.json({ item });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.post('/', async (req, res, next) => {
+    try {
+        const service = getService();
+        const orgId = requireOrgId(req);
+        const input = req.body;
+        const item = await service.createItem(orgId, input);
+        res.status(201).json({ item });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.patch('/:id', async (req, res, next) => {
+    try {
+        const service = getService();
+        const orgId = requireOrgId(req);
+        const idParam = requireId(req);
+        if (!idParam) {
+            return res.status(400).json({ error: 'Id is required' });
+        }
+        const input = req.body;
+        const item = await service.updateItem(orgId, BigInt(idParam), input);
+        res.json({ item });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.delete('/:id', async (req, res, next) => {
+    try {
+        const service = getService();
+        const orgId = requireOrgId(req);
+        const idParam = requireId(req);
+        if (!idParam) {
+            return res.status(400).json({ error: 'Id is required' });
+        }
+        const success = await service.deleteItem(orgId, BigInt(idParam));
+        res.json({ success });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.post('/:id/duplicate', async (req, res, next) => {
+    try {
+        const service = getService();
+        const orgId = requireOrgId(req);
+        const idParam = requireId(req);
+        if (!idParam) {
+            return res.status(400).json({ error: 'Id is required' });
+        }
+        const item = await service.duplicateItem(orgId, BigInt(idParam));
+        res.status(201).json({ item });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.post('/:id/toggle-visibility', async (req, res, next) => {
+    try {
+        const service = getService();
+        const orgId = requireOrgId(req);
+        const idParam = requireId(req);
+        if (!idParam) {
+            return res.status(400).json({ error: 'Id is required' });
+        }
+        const item = await service.toggleVisibility(orgId, BigInt(idParam));
+        res.json({ item });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+export default router;
+//# sourceMappingURL=navigation.js.map

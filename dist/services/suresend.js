@@ -1,0 +1,772 @@
+import config from '../config.js';
+import { tenant } from '../config/tenant.config.js';
+import { ApiError } from '../lib/errors.js';
+import { resolveProvidedName } from './suresendName.js';
+import { submissionIdForLead } from './suresendSubmissionId.js';
+import { CHATGPT_VISIT_NOTE_LINE, firstTouchUtmSourceFromLead, isChatGptUtmSource, preserveExistingCrmSourceForChatGptVisit, resolveSureSendPersonSource, SURESEND_SOURCE_CHATGPT, } from './suresendCrmSource.js';
+import { applyWebsitePageFieldPolicy, WEBSITE_LANDING_PAGE_FIELD, } from './suresendWebsitePageFields.js';
+import { mergeLeadRoutingFields, readPersonLeadRoutingState, shouldEnrollBuyerAutomation, } from './suresendLeadDefaults.js';
+const BASE_URL = 'https://api.suresend.ai/api/partner';
+/** Wall clock per SureSend HTTP call — avoids hanging lead submits on a stuck socket. */
+const SURESEND_REQUEST_TIMEOUT_MS = 8_000;
+const TAG_MAP = {
+    tour_request: ['website_lead', 'tour_request', 'high_intent', 'Website Tour Requested'],
+    contact: ['website_lead', 'contact_form'],
+    contact_request: ['website_lead', 'contact_form', 'Website General Inquiry'],
+    documents_request: ['website_lead', 'Website Documents Requested'],
+    history_request: ['website_lead', 'Website Property History Requested'],
+    cma_request: ['website_lead', 'Website CMA Requested'],
+    prequalification_request: ['website_lead', 'Website Prequalification Requested'],
+    hoa_request: ['website_lead', 'Website HOA Information Requested'],
+    pricing_request: ['website_lead', 'Website Pricing Question'],
+    // Lender follow-up only. `website_lead` starts the standard buyer drip.
+    financing_request: ['Website Financing Requested', 'Requested Financing'],
+    open_house: ['website_lead', 'open_house', 'in_person', 'openhouse-attendee'],
+    offer: ['website_lead', 'offer_interest', 'hot_lead'],
+    offer_request: ['website_lead', 'offer_interest', 'hot_lead', 'Website Start An Offer'],
+    estimate: ['website_lead', 'home_value_estimate', 'Requested Home Value'],
+    notification: ['website_lead', 'notification_alert'],
+    registration: ['website_lead', 'site_registration'],
+};
+const PARTIAL_TAG = 'incomplete-registration';
+const CLICK_TAGS = new Set(['Website Call Clicked', 'Website Text Clicked']);
+function token() {
+    const value = config.suresend.apiToken;
+    if (!value) {
+        throw new ApiError('SureSend is not configured on the backend', {
+            status: 503,
+        });
+    }
+    return value;
+}
+const MAX_RATE_LIMIT_RETRIES = 3;
+async function request(path, options = {}, rateLimitAttempt = 0) {
+    const headers = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'User-Agent': 'floridaclub-backend-suresend/1.0',
+        Authorization: `Bearer ${token()}`,
+        ...options.headers,
+    };
+    if (config.suresend.systemId) {
+        headers['X-System-Id'] = config.suresend.systemId;
+    }
+    const response = await fetch(`${BASE_URL}${path}`, {
+        ...options,
+        headers,
+        signal: AbortSignal.timeout(SURESEND_REQUEST_TIMEOUT_MS),
+    });
+    if (response.status === 429) {
+        if (rateLimitAttempt >= MAX_RATE_LIMIT_RETRIES) {
+            throw new ApiError(`SureSend API error: 429 Too Many Requests — exceeded ${MAX_RATE_LIMIT_RETRIES} retries`, { status: 502 });
+        }
+        const retryAfter = response.headers.get('Retry-After');
+        const waitMs = retryAfter ? parseInt(retryAfter, 10) * 1000 : 5000;
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        return request(path, options, rateLimitAttempt + 1);
+    }
+    if (!response.ok) {
+        const body = await response.text().catch(() => '');
+        throw new ApiError(`SureSend API error: ${response.status} ${response.statusText} — ${body}`, { status: 502 });
+    }
+    if (response.status === 204)
+        return {};
+    return (await response.json());
+}
+function personIdFrom(raw) {
+    return String(raw?.data?.id || raw?.person?.id || raw?.id || '');
+}
+function clubSlugFromPublicPath(clubPath) {
+    const segment = clubPath.replace(/\/$/, '').split('/').filter(Boolean).pop();
+    return segment?.trim().toLowerCase() ?? '';
+}
+function clubIntentTags(intent) {
+    if (intent === 'buying')
+        return ['buyer'];
+    if (intent === 'selling')
+        return ['seller'];
+    if (intent === 'both')
+        return ['buyer', 'seller'];
+    return [];
+}
+function applyClubLeadTags(tags, input, source) {
+    const isClubLead = source === 'club_page' ||
+        source === 'club_docs' ||
+        input.formType === 'club_document_unlock';
+    if (!isClubLead)
+        return;
+    const fields = input.customFields;
+    if (!fields)
+        return;
+    const slugRaw = fields.club_slug ?? fields.clubSlug;
+    const slug = typeof slugRaw === 'string' && slugRaw.trim()
+        ? slugRaw.trim().toLowerCase()
+        : typeof fields.clubPath === 'string'
+            ? clubSlugFromPublicPath(fields.clubPath)
+            : '';
+    if (slug)
+        tags.add(`club:${slug}`);
+    const intent = fields.buyer_intent ?? fields.intent;
+    for (const tag of clubIntentTags(intent))
+        tags.add(tag);
+}
+/** Exported for unit tests (formType → tag mapping, incl. Zillow-parity tags). */
+export function resolveTags(input) {
+    const tags = new Set(TAG_MAP[input.formType || ''] || ['website_lead']);
+    const source = input.source || '';
+    if (source === 'site_registration_partial') {
+        tags.add(PARTIAL_TAG);
+        tags.add('site_registration_partial');
+    }
+    if (source === 'site_registration')
+        tags.add('site_registration');
+    if (source === 'site_login')
+        tags.add('site_login');
+    if (source.startsWith('notification_'))
+        tags.add('notification_alert');
+    for (const tag of input.tags || []) {
+        if (tag)
+            tags.add(tag);
+    }
+    applyClubLeadTags(tags, input, source);
+    if (input.formType === 'financing_request') {
+        tags.delete('website_lead');
+        tags.delete('Website Prequalification Requested');
+        tags.delete('contact_form');
+        tags.add('Website Financing Requested');
+    }
+    return Array.from(tags);
+}
+const BUYER_DRIP_TAGS = new Set([
+    'website_lead',
+    'Website Prequalification Requested',
+    'contact_form',
+]);
+async function loadMortgagePartner() {
+    const empty = { companyName: '', nmlsNumber: '', crmUserId: '' };
+    try {
+        const { adminSettingsService } = await import('./instances.js');
+        const setting = await adminSettingsService.getSetting('cta_settings');
+        const partner = setting?.value
+            ?.mortgagePartner;
+        return {
+            companyName: typeof partner?.companyName === 'string' ? partner.companyName.trim() : '',
+            nmlsNumber: typeof partner?.nmlsNumber === 'string' ? partner.nmlsNumber.trim() : '',
+            crmUserId: typeof partner?.crmUserId === 'string' ? partner.crmUserId.trim() : '',
+        };
+    }
+    catch (err) {
+        console.error('[SureSend] Failed to load mortgage partner for financing lead:', err);
+        return empty;
+    }
+}
+/** Assign Get Pre Approved to the admin lender and the lender follow-up. */
+async function withLenderFollowUp(input) {
+    const partner = await loadMortgagePartner();
+    const tags = (input.tags || []).filter((tag) => tag && !BUYER_DRIP_TAGS.has(tag));
+    if (!tags.includes('Website Financing Requested')) {
+        tags.push('Website Financing Requested');
+    }
+    return {
+        ...input,
+        tags,
+        ...(partner.crmUserId ? { assignedUserId: partner.crmUserId } : {}),
+        customFields: {
+            ...(input.customFields || {}),
+            lead_profile: 'lender_follow_up',
+            ...(partner.companyName ? { lender_company: partner.companyName } : {}),
+            ...(partner.nmlsNumber ? { lender_nmls: partner.nmlsNumber } : {}),
+        },
+    };
+}
+function readCustomFieldsRecord(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+        return undefined;
+    return value;
+}
+function buildCustomFields(input, existingCustomFields) {
+    const fields = {
+        ...(input.customFields || {}),
+    };
+    const legacyLanding = fields[WEBSITE_LANDING_PAGE_FIELD];
+    if (legacyLanding != null && fields.landing_page == null) {
+        fields.landing_page = legacyLanding;
+    }
+    delete fields[WEBSITE_LANDING_PAGE_FIELD];
+    // Always stamp the CRM site from the active tenant (never trust client alone).
+    fields.site = tenant.crmSite;
+    if (input.mlsNumber)
+        fields.interested_mls = input.mlsNumber;
+    if (input.propertyAddress)
+        fields.interested_address = input.propertyAddress;
+    if (input.source)
+        fields.lead_source_page = input.source;
+    if (input.trafficType)
+        fields.traffic_type = input.trafficType;
+    if (input.utm?.source)
+        fields.utm_source = input.utm.source;
+    if (input.utm?.medium)
+        fields.utm_medium = input.utm.medium;
+    if (input.utm?.campaign)
+        fields.utm_campaign = input.utm.campaign;
+    if (input.utm?.content)
+        fields.utm_content = input.utm.content;
+    if (input.utm?.term)
+        fields.utm_term = input.utm.term;
+    if (input.gclid)
+        fields.gclid = input.gclid;
+    if (input.gbraid)
+        fields.gbraid = input.gbraid;
+    if (input.wbraid)
+        fields.wbraid = input.wbraid;
+    if (input.consentText)
+        fields.tcpa_consent_text = input.consentText;
+    if (input.consentPolicyDate) {
+        fields.tcpa_consent_policy_date = input.consentPolicyDate;
+    }
+    const views = input.viewedListings || [];
+    if (views.length) {
+        fields.viewed_listings_count = views.length;
+        fields.viewed_listings = views
+            .map((view) => view.mlsNumber)
+            .filter(Boolean)
+            .slice(0, 20)
+            .join(', ');
+    }
+    const merged = applyWebsitePageFieldPolicy(fields, {
+        existing: existingCustomFields,
+        source: input.source,
+    });
+    const customFields = Object.keys(merged.customFields).length
+        ? merged.customFields
+        : undefined;
+    return {
+        customFields,
+        ...(merged.formSubmitPage ? { formSubmitPage: merged.formSubmitPage } : {}),
+    };
+}
+function personBody(input) {
+    // Omit name fields entirely when not provided, so a PUT update leaves the
+    // contact's existing first/last name untouched (S-40).
+    const body = {};
+    if (input.includeSource !== false) {
+        body.source = input.source || 'website';
+    }
+    if (input.firstName !== undefined)
+        body.firstName = input.firstName;
+    if (input.lastName !== undefined)
+        body.lastName = input.lastName;
+    if (input.assignedUserId)
+        body.assignedUserId = input.assignedUserId;
+    if (input.stage)
+        body.stage = input.stage;
+    if (input.customFields)
+        body.customFields = input.customFields;
+    if (input.email)
+        body.emails = [{ value: input.email, isPrimary: true }];
+    if (input.phone) {
+        body.phones = [{ value: input.phone, type: 'mobile', isPrimary: true }];
+    }
+    return body;
+}
+function noteSubject(input) {
+    const address = input.propertyAddress || 'Website';
+    switch (input.formType) {
+        case 'tour_request':
+            return `Tour Request — ${address}`;
+        case 'open_house':
+            return `Open House Sign-In — ${address}`;
+        case 'offer':
+            return `Offer Interest — ${address}`;
+        case 'offer_request':
+            return `Start An Offer — ${address}`;
+        case 'documents_request':
+            return `Property Documents Request — ${address}`;
+        case 'history_request':
+            return `Property History Request — ${address}`;
+        case 'cma_request':
+            return `CMA Request — ${address}`;
+        case 'prequalification_request':
+            return `Prequalification Request — ${address}`;
+        case 'financing_request':
+            return `Financing Request — ${address}`;
+        case 'hoa_request':
+            return `HOA Information Request — ${address}`;
+        case 'pricing_request':
+            return `Pricing Question — ${address}`;
+        case 'estimate':
+            return `Home Value Estimate — ${address}`;
+        default:
+            return `Contact Form — ${address}`;
+    }
+}
+export function nextBusinessDay() {
+    const date = new Date();
+    date.setDate(date.getDate() + 1);
+    while (date.getDay() === 0 || date.getDay() === 6) {
+        date.setDate(date.getDate() + 1);
+    }
+    date.setHours(9, 0, 0, 0);
+    return date.toISOString();
+}
+export async function listUsers() {
+    const users = [];
+    let offset = 0;
+    let hasMore = true;
+    while (hasMore) {
+        const raw = await request(`/users?limit=100&offset=${offset}`);
+        const rows = Array.isArray(raw.users) ? raw.users : [];
+        for (const row of rows) {
+            if (!row?.id)
+                continue;
+            users.push({
+                id: String(row.id),
+                firstName: row.firstName || '',
+                lastName: row.lastName || '',
+                email: row.email || undefined,
+                phone: row.phone || undefined,
+                role: row.role || undefined,
+                roleType: row.roleType && typeof row.roleType === 'object'
+                    ? { id: String(row.roleType.id || ''), name: row.roleType.name || '' }
+                    : undefined,
+            });
+        }
+        hasMore = Boolean(raw.hasMore) && rows.length > 0;
+        offset = raw.nextOffset ?? offset + rows.length;
+        if (rows.length === 0)
+            break;
+    }
+    return users;
+}
+let cachedDefaultAssignedUserId = null;
+async function resolveDefaultAssignedUserId() {
+    const fromEnv = config.suresend.defaultAssignedUserId.trim();
+    if (fromEnv)
+        return fromEnv;
+    if (cachedDefaultAssignedUserId !== null) {
+        return cachedDefaultAssignedUserId || undefined;
+    }
+    const email = tenant.contact.fallbackAgentEmail.trim().toLowerCase();
+    if (!email) {
+        cachedDefaultAssignedUserId = '';
+        return undefined;
+    }
+    try {
+        const users = await listUsers();
+        const match = users.find((user) => user.email?.trim().toLowerCase() === email);
+        cachedDefaultAssignedUserId = match?.id || '';
+        if (!match) {
+            console.warn(`[SureSend] No CRM user for fallback agent email ${email}; set SURESEND_DEFAULT_ASSIGNED_USER_ID`);
+        }
+        return match?.id;
+    }
+    catch (err) {
+        console.error('[SureSend] Failed to resolve default assigned user:', err);
+        cachedDefaultAssignedUserId = '';
+        return undefined;
+    }
+}
+async function fetchPersonLeadRoutingState(personId) {
+    try {
+        const raw = await request(`/people/${personId}`);
+        return readPersonLeadRoutingState(raw);
+    }
+    catch (err) {
+        console.error('[SureSend] Failed to load person stage/assignee:', err);
+        return {};
+    }
+}
+async function enrollBuyerAutomation(personId, tags) {
+    const automationId = config.suresend.leadAutomationId.trim();
+    if (!shouldEnrollBuyerAutomation(tags, automationId))
+        return;
+    try {
+        await request(`/automations/${automationId}/enrollments`, {
+            method: 'POST',
+            body: JSON.stringify({ personId }),
+        });
+    }
+    catch (err) {
+        console.error('[SureSend] Failed to enroll buyer automation:', err);
+    }
+}
+async function searchByEmail(email) {
+    const params = new URLSearchParams({ email, limit: '25' });
+    const raw = await request(`/people?${params.toString()}`);
+    const rows = raw.people || raw.data || [];
+    return rows
+        .map((row) => ({
+        ...readPersonLeadRoutingState(row),
+        id: String(row?.id || ''),
+        source: typeof row?.source === 'string' ? row.source : undefined,
+        customFields: readCustomFieldsRecord(row?.customFields),
+    }))
+        .filter((row) => row.id);
+}
+async function fetchPersonCustomFields(personId) {
+    try {
+        const raw = await request(`/people/${personId}`);
+        return readCustomFieldsRecord(raw.customFields);
+    }
+    catch (err) {
+        console.error('[SureSend] Failed to load person customFields:', err);
+        return undefined;
+    }
+}
+async function resolveExistingPersonSource(hit) {
+    if (!hit)
+        return undefined;
+    const fromSearch = hit.source?.trim();
+    if (fromSearch)
+        return fromSearch;
+    try {
+        const raw = await request(`/people/${hit.id}`);
+        const value = raw.source;
+        return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+    }
+    catch (err) {
+        console.error('[SureSend] Failed to load person source:', err);
+        return undefined;
+    }
+}
+async function resolveExistingCustomFields(hit) {
+    if (!hit)
+        return undefined;
+    const fromSearch = hit.customFields;
+    if (fromSearch && Object.keys(fromSearch).length > 0)
+        return fromSearch;
+    return fetchPersonCustomFields(hit.id);
+}
+async function attachViewedListings(personId, listings) {
+    if (!listings?.length)
+        return;
+    const seen = new Set();
+    for (const listing of listings) {
+        if (!listing.mlsNumber || seen.has(listing.mlsNumber))
+            continue;
+        seen.add(listing.mlsNumber);
+        try {
+            await request('/events', {
+                method: 'POST',
+                body: JSON.stringify({
+                    type: 'property_view',
+                    personId,
+                    property: {
+                        mlsNumber: listing.mlsNumber,
+                        address: listing.address,
+                        price: listing.price,
+                        propertyType: listing.propertyType,
+                    },
+                    metadata: {
+                        source: 'pre_signup_buffer',
+                        viewedAt: listing.viewedAt || '',
+                    },
+                }),
+            });
+        }
+        catch (err) {
+            console.error(`[SureSend] Failed to attach property_view for ${listing.mlsNumber}:`, err);
+        }
+    }
+}
+/** Apply one click tag to an existing person. Does not create or rename anyone. */
+export async function applyClickTag(email, tag) {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized || !CLICK_TAGS.has(tag)) {
+        throw new ApiError('email and a click tag are required', { status: 400 });
+    }
+    const existing = await searchByEmail(normalized);
+    const personId = existing[0]?.id;
+    if (!personId)
+        return { applied: false };
+    await request(`/people/${personId}/tags/apply`, {
+        method: 'POST',
+        body: JSON.stringify({ tags: [tag] }),
+    });
+    return { applied: true };
+}
+// ─── Generic activity primitives ─────────────────────────────
+// Used by lead-activity tracking (return visits, favorites, repeat views,
+// shares, saved-search updates, email engagement). Verified against the live
+// API (2026-10-26): POST /events accepts ANY type string and stores it
+// verbatim as `canonicalEventType`, so custom Ruuster-parity types like
+// 'login', 'share' and 'saved_search_update' are safe.
+/** Find a person's SureSend id by email. Null when no match. */
+export async function findPersonIdByEmail(email) {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized)
+        return null;
+    const existing = await searchByEmail(normalized);
+    return existing[0]?.id || null;
+}
+export async function createEventRaw(input) {
+    return request('/events', {
+        method: 'POST',
+        body: JSON.stringify(input),
+    });
+}
+export async function applyTagsToPerson(personId, tags) {
+    if (!tags.length)
+        return;
+    await request(`/people/${personId}/tags/apply`, {
+        method: 'POST',
+        body: JSON.stringify({ tags }),
+    });
+}
+export async function removeTagsFromPerson(personId, tags) {
+    if (!tags.length)
+        return;
+    await request(`/people/${personId}/tags/delete`, {
+        method: 'POST',
+        body: JSON.stringify({ tags }),
+    });
+}
+export async function createNoteForPerson(personId, subject, body) {
+    await request('/notes', {
+        method: 'POST',
+        body: JSON.stringify({ personId, subject, body }),
+    });
+}
+export async function createTaskForPerson(personId, name, type, dueDateTime) {
+    await request('/tasks', {
+        method: 'POST',
+        body: JSON.stringify({ personId, name, type, dueDateTime }),
+    });
+}
+export async function syncLead(raw) {
+    const input = raw.formType === 'financing_request' ? await withLenderFollowUp(raw) : raw;
+    const email = String(input.email || '').trim();
+    if (!email) {
+        throw new ApiError('email is required', { status: 400 });
+    }
+    const providedName = resolveProvidedName(input, email);
+    const leadSourcePage = input.source || 'website';
+    const intent = input.intent === 'identify' ? 'identify' : 'lead';
+    const existing = await searchByEmail(email);
+    let personId = existing[0]?.id;
+    const isNewPerson = !personId;
+    const chatGptVisit = isChatGptUtmSource(firstTouchUtmSourceFromLead(input));
+    let personCrmSource = resolveSureSendPersonSource(input);
+    let omitPersonSource = false;
+    let sessionNote = input.websiteSessionNote?.trim();
+    if (chatGptVisit) {
+        if (!personId) {
+            personCrmSource = SURESEND_SOURCE_CHATGPT;
+        }
+        else {
+            const existingCrmSource = await resolveExistingPersonSource(existing[0]);
+            if (preserveExistingCrmSourceForChatGptVisit(existingCrmSource)) {
+                omitPersonSource = true;
+                sessionNote = sessionNote
+                    ? `${sessionNote}\n\n${CHATGPT_VISIT_NOTE_LINE}`
+                    : CHATGPT_VISIT_NOTE_LINE;
+            }
+            else {
+                personCrmSource = SURESEND_SOURCE_CHATGPT;
+            }
+        }
+    }
+    const needsExistingAttribution = Boolean(input.customFields?.landing_page != null ||
+        input.customFields?.website_registration_page != null ||
+        input.customFields?.landing_referrer != null ||
+        input.customFields?.[WEBSITE_LANDING_PAGE_FIELD] != null ||
+        input.utm?.source ||
+        input.utm?.medium ||
+        input.utm?.campaign ||
+        input.utm?.content ||
+        input.utm?.term ||
+        input.gclid ||
+        input.gbraid ||
+        input.wbraid);
+    const existingCustomFields = personId && needsExistingAttribution
+        ? await resolveExistingCustomFields(existing[0])
+        : undefined;
+    const { customFields, formSubmitPage } = buildCustomFields(input, existingCustomFields);
+    let existingRouting;
+    if (personId) {
+        const fromSearch = existing[0]
+            ? readPersonLeadRoutingState(existing[0])
+            : {};
+        if (fromSearch.stage?.trim() || fromSearch.assignedUserId?.trim()) {
+            existingRouting = fromSearch;
+        }
+        else {
+            existingRouting = await fetchPersonLeadRoutingState(personId);
+        }
+    }
+    const defaultAssignedUserId = await resolveDefaultAssignedUserId();
+    const routing = mergeLeadRoutingFields({
+        isNew: isNewPerson,
+        inputAssignedUserId: input.assignedUserId,
+        existing: existingRouting,
+        defaultStage: config.suresend.defaultLeadStage,
+        defaultAssignedUserId,
+    });
+    const body = personBody({
+        // Existing contact: only send name fields when a real name was provided.
+        // New contact: SureSend needs a first name, so use a neutral placeholder.
+        firstName: personId ? providedName?.firstName : providedName?.firstName || 'Lead',
+        lastName: personId ? providedName?.lastName : providedName?.lastName || '',
+        email,
+        phone: input.phone,
+        source: personCrmSource,
+        includeSource: !omitPersonSource,
+        assignedUserId: routing.assignedUserId,
+        stage: routing.stage,
+        customFields,
+    });
+    if (personId) {
+        const params = new URLSearchParams();
+        if (email)
+            params.set('mergeEmails', 'true');
+        if (input.phone)
+            params.set('mergePhones', 'true');
+        if (input.tags?.length)
+            params.set('mergeTags', 'true');
+        const qs = params.toString() ? `?${params.toString()}` : '';
+        await request(`/people/${personId}${qs}`, {
+            method: 'PUT',
+            body: JSON.stringify(body),
+        });
+    }
+    else {
+        const created = await request('/people', {
+            method: 'POST',
+            body: JSON.stringify(body),
+        });
+        personId = personIdFrom(created);
+    }
+    if (!personId) {
+        throw new ApiError('SureSend did not return a person id', { status: 502 });
+    }
+    const tags = resolveTags(input);
+    if (tags.length) {
+        await request(`/people/${personId}/tags/apply`, {
+            method: 'POST',
+            body: JSON.stringify({ tags }),
+        });
+    }
+    void enrollBuyerAutomation(personId, tags);
+    if (leadSourcePage === 'site_registration') {
+        try {
+            await request(`/people/${personId}/tags/delete`, {
+                method: 'POST',
+                body: JSON.stringify({ tags: [PARTIAL_TAG] }),
+            });
+        }
+        catch (err) {
+            console.error('[SureSend] Failed to remove incomplete-registration tag:', err);
+        }
+    }
+    // Item 29 step 2: phone supplied — drop "phone-pending", keep "registered"
+    // (already applied above via resolveTags from the caller's tags).
+    if ((input.tags || []).includes('registered')) {
+        try {
+            await request(`/people/${personId}/tags/delete`, {
+                method: 'POST',
+                body: JSON.stringify({ tags: ['phone-pending', PARTIAL_TAG] }),
+            });
+        }
+        catch (err) {
+            console.error('[SureSend] Failed to remove phone-pending tag:', err);
+        }
+    }
+    let submissionEvent;
+    if (intent !== 'identify') {
+        submissionEvent = await request('/events', {
+            method: 'POST',
+            body: JSON.stringify({
+                type: 'form_submission',
+                personId,
+                ...(input.propertyAddress || input.mlsNumber
+                    ? {
+                        property: {
+                            address: input.propertyAddress,
+                            mlsNumber: input.mlsNumber,
+                        },
+                    }
+                    : {}),
+                metadata: {
+                    formType: input.formType,
+                    source: leadSourcePage,
+                    ...(formSubmitPage ? { formSubmitPage } : {}),
+                    ...(input.trafficType ? { trafficType: input.trafficType } : {}),
+                    ...(input.utm?.source ? { utm_source: input.utm.source } : {}),
+                    ...(input.utm?.medium ? { utm_medium: input.utm.medium } : {}),
+                    ...(input.utm?.campaign ? { utm_campaign: input.utm.campaign } : {}),
+                    ...(input.utm?.content ? { utm_content: input.utm.content } : {}),
+                    ...(input.utm?.term ? { utm_term: input.utm.term } : {}),
+                    ...(input.gclid ? { gclid: input.gclid } : {}),
+                    ...(input.gbraid ? { gbraid: input.gbraid } : {}),
+                    ...(input.wbraid ? { wbraid: input.wbraid } : {}),
+                    ...(input.consentText ? { consentText: input.consentText } : {}),
+                    ...(input.consentPolicyDate
+                        ? { consentPolicyDate: input.consentPolicyDate }
+                        : {}),
+                },
+            }),
+        });
+    }
+    // Lead is persisted once person + form_submission land — buffered views are
+    // enrichment only and can be slow (up to 20 sequential CRM calls).
+    void attachViewedListings(personId, input.viewedListings);
+    if (input.formType === 'tour_request' && intent !== 'identify') {
+        try {
+            await request('/tasks', {
+                method: 'POST',
+                body: JSON.stringify({
+                    personId,
+                    name: `Follow up: Tour request for ${input.propertyAddress || 'property'}`,
+                    type: 'call',
+                    dueDateTime: nextBusinessDay(),
+                }),
+            });
+        }
+        catch (err) {
+            console.error('[SureSend] Failed to create task:', err);
+        }
+    }
+    if (input.message && intent !== 'identify') {
+        try {
+            await request('/notes', {
+                method: 'POST',
+                body: JSON.stringify({
+                    personId,
+                    subject: noteSubject(input),
+                    body: input.message,
+                }),
+            });
+        }
+        catch (err) {
+            console.error('[SureSend] Failed to create note:', err);
+        }
+    }
+    if (sessionNote) {
+        try {
+            await createNoteForPerson(personId, 'Website session', sessionNote);
+        }
+        catch (err) {
+            console.error('[SureSend] Failed to create website session note:', err);
+        }
+    }
+    if (input.consentText) {
+        try {
+            const dateLine = input.consentPolicyDate
+                ? `\n\nPolicy dated: ${input.consentPolicyDate}`
+                : '';
+            await request('/notes', {
+                method: 'POST',
+                body: JSON.stringify({
+                    personId,
+                    subject: 'TCPA Consent',
+                    body: `${input.consentText}${dateLine}`,
+                }),
+            });
+        }
+        catch (err) {
+            console.error('[SureSend] Failed to create TCPA consent note:', err);
+        }
+    }
+    return { personId, submissionId: submissionIdForLead(submissionEvent, personId) };
+}
+//# sourceMappingURL=suresend.js.map

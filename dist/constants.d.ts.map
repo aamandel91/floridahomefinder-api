@@ -1,0 +1,1 @@
+{"version":3,"file":"constants.d.ts","sourceRoot":"","sources":["../src/constants.ts"],"names":[],"mappings":"AAAA,oBAAY,QAAQ;IAClB,IAAI,IAAI;IACR,IAAI,IAAI;IACR,KAAK,IAAI;IACT,KAAK,IAAI;CACV;AACD,oBAAY,cAAc;IACxB,MAAM,WAAW;IACjB,QAAQ,aAAa;CACtB;AACD,oBAAY,cAAc;IACxB,SAAS,cAAc;CACxB;AACD,MAAM,MAAM,gBAAgB,GAAG,SAAS,GAAG,SAAS,GAAG,MAAM,CAAA"}

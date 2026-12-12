@@ -1,0 +1,1 @@
+{"version":3,"file":"withTimeout.d.ts","sourceRoot":"","sources":["../../src/lib/withTimeout.ts"],"names":[],"mappings":"AAAA;;;;;;;GAOG;AACH,uGAAuG;AACvG,eAAO,MAAM,mBAAmB,OAAO,CAAA;AAMvC,wBAAgB,WAAW,CAAC,CAAC,EAC3B,OAAO,EAAE,OAAO,CAAC,CAAC,CAAC,EACnB,EAAE,EAAE,MAAM,EACV,QAAQ,EAAE,CAAC,EACX,KAAK,CAAC,EAAE,MAAM,GACb,OAAO,CAAC,CAAC,CAAC,CAoCZ"}

@@ -1,0 +1,85 @@
+import mongoose, { Schema } from 'mongoose';
+import { defaultSchemaOptions } from './schemaOptions.js';
+export const DEFAULT_SEO_TEMPLATES = [
+    {
+        pageType: 'city',
+        titleTemplate: '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR}) | {BRAND}',
+        descriptionTemplate: '{BRAND} has {COUNT} homes for sale in {CITY}, {STATE_FULL}. Every MLS listing, updated every 15 minutes.',
+    },
+    {
+        pageType: 'city_subtype',
+        titleTemplate: '{COUNT} {SUBTYPE_PLURAL} {INTENT_TITLE} in {CITY}, {STATE} ({YEAR})',
+        descriptionTemplate: '{COUNT} {SUBTYPE_PLURAL} {INTENT} in {CITY}, {STATE_FULL}. Every MLS listing, updated every 15 minutes.',
+    },
+    {
+        pageType: 'neighborhood',
+        titleTemplate: '{NEIGHBORHOOD} Homes for Sale in {CITY}, {STATE}',
+        descriptionTemplate: 'Browse homes for sale in {NEIGHBORHOOD}, {CITY}, {STATE_FULL}. View photos, prices, and property details on {BRAND}.',
+    },
+    {
+        pageType: 'zipcode',
+        titleTemplate: '{COUNT} Homes for Sale in {CITY}, {STATE} {ZIP} ({YEAR})',
+        descriptionTemplate: '{COUNT} homes for sale in {CITY}, {STATE_FULL} {ZIP}. Every MLS listing in the {ZIP} zip code, updated every 15 minutes.',
+    },
+    {
+        pageType: 'property_type',
+        titleTemplate: '{SUBTYPE_PLURAL} {INTENT_TITLE} in {MARKET} ({YEAR}) | {BRAND}',
+        descriptionTemplate: 'Browse {SUBTYPE_PLURAL} {INTENT} across {MARKET}. View photos, prices, and property details. Every MLS listing, updated every 15 minutes.',
+    },
+    {
+        pageType: 'county',
+        titleTemplate: 'Homes for Sale in {COUNTY} County, {STATE}',
+        descriptionTemplate: 'Browse homes for sale in {COUNTY} County, {STATE_FULL}. View photos, prices, and property details on {BRAND}.',
+    },
+    {
+        pageType: 'school_elementary',
+        titleTemplate: '{COUNT} Homes Near {SCHOOL} Elementary School | {CITY}, {STATE}',
+        descriptionTemplate: 'Browse {COUNT} homes for sale near {SCHOOL} Elementary School in {CITY}, {STATE_FULL}. View photos, prices, and property details on {BRAND}.',
+    },
+    {
+        pageType: 'school_middle',
+        titleTemplate: '{COUNT} Homes Near {SCHOOL} Middle School | {CITY}, {STATE}',
+        descriptionTemplate: 'Browse {COUNT} homes for sale near {SCHOOL} Middle School in {CITY}, {STATE_FULL}. View photos, prices, and property details on {BRAND}.',
+    },
+    {
+        pageType: 'school_high',
+        titleTemplate: '{COUNT} Homes Near {SCHOOL} High School | {CITY}, {STATE}',
+        descriptionTemplate: 'Browse {COUNT} homes for sale near {SCHOOL} High School in {CITY}, {STATE_FULL}. View photos, prices, and property details on {BRAND}.',
+    },
+    {
+        pageType: 'school_district',
+        titleTemplate: '{COUNT} Homes in the {SCHOOL_DISTRICT} School District',
+        descriptionTemplate: 'Browse {COUNT} homes for sale in the {SCHOOL_DISTRICT} school district. View photos, prices, and property details on {BRAND}.',
+    },
+    {
+        pageType: 'popular_search',
+        titleTemplate: '{POPULAR_SEARCH} | {BRAND}',
+        descriptionTemplate: 'Browse listings matching {POPULAR_SEARCH}. View photos, prices, and property details on {BRAND}.',
+    },
+];
+const SeoMetaTemplateSchema = new Schema({
+    pageType: { type: String, required: true, unique: true, maxlength: 64 },
+    titleTemplate: { type: String, required: true },
+    descriptionTemplate: { type: String, required: true },
+    enabled: { type: Boolean, default: true },
+    updatedAt: { type: Date, default: Date.now },
+    updatedByUserId: { type: String },
+}, {
+    timestamps: false,
+    ...defaultSchemaOptions,
+});
+SeoMetaTemplateSchema.index({ pageType: 1 });
+export const SeoMetaTemplateModel = mongoose.models['SeoMetaTemplate'] ||
+    mongoose.model('SeoMetaTemplate', SeoMetaTemplateSchema);
+export async function seedDefaultSeoMetaTemplates() {
+    const templateCount = await SeoMetaTemplateModel.countDocuments();
+    if (templateCount === 0) {
+        await SeoMetaTemplateModel.insertMany(DEFAULT_SEO_TEMPLATES.map((t) => ({
+            ...t,
+            enabled: true,
+            updatedAt: new Date(),
+        })));
+        console.log('[Seed] SEO meta templates created');
+    }
+}
+//# sourceMappingURL=SeoMetaTemplate.js.map

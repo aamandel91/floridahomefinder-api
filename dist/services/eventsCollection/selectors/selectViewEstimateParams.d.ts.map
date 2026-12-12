@@ -1,0 +1,1 @@
+{"version":3,"file":"selectViewEstimateParams.d.ts","sourceRoot":"","sources":["../../../../src/services/eventsCollection/selectors/selectViewEstimateParams.ts"],"names":[],"mappings":"AACA,OAAO,2BAA2B,EAAE,EAClC,kCAAkC,EACnC,MAAM,kCAAkC,CAAA;AAIzC,MAAM,CAAC,OAAO,OAAO,wBAAyB,SAAQ,2BAA2B;IAC/E,MAAM,EAAE,kCAAkC,CAiCzC;CACF"}
