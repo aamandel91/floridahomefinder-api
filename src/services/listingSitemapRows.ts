@@ -261,3 +261,13 @@ export async function collectSitemapRows(
   // stable sort that sitemap pages are sliced from.
   return sortSitemapRowsStable(dedupeSitemapRows(batches.flat()))
 }
+
+/**
+ * Sitemap lastmod source. A closed sale uses its sale date: the MLS keeps
+ * re-touching old records (updatedOn moves years after the sale), and a
+ * moving lastmod makes Google recrawl sold pages that did not change.
+ * Active listings keep updatedOn (price and status changes).
+ */
+export function sitemapLastmod(listing: { soldDate?: unknown; updatedOn?: unknown }): unknown {
+  return listing.soldDate || listing.updatedOn
+}
