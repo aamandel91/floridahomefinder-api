@@ -11,6 +11,7 @@ import { UserRole } from '../constants.js'
 import { requireAuth, optionalAuth } from '../middleware/auth.js'
 import { estimateService } from '../services/instances.js'
 import { runCma } from '../services/cma.js'
+import { valueConfidence } from '../services/cmaRange.js'
 
 const router = Router()
 
@@ -89,12 +90,26 @@ router.post('/', optionalAuth, async (req, res, next) => {
       long: body.long,
     })
 
+    const { label, shown } = valueConfidence(
+      result.confidence,
+      result.dispersionPct ?? 0,
+      result.comparablesUsed,
+    )
+    if (!shown) {
+      // Comps too few or too far apart for an honest online number.
+      return res.status(422).json({
+        code: 'LOW_CONFIDENCE',
+        message: 'Recent sales near this home vary too much for a reliable online estimate.',
+      })
+    }
+
     res.json({
       // Map to the shape the frontend expects
       estimate: result.value,
       estimateLow: result.low,
       estimateHigh: result.high,
       confidence: result.confidence,
+      confidenceLabel: label,
       comparablesUsed: result.comparablesUsed,
       pricePerSqft: result.pricePerSqft,
       comparables: result.comparables,
@@ -105,7 +120,7 @@ router.post('/', optionalAuth, async (req, res, next) => {
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : ''
     if (msg === 'NO_COMPS') {
-      return res.status(422).json({ message: 'Not enough comparable sales found for this address.' })
+      return res.status(422).json({ code: 'NO_COMPS', message: 'Not enough comparable sales found for this address.' })
     }
     if (msg === 'GEOCODE_FAILED') {
       return res.status(422).json({ message: 'Unable to locate this address. Please verify and try again.' })

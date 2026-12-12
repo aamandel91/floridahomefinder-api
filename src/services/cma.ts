@@ -110,6 +110,8 @@ export interface CmaResult {
   low: number
   high: number
   confidence: number   // 0–100
+  /** Uncapped size-adjusted comp spread (IQR half-width / value). */
+  dispersionPct?: number
   comparablesUsed: number
   pricePerSqft?: number
   comparables: CmaComparable[]
@@ -553,7 +555,7 @@ function computeFromComps(
     Math.max(35, Math.round(40 + scored.length * 2.5 + avgScore * 20))
   )
 
-  const { low, high } = buildEstimateRange(
+  const { low, high, dispersionPct } = buildEstimateRange(
     estimatedValue,
     scored.map(({ comp, score }) => ({
       soldPrice: comp.soldPrice,
@@ -591,6 +593,7 @@ function computeFromComps(
     low,
     high,
     confidence,
+    dispersionPct,
     comparablesUsed: scored.length,
     pricePerSqft,
     comparables,

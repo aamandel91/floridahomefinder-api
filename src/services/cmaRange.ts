@@ -29,12 +29,13 @@ export function buildEstimateRange(
   scored: Array<{ soldPrice: number; sqft?: number; score: number }>,
   subjectSqft: number | undefined,
   confidence: number,
-): { low: number; high: number; halfWidthPct: number } {
+): { low: number; high: number; halfWidthPct: number; dispersionPct: number } {
   if (!estimatedValue || estimatedValue <= 0 || scored.length === 0) {
     return {
       low: estimatedValue,
       high: estimatedValue,
       halfWidthPct: 0,
+      dispersionPct: 0,
     }
   }
 
@@ -64,5 +65,31 @@ export function buildEstimateRange(
     low: Math.round(estimatedValue * (1 - halfWidthPct)),
     high: Math.round(estimatedValue * (1 + halfWidthPct)),
     halfWidthPct,
+    dispersionPct,
   }
+}
+
+export type ValueConfidenceLabel = 'high' | 'medium' | 'low'
+
+/**
+ * Honest confidence for a public home value.
+ *
+ * The displayed band is capped (±3–12%), so it can look tight even when the
+ * comps disagree. Judge the label on the uncapped comp spread instead, and
+ * withhold the number entirely when the comps can't support one:
+ * fewer than 3 comps, or a size-adjusted spread wider than ±25%.
+ */
+export function valueConfidence(
+  confidence: number,
+  dispersionPct: number,
+  comparablesUsed: number,
+): { label: ValueConfidenceLabel; shown: boolean } {
+  const shown = comparablesUsed >= 3 && dispersionPct <= 0.25
+  const label: ValueConfidenceLabel =
+    confidence >= 75 && dispersionPct <= 0.06
+      ? 'high'
+      : confidence >= 55 && dispersionPct <= 0.12
+        ? 'medium'
+        : 'low'
+  return { label, shown }
 }

@@ -9,6 +9,7 @@ import {
 } from '../services/homeValueSubscription.js'
 import type { IHomeValueAddress, IHomeValueDetails } from '../models/HomeValueSubscription.js'
 import type { CmaResult } from '../services/cma.js'
+import { countAreaBuyers } from '../services/areaBuyers.js'
 import jwt from 'jsonwebtoken'
 import { jwtKeys, requireAuth } from '../middleware/auth.js'
 
@@ -222,6 +223,33 @@ async function handleUnsubscribe(req: Request, res: Response, next: NextFunction
     next(err)
   }
 }
+
+/**
+ * GET /api/home-value/buyers?zip=&city=&lat=&long=&price=
+ * Count of site buyers looking in this home's area (saved searches at the
+ * home's price ±5%, or recent browsing in its zip). `count` is null below 3.
+ */
+router.get('/buyers', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const q = req.query as Record<string, string | undefined>
+    const num = (v?: string) => (v != null && v !== '' && isFinite(Number(v)) ? Number(v) : undefined)
+    const zip = /^\d{5}$/.test(q['zip'] ?? '') ? q['zip'] : undefined
+    const city = q['city']?.trim().slice(0, 80) || undefined
+    if (!zip && !city) {
+      return res.status(400).json({ message: '"zip" or "city" is required' })
+    }
+    const count = await countAreaBuyers({
+      zip,
+      city,
+      lat: num(q['lat']),
+      long: num(q['long']),
+      price: num(q['price']),
+    })
+    res.json({ count })
+  } catch (err) {
+    next(err)
+  }
+})
 
 router.get('/unsubscribe', handleUnsubscribe)
 router.post('/unsubscribe', handleUnsubscribe)
