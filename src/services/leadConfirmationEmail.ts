@@ -3,7 +3,7 @@ import { formatLeadConfirmationSummary } from './leadConfirmationEmailCopy.js'
 import { sendgridService } from './instances.js'
 import type { SureSendLeadInput } from './suresend.js'
 
-const SITE_PHONE = '(954) 610-0563'
+const SITE_PHONE = '(954) 280-5673'
 
 // Skip estimate: the home-value valuation email (or results page) covers confirmation.
 const SKIP_FORM_TYPES = new Set(['notification', 'registration', 'estimate'])
