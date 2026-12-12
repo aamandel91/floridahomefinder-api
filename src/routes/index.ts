@@ -51,9 +51,12 @@ import teamRouter from './team.js'
 import aiAssistantRouter from './aiAssistant.js'
 import mcpRouter from './mcp.js'
 import seoPagesRouter from './seoPages.js'
+import siteCoBuyersRouter from './siteCoBuyers.js'
 
 const router = Router()
 
+// Before /auth so its routes win over /auth/site-favorites/:mlsNumber.
+router.use('/auth/site-favorites/co-buyers', siteCoBuyersRouter)
 router.use('/auth', authRouter)
 router.use('/blogs', blogsRouter)
 router.use('/admin', requireAdminApi, adminRouter)
