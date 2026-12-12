@@ -15,7 +15,8 @@ function entryValues(list: unknown): string[] {
   return list
     .map((entry) => {
       if (typeof entry === 'string') return entry
-      const value = (entry as ContactEntry | null)?.value
+      const e = entry as (ContactEntry & { email?: unknown }) | null
+      const value = e?.value ?? e?.email
       return typeof value === 'string' ? value : ''
     })
     .filter(Boolean)
@@ -28,6 +29,7 @@ export function personHasEmail(row: unknown, email: string): boolean {
   const record = row as Record<string, unknown>
   const candidates = [
     ...entryValues(record.emails),
+    ...entryValues(record.email_addresses),
     ...(typeof record.email === 'string' ? [record.email] : []),
   ]
   return candidates.some((value) => value.trim().toLowerCase() === wanted)
