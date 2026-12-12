@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express'
+import { requireAdminApi } from '../middleware/auth.js'
 import { ClubsService } from '../services/clubs.js'
 import { ClubsRepository } from '../repository/clubs.js'
 import { CitiesRepository } from '../repository/areas.js'
@@ -966,7 +967,7 @@ router.get('/slug/:slug/listings', async (req: Request, res: Response, next: Nex
 
 // Admin preview: fetch live listings for unsaved club form data
 // Body: { repliersFilters?, boundary?, excludeBoundary?, resultsPerPage?, includePins? }
-router.post('/preview-listings', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/preview-listings', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const {
       repliersFilters = {},
@@ -1231,7 +1232,7 @@ function adminWriteMeta(req: Request) {
 }
 
 // Admin: create club
-router.post('/', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = getService()
     const club = await svc.createClub(req.body, adminWriteMeta(req))
@@ -1242,7 +1243,7 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
 })
 
 // Admin: update club
-router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
+router.put('/:id', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = getService()
     const club = await svc.updateClub(req.params.id, req.body, adminWriteMeta(req))
@@ -1253,7 +1254,7 @@ router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
 })
 
 // Admin: delete club
-router.delete('/:id', async (req: Request, res: Response, next: NextFunction) => {
+router.delete('/:id', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = getService()
     await svc.deleteClub(req.params.id)

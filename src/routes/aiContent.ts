@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express'
+import { requireAdminApi } from '../middleware/auth.js'
 import { KeywordQueueService } from '../services/keywordQueue.js'
 import { aiContentService, bulkPageGenerationService, repliersLocationsService } from '../services/instances.js'
 import { ContentPagesRepository } from '../repository/contentPages.js'
@@ -35,6 +36,7 @@ function getKeywordQueueService() {
 
 router.post(
   '/blog',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getAiContentService()
@@ -54,6 +56,7 @@ router.post(
 
 router.post(
   '/keywords',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getAiContentService()
@@ -73,6 +76,7 @@ router.post(
 
 router.post(
   '/page',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getAiContentService()
@@ -94,6 +98,7 @@ router.post(
 
 router.post(
   '/batch',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getAiContentService()
@@ -117,6 +122,7 @@ router.post(
 
 router.post(
   '/bulk-pages/preview',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getBulkPageGenerationService()
@@ -142,6 +148,7 @@ router.post(
 
 router.post(
   '/bulk-pages/generate',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getBulkPageGenerationService()
@@ -270,6 +277,7 @@ router.get(
  */
 router.post(
   '/locations/neighborhoods/generate',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const aiService = getAiContentService()
@@ -360,6 +368,7 @@ router.post(
  */
 router.post(
   '/locations/neighborhoods/generate-top100',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const aiService = getAiContentService()
@@ -516,6 +525,7 @@ router.get(
 
 router.post(
   '/keyword-queue',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getKeywordQueueService()
@@ -551,6 +561,7 @@ router.post(
 
 router.delete(
   '/keyword-queue/:id',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getKeywordQueueService()
@@ -573,6 +584,7 @@ router.delete(
 
 router.post(
   '/seo-guide',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getAiContentService()
@@ -610,6 +622,7 @@ router.post(
 
 router.post(
   '/keyword-queue/process',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getKeywordQueueService()

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { Router, Request, Response, NextFunction } from 'express'
+import { requireAdminApi } from '../middleware/auth.js'
 import { PPCFeedEntryModel } from '../models/PPCFeedEntry.js'
 
 const router = Router()
@@ -38,7 +39,7 @@ router.get('/entries', async (req: Request, res: Response, next: NextFunction) =
  * Admin — receive generated feed entries from the frontend, persist them.
  * Body: { feedName: string, entries: Array<{ label, url, path, city, neighborhood, subType, filters, listingCount }> }
  */
-router.post('/entries', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/entries', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { feedName = 'default', entries } = req.body as {
       feedName?: string
@@ -79,7 +80,7 @@ router.post('/entries', async (req: Request, res: Response, next: NextFunction) 
  * DELETE /api/ppc-feeds/entries?feedName=...
  * Admin — clear all entries for a feed (or all entries if feedName omitted).
  */
-router.delete('/entries', async (req: Request, res: Response, next: NextFunction) => {
+router.delete('/entries', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { feedName } = req.query
     const query = feedName ? { feedName: feedName as string } : {}

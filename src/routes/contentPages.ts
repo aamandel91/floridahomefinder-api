@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express'
+import { requireAdminApi } from '../middleware/auth.js'
 import { ContentPagesService } from '../services/contentPages.js'
 import { ContentPagesRepository } from '../repository/contentPages.js'
 import type {
@@ -130,6 +131,7 @@ router.get(
 
 router.post(
   '/',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getService()
@@ -146,6 +148,7 @@ router.post(
 
 router.patch(
   '/:id',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getService()
@@ -166,6 +169,7 @@ router.patch(
 
 router.delete(
   '/:id',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getService()
@@ -185,6 +189,7 @@ router.delete(
 
 router.post(
   '/:id/publish',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getService()
@@ -204,6 +209,7 @@ router.post(
 
 router.post(
   '/:id/duplicate',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getService()
