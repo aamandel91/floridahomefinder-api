@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express'
+import { requireAdminApi } from '../middleware/auth.js'
 import joi from 'joi'
 import { seoMetaTemplatesService } from '../services/instances.js'
 import { SEO_PAGE_TYPES, type SeoPageType } from '../types/seoMetaTemplates.js'
@@ -83,6 +84,7 @@ router.get(
 
 router.post(
   '/preview/:pageType',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { pageType } = req.params
@@ -109,7 +111,7 @@ router.post(
   },
 )
 
-router.post('/', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { error, value } = upsertSchema.validate(req.body)
     if (error) {
@@ -137,6 +139,7 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
 
 router.delete(
   '/:pageType',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { pageType } = req.params

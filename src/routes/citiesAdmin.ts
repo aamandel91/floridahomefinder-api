@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express'
+import { requireAdminApi } from '../middleware/auth.js'
 import https from 'https'
 import { ClubsRepository } from '../repository/clubs.js'
 import { CitiesRepository } from '../repository/areas.js'
@@ -105,7 +106,7 @@ router.get('/repliers/cities', async (req: Request, res: Response, next: NextFun
 // POST /cities/repliers/cities-in-polygon — cities that have listings within a polygon
 // Body: { polygon: [lng, lat][] }  (single outer ring, GeoJSON order)
 // Returns the same shape as /repliers/cities but scoped to the polygon.
-router.post('/repliers/cities-in-polygon', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/repliers/cities-in-polygon', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { polygon } = req.body as { polygon?: [number, number][] }
     if (!polygon?.length) {
@@ -177,7 +178,7 @@ router.get('/repliers/counties', async (req: Request, res: Response, next: NextF
 // POST /cities/repliers/bounds-from-areas — derive bounding box from county/city names
 // via Google Geocoding. Body: { counties?: string[], cities?: string[] }
 // Returns: { bounds: { minLng, maxLng, minLat, maxLat } }
-router.post('/repliers/bounds-from-areas', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/repliers/bounds-from-areas', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { counties = [], cities = [] } = req.body as {
       counties?: string[]
@@ -551,7 +552,7 @@ async function fetchLiveByBoundary(
 //   2. Google Maps Geocoding API → geometry.bounds  (bbox fallback)
 //   3. Listing-coordinate convex hull               (fallback for MLS-only subdivisions)
 // Body: { type: 'city'|'neighborhood', name: string, city?: string }
-router.post('/repliers/polygon', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/repliers/polygon', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { type, name, city: parentCity } = req.body as {
       type?: string; name?: string; city?: string
@@ -738,7 +739,7 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
 })
 
 // Admin: create city
-router.post('/', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = getService()
     const city = await svc.createCity(req.body)
@@ -749,7 +750,7 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
 })
 
 // Admin: update city
-router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
+router.put('/:id', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = getService()
     const city = await svc.updateCity(req.params.id, req.body)
@@ -760,7 +761,7 @@ router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
 })
 
 // Admin: delete city (cascades to its clubs)
-router.delete('/:id', async (req: Request, res: Response, next: NextFunction) => {
+router.delete('/:id', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = getService()
     await svc.deleteCity(req.params.id)

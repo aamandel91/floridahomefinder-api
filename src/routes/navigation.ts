@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express'
+import { requireAdminApi } from '../middleware/auth.js'
 import { NavigationService } from '../services/navigation.js'
 import { NavigationRepository } from '../repository/navigation.js'
 import type {
@@ -50,6 +51,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
 
 router.post(
   '/reorder',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getService()
@@ -103,6 +105,7 @@ router.get(
 
 router.post(
   '/',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getService()
@@ -119,6 +122,7 @@ router.post(
 
 router.patch(
   '/:id',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getService()
@@ -139,6 +143,7 @@ router.patch(
 
 router.delete(
   '/:id',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getService()
@@ -158,6 +163,7 @@ router.delete(
 
 router.post(
   '/:id/duplicate',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getService()
@@ -177,6 +183,7 @@ router.post(
 
 router.post(
   '/:id/toggle-visibility',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const service = getService()

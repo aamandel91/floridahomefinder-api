@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express'
+import { requireAdminApi } from '../middleware/auth.js'
 import multer from 'multer'
 import {
   adminSettingsService,
@@ -93,8 +94,8 @@ const DEFAULT_CTA_SETTINGS = {
   },
 }
 
-// Public PATCH — no auth required (for admin use until auth is wired up)
-router.patch('/ctas', async (req: Request, res: Response, next: NextFunction) => {
+// Admin PATCH — requires admin JWT
+router.patch('/ctas', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { value: normalized } = await normalizeCtaSettingsImages(
       req.body as CtaSettingsValue,
@@ -234,9 +235,10 @@ router.get('/listing-scope', async (_req: Request, res: Response, next: NextFunc
   }
 })
 
-// Public POST — upload a logo/photo; returns a short HTTPS URL (never base64).
+// Admin POST — upload a logo/photo; returns a short HTTPS URL (never base64).
 router.post(
   '/upload-logo',
+  requireAdminApi,
   upload.single('logo'),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -359,7 +361,7 @@ router.get('/link-settings', async (_req: Request, res: Response, next: NextFunc
 })
 
 // Admin PATCH — update link settings (requires admin JWT)
-router.patch('/link-settings', async (req: Request, res: Response, next: NextFunction) => {
+router.patch('/link-settings', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const current = await adminSettingsService.getSetting(LINK_SETTINGS_KEY)
     const currentVal = mergeLinkSettings((current?.value as Partial<LinkSettings>) ?? {})
@@ -400,7 +402,7 @@ router.get('/custom-link-sections', async (_req: Request, res: Response, next: N
 })
 
 // Admin PUT — replace the full list of custom sections
-router.put('/custom-link-sections', async (req: Request, res: Response, next: NextFunction) => {
+router.put('/custom-link-sections', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const sections = Array.isArray(req.body?.sections) ? req.body.sections : []
     await adminSettingsService.updateSetting(CUSTOM_LINK_SECTIONS_KEY, sections)
