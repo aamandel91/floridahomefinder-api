@@ -8,6 +8,9 @@ test('personHasEmail requires an exact (case-insensitive) match', () => {
   assert.equal(personHasEmail(row, 'jo@gmail.com'), false)
   assert.equal(personHasEmail({ email: 'a@b.com' }, 'A@B.com'), true)
   assert.equal(personHasEmail({}, 'a@b.com'), false)
+  // Other shapes seen from SureSend: { email } entries and email_addresses.
+  assert.equal(personHasEmail({ emails: [{ email: 'a@b.com' }] }, 'a@b.com'), true)
+  assert.equal(personHasEmail({ email_addresses: [{ email: 'a@b.com' }] }, 'a@b.com'), true)
 })
 
 test('phonesForUpdate keeps existing phones and adds the new one', () => {
