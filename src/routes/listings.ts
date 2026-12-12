@@ -1346,6 +1346,10 @@ router.get('/:mlsNumber/also-viewed', async (req, res, next) => {
         mlsNumber: l['mlsNumber'],
         boardId: l['boardId'],
         listPrice: l['listPrice'],
+        // Already stripped by the scrubber when the seller opted out of AVMs.
+        estimate: l['estimate']
+          ? { value: l['estimate'].value, confidence: l['estimate'].confidence }
+          : undefined,
         address: l['address'],
         permissions: l['permissions'],
         images: Array.isArray(l['images']) ? l['images'].slice(0, 1) : [],
