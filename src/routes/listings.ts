@@ -1350,7 +1350,7 @@ router.get('/:mlsNumber/also-viewed', async (req, res, next) => {
           ? {
               numBedrooms: l['details'].numBedrooms,
               numBathrooms: l['details'].numBathrooms,
-              numBathroomsPlus: l['details'].numBathroomsPlus,
+              numBathroomsHalf: l['details'].numBathroomsHalf,
               sqft: l['details'].sqft,
               propertyType: l['details'].propertyType,
             }
