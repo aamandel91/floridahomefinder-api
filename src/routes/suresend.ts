@@ -12,6 +12,7 @@ import { buildShareActivity, isShareMethod } from '../services/shareActivity.js'
 import { applyClickTag, listUsers, syncLead, type SureSendLeadInput } from '../services/suresend.js'
 import { applyHomeownerTagIfMatched } from '../services/homeownerLookup.js'
 import { sendLeadConfirmationEmail } from '../services/leadConfirmationEmail.js'
+import { markLeadActivity } from '../services/suresendLeadFields.js'
 
 const router = Router()
 
@@ -228,6 +229,15 @@ router.post(
       }
 
       const result = await syncLead(input)
+      if (input.intent !== 'identify') {
+        const tour = input.formType === 'tour_request'
+          ? input.propertyAddress || (input.mlsNumber ? `MLS# ${input.mlsNumber}` : 'A home')
+          : undefined
+        void markLeadActivity(email, {
+          type: tour ? 'Requested a tour' : 'Submitted a form',
+          ...(tour ? { tourRequest: tour } : {}),
+        })
+      }
       // Home value estimate → check county property appraiser records and
       // apply "Homeowner (Public Record)" only on an exact owner-name match.
       // Fire-and-forget: never blocks or fails the lead submission.

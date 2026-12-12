@@ -39,6 +39,7 @@ import {
 import { recordListingView } from '../services/repeatView.js'
 import { buildFavoriteActivity } from '../services/favoriteActivity.js'
 import { trackLeadActivitySafe } from '../services/leadActivity.js'
+import { markLeadActivity } from '../services/suresendLeadFields.js'
 
 const scryptAsync = promisify(crypto.scrypt)
 const router = Router()
@@ -796,6 +797,7 @@ router.post('/site-search-history', requireAuth, async (req, res, next) => {
       if (next.length > 50) next.length = 50
       user.searchHistory = next
       await user.save()
+      void markLeadActivity(user.email, { type: 'Viewed a home' })
 
       const zip = typeof filters['zip'] === 'string' && filters['zip'].trim()
         ? filters['zip'].trim()
@@ -835,11 +837,21 @@ router.post('/site-search-history', requireAuth, async (req, res, next) => {
       return res.json({ search_history: next })
     }
 
-    history.unshift({ filters, label, timestamp })
-    if (history.length > 50) history.length = 50
-    user.searchHistory = history
+    // Searches (type 'search', sent by the search page): one entry per URL,
+    // most recent first, so map pans and re-runs don't flood history.
+    const isSearch = filters['type'] === 'search' && typeof filters['url'] === 'string'
+    const kept = isSearch
+      ? history.filter((entry) => {
+          const f = (entry['filters'] || {}) as Record<string, unknown>
+          return !(f['type'] === 'search' && f['url'] === filters['url'])
+        })
+      : history
+    kept.unshift({ filters, label, timestamp })
+    if (kept.length > 50) kept.length = 50
+    user.searchHistory = kept
     await user.save()
-    res.json({ search_history: history })
+    if (isSearch) void markLeadActivity(user.email, { type: 'Searched homes' })
+    res.json({ search_history: kept })
   } catch (err) {
     next(err)
   }

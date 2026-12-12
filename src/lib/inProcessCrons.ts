@@ -9,6 +9,7 @@ import { siteSavedSearchDigestService } from '../services/instances.js'
 import { removeExpiredLeadTags } from '../services/leadTags.js'
 import { processDueHomeValueUpdates } from '../services/homeValueSubscription.js'
 import { warmClubListings } from './warmClubListings.js'
+import { syncLeadFields } from '../services/suresendLeadFields.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
@@ -113,6 +114,28 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
     }
   } else {
     logger.info('[cron] home-value-updates disabled')
+  }
+
+  // "FHF | ..." SureSend fields. Writes to live contacts, so it only runs
+  // when LEAD_FIELD_SYNC_LIVE=1. Dry runs go through POST /cron/lead-field-sync.
+  const fieldSync = config.cron.leadFieldSync
+  if (fieldSync.live && cron.validate(fieldSync.schedule)) {
+    cron.schedule(
+      fieldSync.schedule,
+      async () => {
+        try {
+          const result = await syncLeadFields({ live: true, limit: fieldSync.limit })
+          const { samples: _samples, ...summary } = result
+          logger.info({ data: summary }, '[cron] lead-field-sync done')
+        } catch (err) {
+          logger.error({ err }, '[cron] lead-field-sync failed')
+        }
+      },
+      { name: 'lead-field-sync', noOverlap: true },
+    )
+    logger.info({ data: { schedule: fieldSync.schedule } }, '[cron] lead-field-sync scheduled (LIVE)')
+  } else {
+    logger.info('[cron] lead-field-sync not live')
   }
 
   if (!digest.enabled) {
