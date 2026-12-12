@@ -23,7 +23,7 @@ export const tenant: BackendTenantConfig = {
   },
   crmSite: 'FloridaHomeFinder',
   contact: {
-    notificationsEmail: 'notifications@floridacountryclubhomes.com',
+    notificationsEmail: 'notifications@floridahomefinder.com',
     inboundReplyDomain: 'reply.floridahomefinder.com',
     fallbackAgentEmail: 'andy@mandelteam.com'
   },

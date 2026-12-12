@@ -62,8 +62,8 @@ Respond with a JSON object containing:
 }`
 
     const message = await this.anthropic.messages.create({
-      model: 'claude-3-5-sonnet-20241022',
-      max_tokens: 4000,
+      model: 'claude-opus-5-5',
+      max_tokens: 16000,
       system: marketContext,
       messages: [
         {
@@ -73,7 +73,7 @@ Respond with a JSON object containing:
       ]
     })
 
-    const block = message.content[0]
+    const block = message.content.find((b) => b.type === 'text')
     const responseText = block && block.type === 'text' ? block.text : ''
 
     try {
@@ -127,8 +127,8 @@ Focus on:
 Respond with a JSON array of keyword objects.`
 
     const message = await this.anthropic.messages.create({
-      model: 'claude-3-5-sonnet-20241022',
-      max_tokens: 2000,
+      model: 'claude-opus-5-5',
+      max_tokens: 16000,
       system: getMarketContext('south-florida'),
       messages: [
         {
@@ -138,7 +138,7 @@ Respond with a JSON array of keyword objects.`
       ]
     })
 
-    const block = message.content[0]
+    const block = message.content.find((b) => b.type === 'text')
     const responseText = block && block.type === 'text' ? block.text : ''
 
     try {
@@ -218,8 +218,8 @@ Rules for the body 'text' module:
 - Engaging, valuable, and SEO-optimized`
 
     const message = await this.anthropic.messages.create({
-      model: 'claude-3-5-sonnet-20241022',
-      max_tokens: 3000,
+      model: 'claude-opus-5-5',
+      max_tokens: 16000,
       system: marketContext,
       messages: [
         {
@@ -229,7 +229,7 @@ Rules for the body 'text' module:
       ]
     })
 
-    const block = message.content[0]
+    const block = message.content.find((b) => b.type === 'text')
     const responseText = block && block.type === 'text' ? block.text : ''
 
     try {
