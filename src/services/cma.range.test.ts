@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildEstimateRange } from './cmaRange.js'
+import { buildEstimateRange, valueConfidence } from './cmaRange.js'
 
 describe('buildEstimateRange', () => {
   it('size-normalizes comps so sqft spread does not inflate the band', () => {
@@ -68,5 +68,34 @@ describe('buildEstimateRange', () => {
     assert.ok(high - low < estimate * 0.16)
     assert.ok(low >= Math.round(estimate * 0.96))
     assert.ok(high <= Math.round(estimate * 1.04))
+  })
+})
+
+describe('valueConfidence', () => {
+  it('reports the uncapped comp spread from buildEstimateRange', () => {
+    const comps = [400_000, 500_000, 600_000, 700_000, 800_000].map((p) => ({
+      soldPrice: p,
+      sqft: 2000,
+      score: 0.8,
+    }))
+    const r = buildEstimateRange(600_000, comps, 2000, 95)
+    assert.ok(r.halfWidthPct <= 0.04 + 1e-9) // displayed band stays capped
+    assert.ok(Math.abs(r.dispersionPct - 100_000 / 600_000) < 1e-9)
+  })
+
+  it('labels high only when the score is high and comps agree', () => {
+    assert.deepEqual(valueConfidence(85, 0.04, 10), { label: 'high', shown: true })
+    assert.deepEqual(valueConfidence(85, 0.1, 10), { label: 'medium', shown: true })
+    assert.deepEqual(valueConfidence(60, 0.05, 5), { label: 'medium', shown: true })
+  })
+
+  it('labels low when comps disagree, even with a tight displayed band', () => {
+    assert.deepEqual(valueConfidence(95, 0.17, 12), { label: 'low', shown: true })
+  })
+
+  it('withholds the number with too few comps or a spread over ±25%', () => {
+    assert.equal(valueConfidence(70, 0.05, 2).shown, false)
+    assert.equal(valueConfidence(90, 0.26, 12).shown, false)
+    assert.equal(valueConfidence(90, 0.25, 3).shown, true)
   })
 })
