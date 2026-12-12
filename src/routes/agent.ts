@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express'
 import _ from 'lodash'
 import { UserRole } from '../constants.js'
+import { optionalAuth } from '../middleware/auth.js'
 import {
   agentsCreateClientSchema,
   agentsCreateEstimateSchema,
@@ -25,6 +26,19 @@ import {
 
 const router = Router()
 
+// Agent portal routes: a signed client link (?s=) or an agent/admin JWT.
+router.use(optionalAuth)
+
+const AGENT_ROLES = new Set([UserRole.Agent, UserRole.Admin, UserRole.Root])
+
+function isAgent(req: Request): boolean {
+  return !!req.user?.sub && AGENT_ROLES.has(Number(req.user.role))
+}
+
+function requireAgent(req: Request, res: Response, next: NextFunction) {
+  if (!isAgent(req)) return res.status(401).json({ message: 'Unauthorized' })
+  next()
+}
 
 async function loadClientId(req: Request, res: Response, next: NextFunction) {
   try {
@@ -37,8 +51,11 @@ async function loadClientId(req: Request, res: Response, next: NextFunction) {
       return res.status(403).json({ message: 'Invalid signature' })
     }
     if (borrowedAgentId) {
-      req.user!.sub = String(borrowedAgentId)
+      req.user = { ...(req.user ?? {}), sub: String(borrowedAgentId) }
       return next()
+    }
+    if (!isAgent(req)) {
+      return res.status(401).json({ message: 'Unauthorized' })
     }
     const agentId = req.user!.sub!
     const isOwnClient = await agentService.checkClient(clientId, agentId)
@@ -62,8 +79,11 @@ async function loadEstimateId(req: Request, res: Response, next: NextFunction) {
       return res.status(403).json({ message: 'Invalid signature' })
     }
     if (borrowedAgentId) {
-      req.user!.sub = String(borrowedAgentId)
+      req.user = { ...(req.user ?? {}), sub: String(borrowedAgentId) }
       return next()
+    }
+    if (!isAgent(req)) {
+      return res.status(401).json({ message: 'Unauthorized' })
     }
     const isOwnEstimate = await estimateService.checkOwnership({
       estimateId: +req.params.estimateId,
@@ -79,7 +99,7 @@ async function loadEstimateId(req: Request, res: Response, next: NextFunction) {
   }
 }
 
-router.post('/client', async (req, res, next) => {
+router.post('/client', requireAgent, async (req, res, next) => {
   try {
     const { error, value } = agentsCreateClientSchema.validate({
       ...req.body,
@@ -95,7 +115,7 @@ router.post('/client', async (req, res, next) => {
   }
 })
 
-router.get('/client', async (req, res, next) => {
+router.get('/client', requireAgent, async (req, res, next) => {
   try {
     const { error, value } = agentGetClientsSchema.validate({
       ...req.query,
@@ -288,7 +308,7 @@ router.get('/messages/:clientId', loadClientId, async (req, res, next) => {
   }
 })
 
-router.get('/boss/people', async (req, res, next) => {
+router.get('/boss/people', requireAgent, async (req, res, next) => {
   try {
     const { error, value } = agentGetBossPeopleSchema.validate({
       ...req.query,
@@ -304,7 +324,7 @@ router.get('/boss/people', async (req, res, next) => {
   }
 })
 
-router.post('/boss/people', async (req, res, next) => {
+router.post('/boss/people', requireAgent, async (req, res, next) => {
   try {
     const { error, value } = agentGetBossPeopleSchema.validate({
       ...req.query,

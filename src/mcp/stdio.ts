@@ -40,7 +40,7 @@ async function main(): Promise<void> {
   })
   const transport = new StdioServerTransport()
   await server.connect(transport)
-  console.error(`[MCP] florida-club-admin ready on stdio (key: ${key.name}, scopes: ${key.scopes.join(',')})`)
+  console.error(`[MCP] floridahomefinder-admin ready on stdio (key: ${key.name}, scopes: ${key.scopes.join(',')})`)
 }
 
 main().catch((err) => {

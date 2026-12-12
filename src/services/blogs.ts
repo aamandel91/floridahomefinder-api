@@ -225,8 +225,8 @@ Please respond in JSON format:
 Make sure the suggestions are relevant to South Florida real estate and property matters.`
 
     const message = await this.anthropic.messages.create({
-      model: 'claude-3-5-sonnet-20241022',
-      max_tokens: 1024,
+      model: 'claude-opus-5-5',
+      max_tokens: 16000,
       system: getMarketContext('south-florida'),
       messages: [
         {
@@ -237,7 +237,7 @@ Make sure the suggestions are relevant to South Florida real estate and property
     })
 
     // Extract JSON from response
-    const block = message.content[0]
+    const block = message.content.find((b) => b.type === 'text')
     const responseText = block && block.type === 'text' ? block.text : ''
 
     try {

@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express'
 import { ApiError } from '../lib/errors.js'
 import { OrganizationService } from '../services/organization.js'
 import { OrganizationRepository } from '../repository/organization.js'
+import { requireAdminApi, requireAuth } from '../middleware/auth.js'
 
 const router = Router()
 
@@ -51,6 +52,7 @@ router.get('/current', async (req: Request, res: Response, next: NextFunction) =
 
 router.post(
   '/invitations/:token/accept',
+  requireAuth,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const token = req.params.token
@@ -94,6 +96,7 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
 
 router.patch(
   '/:id',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const idParam = req.params.id
@@ -165,6 +168,7 @@ router.patch(
 
 router.get(
   '/:id/members',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const idParam = req.params.id
@@ -183,6 +187,7 @@ router.get(
 
 router.post(
   '/:id/members',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const idParam = req.params.id
@@ -213,6 +218,7 @@ router.post(
 
 router.patch(
   '/:id/members/:email',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const idParam = req.params.id
@@ -244,6 +250,7 @@ router.patch(
 
 router.delete(
   '/:id/members/:email',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const idParam = req.params.id
@@ -265,6 +272,7 @@ router.delete(
 
 router.post(
   '/:id/invitations',
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const idParam = req.params.id
