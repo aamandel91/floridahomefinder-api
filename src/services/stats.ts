@@ -98,6 +98,13 @@ export interface CountyStatsResult {
   updatedAt: string
 }
 
+/**
+ * MLS property types counted in market dashboards when no style filter is set.
+ * Land, Commercial Sale and Business Opportunity are left out: they are not
+ * homes and skew inventory, list price and months of supply.
+ */
+export const MARKET_STATS_PROPERTY_TYPES = ['Residential', 'Residential Income']
+
 export interface MarketStatsScope {
   /** Repliers map parameter: JSON MultiPolygon. When set, named geo filters are ignored. */
   map?: string
@@ -270,7 +277,7 @@ export function buildMarketInterpretation(
     const sentences: string[] = []
     if (ratio !== null) {
       sentences.push(
-        `Among homes that closed, sale prices averaged ${ratio}% of each home's list price at closing.`
+        `The typical closed sale went for about ${ratio}% of its final list price.`
       )
     }
     if (abovePct !== null) {
@@ -854,7 +861,9 @@ export default class StatsService {
       ...(scope.minPrice != null ? { minPrice: scope.minPrice } : {}),
       ...(scope.maxPrice != null ? { maxPrice: scope.maxPrice } : {}),
       ...(scope.propertyClass?.length ? { class: scope.propertyClass } : {}),
-      ...(scope.style?.length ? { style: scope.style } : {}),
+      ...(scope.style?.length
+        ? { style: scope.style }
+        : { propertyType: MARKET_STATS_PROPERTY_TYPES }),
     }
     // Large polygons blow past URL limits on GET. POST puts `map` in the body.
     const search = (params: Record<string, unknown>) =>
@@ -1004,19 +1013,14 @@ export default class StatsService {
       soldPerMonthCurrent && soldPerMonthCurrent > 0
         ? round1(activeCount / soldPerMonthCurrent)
         : null
-    const moiPrior =
-      soldPerMonthPrior && soldPerMonthPrior > 0
-        ? round1(activeCount / soldPerMonthPrior)
-        : null
+    // No prior months of supply or absorption: Repliers has no past
+    // inventory count, and today's inventory over an older sales pace is not
+    // a real past value.
 
     // Absorption rate = sold-per-month ÷ for-sale inventory × 100
     const absorptionCurrent =
       activeCount > 0 && soldPerMonthCurrent != null
         ? round1((soldPerMonthCurrent / activeCount) * 100)
-        : null
-    const absorptionPrior =
-      activeCount > 0 && soldPerMonthPrior != null
-        ? round1((soldPerMonthPrior / activeCount) * 100)
         : null
 
     // Price trend: avg of monthly medians last 3 vs prior 3
@@ -1057,12 +1061,12 @@ export default class StatsService {
         dollarVolCurrent !== null ? Math.round(dollarVolCurrent) : null,
         dollarVolPrior !== null ? Math.round(dollarVolPrior) : null
       ),
-      monthsOfInventory: makeMetric(moiCurrent, moiPrior),
+      monthsOfInventory: makeMetric(moiCurrent, null),
       soldPerMonth: makeMetric(
         soldPerMonthCurrent !== null ? Math.round(soldPerMonthCurrent) : null,
         soldPerMonthPrior !== null ? Math.round(soldPerMonthPrior) : null
       ),
-      absorptionRate: makeMetric(absorptionCurrent, absorptionPrior),
+      absorptionRate: makeMetric(absorptionCurrent, null),
       medianListPrice: makeMetric(
         medListCurrent !== null ? Math.round(medListCurrent) : null,
         null
@@ -1305,9 +1309,9 @@ export default class StatsService {
       newListings: makeMetric(computed.newListings, computed.newListingsPrior),
       closedSales: makeMetric(computed.sold12, computed.soldPrior12),
       dollarVolume: makeMetric(computed.dollarVolume, computed.dollarVolumePrior),
-      monthsOfInventory: makeMetric(computed.moi, computed.moiPrior),
+      monthsOfInventory: makeMetric(computed.moi, null),
       soldPerMonth: makeMetric(computed.soldPerMonth, computed.soldPerMonthPrior),
-      absorptionRate: makeMetric(computed.absorption, computed.absorptionPrior),
+      absorptionRate: makeMetric(computed.absorption, null),
       medianListPrice: makeMetric(computed.medianListPrice, null),
       priceTrend: makeMetric(computed.priceTrend, computed.priceTrendPrior),
       listPriceSqft: makeMetric(computed.avgListPsf, null),
