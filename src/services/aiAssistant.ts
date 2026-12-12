@@ -11,6 +11,7 @@ import {
   applyPromptFilters,
   describeAppliedFilters,
 } from './aiAssistantPromptFilters.js'
+import { looksSpanish, TRANSLATE_TO_ENGLISH_PROMPT } from './aiAssistantLanguage.js'
 import { probeAssistantMatchCount } from './aiAssistantSearchProbe.js'
 
 const OPENAI_API_KEY = process.env['OPENAI_API_KEY'] ?? ''
@@ -260,12 +261,25 @@ async function openAiChat(
   return text
 }
 
+/** English version of a Spanish search; the original text if translation fails. */
+async function translateToEnglish(text: string): Promise<string> {
+  try {
+    const english = await openAiChat([
+      { role: 'system', content: TRANSLATE_TO_ENGLISH_PROMPT },
+      { role: 'user', content: text },
+    ])
+    return english.replace(/^["']|["']$/g, '').trim() || text
+  } catch {
+    return text
+  }
+}
+
 function systemPrompt(): string {
   const brand = backendTenant.brand
   return [
     `You are the AI home search assistant for ${brand.siteName}, a South Florida real estate website.`,
     `Team: ${brand.teamName} (${brand.brokerage}).`,
-    'Answer clearly and concisely in plain English.',
+    'Answer clearly and concisely in plain language, in the same language as the user\'s latest message (Spanish or English).',
     'For buying or renting homes, encourage specific criteria (city, beds, budget, must-haves).',
     'When a search is applied and matchCount is greater than zero, say the map and listing list were updated to those filters.',
     'When matchCount is zero, say honestly that no homes currently match — do not imply listings were found.',
@@ -297,10 +311,12 @@ export async function runAssistantChat(input: {
   }
 
   const history = (input.history ?? []).slice(-8)
+  const spanish = looksSpanish(trimmed)
 
   try {
+    const searchPrompt = spanish ? await translateToEnglish(trimmed) : trimmed
     const { nlpId, summary, queryParams, visualCriteriaDropped } =
-      await nlpToSearchParams(trimmed, input.nlpId)
+      await nlpToSearchParams(searchPrompt, input.nlpId)
 
     const searchParams = toSerializableParams(queryParams)
     const hasFilters = Object.keys(searchParams).length > 0
@@ -335,6 +351,7 @@ export async function runAssistantChat(input: {
             ? 'Note: photo/visual preferences cannot be filtered on this account — results use standard MLS fields only; mention briefly if relevant.'
             : '',
           'Write a short, friendly assistant reply (2–4 sentences).',
+          spanish ? 'The user wrote in Spanish: reply in Spanish.' : '',
         ]
           .filter(Boolean)
           .join('\n'),
@@ -375,6 +392,10 @@ export async function runAssistantChat(input: {
         content: trimmed,
       },
     ]
+
+    if (spanish) {
+      openAiMessages.push({ role: 'system', content: 'Reply in Spanish.' })
+    }
 
     if (nlpError) {
       openAiMessages.push({
