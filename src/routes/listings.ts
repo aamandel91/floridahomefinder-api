@@ -38,6 +38,14 @@ import {
   isSoldSearchQuery,
 } from '../services/scrubber/soldGate.js'
 import { AssumableLoanDataService } from '../services/assumableLoanData.js'
+import { coViewRateLimit, requireSiteOrigin } from '../middleware/rateLimit.js'
+import {
+  coViewedMlsNumbers,
+  isValidVisitorId,
+  keepActiveInOrder,
+  recordCoView,
+} from '../services/alsoViewed.js'
+import { mlsNumberSchema } from '../validate/common.js'
 
 /** Rule 21.19 — cap current inquiries at 2,500 and sold inquiries at 500. */
 function enforceInquiryCap(
@@ -1288,6 +1296,69 @@ router.get('/:propertyId/similar', optionalAuth, async (req, res, next) => {
       return res.status(400).json({ message: error.message })
     }
     res.json(await listingsService.similar(value))
+  } catch (err) {
+    next(err)
+  }
+})
+
+/**
+ * POST /listings/:mlsNumber/co-view  { visitorId }
+ * Anonymous view beacon from the listing page (for-sale homes only).
+ */
+router.post('/:mlsNumber/co-view', requireSiteOrigin, coViewRateLimit, async (req, res, next) => {
+  try {
+    const { error } = mlsNumberSchema.validate(req.params.mlsNumber)
+    const visitorId = (req.body as { visitorId?: unknown } | undefined)?.visitorId
+    if (error || !isValidVisitorId(visitorId)) {
+      return res.status(400).json({ message: 'Invalid view' })
+    }
+    await recordCoView(visitorId, req.params.mlsNumber)
+    res.status(204).end()
+  } catch (err) {
+    next(err)
+  }
+})
+
+/**
+ * GET /listings/:mlsNumber/also-viewed
+ * Active for-sale homes that other visitors of this home also viewed.
+ * Empty until enough co-views exist (see services/alsoViewed.ts).
+ */
+router.get('/:mlsNumber/also-viewed', async (req, res, next) => {
+  try {
+    const { error } = mlsNumberSchema.validate(req.params.mlsNumber)
+    if (error) return res.status(400).json({ message: error.message })
+    const order = await coViewedMlsNumbers(req.params.mlsNumber)
+    let listings: unknown[] = []
+    if (order.length) {
+      const result = (await listingsService.search({
+        mlsNumber: order,
+        status: [RplStatus.A],
+        type: [RplType.Sale],
+        resultsPerPage: order.length,
+        fields: 'mlsNumber',
+      } as any)) as { listings?: Array<Record<string, any>> }
+      listings = keepActiveInOrder(order, result?.listings || []).map((l) => ({
+        mlsNumber: l['mlsNumber'],
+        boardId: l['boardId'],
+        listPrice: l['listPrice'],
+        address: l['address'],
+        permissions: l['permissions'],
+        images: Array.isArray(l['images']) ? l['images'].slice(0, 1) : [],
+        timestamps: l['timestamps'] ? { photosUpdated: l['timestamps'].photosUpdated } : undefined,
+        details: l['details']
+          ? {
+              numBedrooms: l['details'].numBedrooms,
+              numBathrooms: l['details'].numBathrooms,
+              numBathroomsHalf: l['details'].numBathroomsHalf,
+              sqft: l['details'].sqft,
+              propertyType: l['details'].propertyType,
+            }
+          : undefined,
+      }))
+    }
+    res.set('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400')
+    res.json({ listings })
   } catch (err) {
     next(err)
   }

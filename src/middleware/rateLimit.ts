@@ -55,6 +55,18 @@ export const leadRateLimit = rateLimit({
 })
 
 /**
+ * Listing-page co-view beacon: 60 per minute per IP keeps one scraper or
+ * bot from flooding "also viewed" data.
+ */
+export const coViewRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  ...rateLimitResponse('Too many requests'),
+})
+
+/**
  * Returns true if the request originates from an allowed frontend domain.
  * Browsers always send Origin (or Referer) for cross-origin requests.
  * Scrapers hitting the backend directly typically send neither.
