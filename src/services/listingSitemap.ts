@@ -49,6 +49,7 @@ import {
   collectSitemapRows,
   listingSitemapPath,
   sitemapActiveScore,
+  sitemapLastmod,
   type ListingSitemapRow,
   type RankedSitemapRow,
 } from './listingSitemapRows.js'
@@ -63,6 +64,7 @@ const SOLD_TTL_MS = 24 * 60 * 60 * 1000
 const LISTING_FIELDS = [
   'mlsNumber',
   'updatedOn',
+  'soldDate',
   'address.streetNumber',
   'address.streetDirectionPrefix',
   'address.streetDirection',
@@ -288,7 +290,7 @@ function toRow(listing: Record<string, unknown>): ListingSitemapRow | null {
     ? listing['images'].filter((image): image is string => typeof image === 'string' && image.length > 0).slice(0, 5)
     : []
   const address = (listing['address'] ?? {}) as Record<string, unknown>
-  const updated = listing['updatedOn']
+  const updated = sitemapLastmod(listing)
 
   return {
     mlsNumber,
