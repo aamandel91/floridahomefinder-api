@@ -9,9 +9,11 @@ import {
   packByCount,
   partitionListingSitemap,
   sitemapPageCount,
+  sitemapStatusParams,
   splitSegmentByPrice,
   type SegmentFilter,
 } from './listingSitemapPlan.js'
+import { RplStandardStatus } from '../types/repliers.js'
 
 describe('listing sitemap plan', () => {
   it('keeps a segment at least one page under the 10,000-result window', () => {
@@ -122,5 +124,20 @@ describe('listing sitemap plan', () => {
     assert.ok(segments.every((segment) => !segment.cities && !segment.city))
     assert.ok(segments.every((segment) => segment.count <= 9_500))
     assert.ok(segments.reduce((sum, segment) => sum + segment.count, 0) > 18_000)
+  })
+})
+
+describe('sitemapStatusParams', () => {
+  it('asks for Active and Coming Soon on the active sitemap', () => {
+    assert.deepEqual(sitemapStatusParams(false), {
+      standardStatus: [RplStandardStatus.Active, RplStandardStatus.ComingSoon],
+    })
+  })
+
+  it('asks for sales closed in the last 12 months on the sold sitemap', () => {
+    assert.deepEqual(sitemapStatusParams(true, new Date('2026-12-12T12:00:00Z')), {
+      standardStatus: [RplStandardStatus.Closed],
+      minSoldDate: '2025-12-12',
+    })
   })
 })
