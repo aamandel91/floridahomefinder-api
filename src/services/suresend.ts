@@ -21,6 +21,12 @@ import {
   shouldEnrollBuyerAutomation,
   type PersonLeadRoutingState,
 } from './suresendLeadDefaults.js'
+import {
+  personHasEmail,
+  phonesForUpdate,
+  readPersonPhones,
+  type PersonPhone,
+} from './suresendPersonMatch.js'
 
 const BASE_URL = 'https://api.suresend.ai/api/partner'
 /** Wall clock per SureSend HTTP call — avoids hanging lead submits on a stuck socket. */
@@ -112,7 +118,13 @@ function token(): string {
   return value
 }
 
-const MAX_RATE_LIMIT_RETRIES = 3
+// One short retry only. SureSend's Retry-After is usually tens of seconds
+// (docs default: 60s); sleeping that long inside a lead submit outlives the
+// frontend's 10s timeout, so the frontend queues the lead while this call
+// still writes it, and the queued retry then duplicates notes/events.
+// Anything longer fails fast and the frontend queue retries later.
+const MAX_RATE_LIMIT_RETRIES = 1
+const MAX_RATE_LIMIT_WAIT_MS = 2_000
 
 async function request<T>(
   path: string,
@@ -142,8 +154,14 @@ async function request<T>(
         { status: 502 },
       )
     }
-    const retryAfter = response.headers.get('Retry-After')
-    const waitMs = retryAfter ? parseInt(retryAfter, 10) * 1000 : 5000
+    const retryAfter = parseInt(response.headers.get('Retry-After') || '', 10)
+    const waitMs = Number.isFinite(retryAfter) ? retryAfter * 1000 : 60_000
+    if (waitMs > MAX_RATE_LIMIT_WAIT_MS) {
+      throw new ApiError(
+        `SureSend API error: 429 Too Many Requests (${response.headers.get('X-Throttle-Reason') || 'rate_limit'}), retry after ${Math.round(waitMs / 1000)}s`,
+        { status: 502 },
+      )
+    }
     await new Promise((resolve) => setTimeout(resolve, waitMs))
     return request<T>(path, options, rateLimitAttempt + 1)
   }
@@ -347,6 +365,8 @@ function personBody(input: {
   assignedUserId?: string
   stage?: string
   customFields?: Record<string, string | number | boolean>
+  /** Full phone list for PUT (replaces all phones on the person). */
+  phones?: PersonPhone[]
 }): Record<string, unknown> {
   // Omit name fields entirely when not provided, so a PUT update leaves the
   // contact's existing first/last name untouched (S-40).
@@ -360,7 +380,9 @@ function personBody(input: {
   if (input.stage) body.stage = input.stage
   if (input.customFields) body.customFields = input.customFields
   if (input.email) body.emails = [{ value: input.email, isPrimary: true }]
-  if (input.phone) {
+  if (input.phones) {
+    body.phones = input.phones
+  } else if (input.phone) {
     body.phones = [{ value: input.phone, type: 'mobile', isPrimary: true }]
   }
   return body
@@ -443,6 +465,7 @@ export async function listUsers(): Promise<SureSendUser[]> {
 
 type PersonSearchHit = PersonLeadRoutingState & {
   id: string
+  phones?: PersonPhone[]
   source?: string
   customFields?: Record<string, unknown>
 }
@@ -516,14 +539,29 @@ async function searchByEmail(email: string): Promise<PersonSearchHit[]> {
     `/people?${params.toString()}`,
   )
   const rows = raw.people || raw.data || []
+  // The email filter is a partial match: "jo@gmail.com" also returns
+  // "bojo@gmail.com". Only an exact match is the same person.
   return rows
+    .filter((row) => personHasEmail(row, email))
     .map((row) => ({
       ...readPersonLeadRoutingState(row as Record<string, unknown>),
       id: String(row?.id || ''),
+      phones: Array.isArray(row?.phones) ? readPersonPhones(row) : undefined,
       source: typeof row?.source === 'string' ? row.source : undefined,
       customFields: readCustomFieldsRecord(row?.customFields),
     }))
     .filter((row) => row.id)
+}
+
+/** Existing phones, or null when they could not be read (then leave phones alone). */
+async function fetchPersonPhones(personId: string): Promise<PersonPhone[] | null> {
+  try {
+    const raw = await request<Record<string, unknown>>(`/people/${personId}`)
+    return readPersonPhones(raw)
+  } catch (err) {
+    console.error('[SureSend] Failed to load person phones:', err)
+    return null
+  }
 }
 
 async function fetchPersonCustomFields(
@@ -783,13 +821,24 @@ export async function syncLead(
     defaultAssignedUserId,
   })
 
+  // PUT replaces ALL emails/phones on the person (People API guide), so for an
+  // existing contact never send `emails` (we matched on it already) and send
+  // phones only as the full existing list plus the new number.
+  let updatePhones: PersonPhone[] | undefined
+  if (personId && input.phone) {
+    const knownPhones =
+      existing[0]?.phones ?? (await fetchPersonPhones(personId))
+    updatePhones = knownPhones ? phonesForUpdate(knownPhones, input.phone) : undefined
+  }
+
   const body = personBody({
     // Existing contact: only send name fields when a real name was provided.
     // New contact: SureSend needs a first name, so use a neutral placeholder.
     firstName: personId ? providedName?.firstName : providedName?.firstName || 'Lead',
     lastName: personId ? providedName?.lastName : providedName?.lastName || '',
-    email,
-    phone: input.phone,
+    email: personId ? undefined : email,
+    phone: personId ? undefined : input.phone,
+    phones: personId ? updatePhones : undefined,
     source: personCrmSource,
     includeSource: !omitPersonSource,
     assignedUserId: routing.assignedUserId,
@@ -798,12 +847,7 @@ export async function syncLead(
   })
 
   if (personId) {
-    const params = new URLSearchParams()
-    if (email) params.set('mergeEmails', 'true')
-    if (input.phone) params.set('mergePhones', 'true')
-    if (input.tags?.length) params.set('mergeTags', 'true')
-    const qs = params.toString() ? `?${params.toString()}` : ''
-    await request(`/people/${personId}${qs}`, {
+    await request(`/people/${personId}`, {
       method: 'PUT',
       body: JSON.stringify(body),
     })

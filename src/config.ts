@@ -490,7 +490,12 @@ const config: AppConfig = {
     language: process.env['PROXIMITY_SEARCH_LANGUAGE'] || 'en'
   },
   boss: {
-    enabled: process.env['BOSS_ENABLED'] !== 'false',
+    // Follow Up Boss (legacy CRM from the Repliers template). Off unless
+    // credentials are set, so an unconfigured deploy doesn't send
+    // unauthenticated FUB calls on every sign-up/login.
+    enabled:
+      process.env['BOSS_ENABLED'] !== 'false' &&
+      Boolean(process.env['BOSS_USERNAME']),
     // any value including empty will enable it ?
     base_url: process.env['BOSS_BASEURL'] || 'https://api.followupboss.com/v1',
     timeout_ms: parseInt(process.env['BOSS_TIMEOUT_MS'] || '30000'),

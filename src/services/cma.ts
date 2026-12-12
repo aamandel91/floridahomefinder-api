@@ -392,6 +392,8 @@ async function fetchComparables(
     lat: String(coords.lat),
     long: String(coords.long),
     radius: fetch.radiusMiles,
+    // Repliers reads `radius` in km unless radiusUnit is set.
+    radiusUnit: 'mi',
     resultsPerPage: 50,
     fields: 'mlsNumber,soldPrice,listPrice,address,details,map,boardId,soldDate,lastStatus,images',
     displayInternetEntireListing: 'Y',
