@@ -23,6 +23,7 @@ import type { SearchAreaBounds } from '../types/searchArea.js'
 import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
 import { setInRedis, invalidatePattern, getFromRedis, setListingSingleInRedis } from '../lib/listingsRedisCache.js'
 import { refreshListingSitemapEsCache } from '../services/listingSitemapEs.js'
+import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
 import { listingsService, statsService } from '../services/instances.js'
 import { clubMarketStatsScope } from '../lib/clubMarketStatsScope.js'
 
@@ -885,6 +886,22 @@ router.post(
     })
   },
 )
+
+/**
+ * POST /cron/sold-listing-index[?months=N]
+ *
+ * Fills the stored sold-homes index behind the sold sitemap: the last 14
+ * days once a day, then N older months (default 4) back to 2016. Also runs
+ * hourly in-process (lib/inProcessCrons.ts); this route is for a manual
+ * kick. Replies 202 and keeps working.
+ */
+router.post('/sold-listing-index', requireCronSecret, (req: Request, res: Response) => {
+  const months = Math.min(240, Math.max(0, parseInt(String(req.query['months'] ?? ''), 10) || 4))
+  res.status(202).json({ ok: true, started: true, job: 'sold-listing-index', months })
+  runSoldListingIndexSync({ months })
+    .then((result) => console.log('[cron] sold-listing-index done', JSON.stringify(result)))
+    .catch((err) => console.error('[cron] sold-listing-index failed', err))
+})
 
 // Long-running syncs run detached: handler replies 202 immediately and the
 // job finishes in-process, so callers (Vercel Cron proxies) never time out.

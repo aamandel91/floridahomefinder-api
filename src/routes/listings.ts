@@ -13,6 +13,7 @@ import { optionalAuth } from '../middleware/auth.js'
 import { listingsService, elasticsearchListingsService, repliersListings, adminSettingsService } from '../services/instances.js'
 import { getListingSitemapPage } from '../services/listingSitemap.js'
 import { getSitemapEsChunk, getSitemapEsMeta } from '../lib/sitemapRedisCache.js'
+import { getStoredSoldSitemapPage } from '../services/soldListingIndex.js'
 import type { SearchAreaBounds } from '../types/searchArea.js'
 import { applyClubCommunityScope, getClubNeighborhoods } from '../lib/clubCommunityScope.js'
 import { handleExactSearch } from './exactSearch.js'
@@ -317,7 +318,8 @@ router.get('/by-slug', optionalAuth, async (req: Request, res: Response, next: N
  * GET /listings/sitemap?page=1&limit=500&boardId=175&boardId=177
  *
  * One page of active sale listings for the public sitemap (Active + Coming Soon).
- * With sold=1, sales closed in the last 3 years instead (cached 24 h).
+ * With sold=1, sold homes from the stored sold index instead (back to 2016;
+ * limit up to 10,000). Before that index has rows: Repliers, last 3 years.
  * Leases are omitted so a rental at the same address cannot supply the photos.
  * `type` defaults to `sale`. Sale, public display, address display, and
  * street number are filtered in the query (hidden-address listings redirect
@@ -373,7 +375,12 @@ router.get('/sitemap/es-chunk/:chunk', async (req, res, next) => {
 router.get('/sitemap', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const page = Math.max(1, parseInt((req.query['page'] as string) || '1', 10))
-    const limit = Math.min(500, Math.max(1, parseInt((req.query['limit'] as string) || '500', 10)))
+    // sold=1: homes sold since SOLD_INDEX_SINCE (2016 by default), read from
+    // the stored sold index (services/soldListingIndex.ts). Those pages come
+    // from Mongo, so they may be a whole 10,000-URL sitemap chunk at once.
+    const sold = req.query['sold'] === '1' || req.query['sold'] === 'true'
+    const maxLimit = sold ? 10_000 : 500
+    const limit = Math.min(maxLimit, Math.max(1, parseInt((req.query['limit'] as string) || '500', 10)))
     const rawBoards = req.query['boardId']
     const boardList = Array.isArray(rawBoards) ? rawBoards : rawBoards ? [rawBoards] : []
     const requested = boardList
@@ -386,10 +393,12 @@ router.get('/sitemap', async (req: Request, res: Response, next: NextFunction) =
         ? RplType.Lease
         : RplType.Sale
 
-    // sold=1: homes closed in the last 3 years (their /homes/ pages stay live).
-    const sold = req.query['sold'] === '1' || req.query['sold'] === 'true'
-
-    const result = await getListingSitemapPage(page, limit, boardIds, metaOnly, listingType, sold)
+    const stored =
+      sold && listingType === RplType.Sale ? await getStoredSoldSitemapPage(page, limit, metaOnly) : null
+    // Until the stored index has rows, sold falls back to the Repliers walk
+    // (last 3 years).
+    const result =
+      stored ?? (await getListingSitemapPage(page, limit, boardIds, metaOnly, listingType, sold))
     res.set('Cache-Control', 'public, max-age=900, stale-while-revalidate=3600')
     res.json(result)
   } catch (err) {

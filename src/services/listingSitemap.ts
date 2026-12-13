@@ -30,11 +30,12 @@
 /** Repliers will not return more than this many listings per search page. */
 const REPLIERS_PAGE_SIZE = 100
 const SITEMAP_PAGE_MAX = 500
+const SOLD_PAGE_MAX = 10_000
 
 import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
 import { SOUTH_FL_MAP } from '../lib/polygonSearch.js'
 import { tenant } from '../config/tenant.config.js'
-import { RplSortBy, RplType, RplYesNo } from '../types/repliers.js'
+import { RplSortBy, RplStandardStatus, RplType, RplYesNo } from '../types/repliers.js'
 import { repliersListings } from './instances.js'
 import {
   maxSegmentCount,
@@ -91,6 +92,9 @@ export type ListingSitemapPage = {
   pages: number
   entries: ListingSitemapRow[]
 }
+
+/** Repliers status filter for one walk (see sitemapStatusParams). */
+type StatusParams = Record<string, unknown>
 
 type Plan = {
   segments: ListingSitemapSegment[]
@@ -149,10 +153,10 @@ async function repliersSearch(
   segment: SegmentFilter,
   extra: Record<string, unknown>,
   listingType: RplType,
-  sold: boolean,
+  status: StatusParams,
 ): Promise<Record<string, unknown>> {
   const params: Record<string, unknown> = {
-    ...sitemapStatusParams(sold),
+    ...status,
     type: [listingType],
     displayPublic: RplYesNo.Y,
     displayInternetEntireListing: RplYesNo.Y,
@@ -176,7 +180,7 @@ async function repliersSearch(
   ) as Promise<Record<string, unknown>>
 }
 
-async function countSegment(segment: SegmentFilter, listingType: RplType, sold: boolean): Promise<number> {
+async function countSegment(segment: SegmentFilter, listingType: RplType, status: StatusParams): Promise<number> {
   const result = await repliersSearch(
     segment,
     {
@@ -185,7 +189,7 @@ async function countSegment(segment: SegmentFilter, listingType: RplType, sold: 
       pageNum: 1,
     },
     listingType,
-    sold,
+    status,
   )
   return Number(result['count']) || 0
 }
@@ -194,7 +198,7 @@ async function aggregateSegment(
   field: 'city' | 'zip',
   segment: SegmentFilter,
   listingType: RplType,
-  sold: boolean,
+  status: StatusParams,
 ): Promise<AggregateBucket[]> {
   const result = await repliersSearch(
     segment,
@@ -205,7 +209,7 @@ async function aggregateSegment(
       pageNum: 1,
     },
     listingType,
-    sold,
+    status,
   )
   return readAggregate(result, field)
 }
@@ -214,15 +218,15 @@ async function buildPlan(
   boardIds: number[],
   pageSize: number,
   listingType: RplType,
-  sold: boolean,
+  status: StatusParams,
 ): Promise<Plan> {
   const started = Date.now()
   const segmentMax = maxSegmentCount(pageSize)
   const segments = await partitionListingSitemap({
     boardIds,
     segmentMax,
-    aggregate: (field, segment) => aggregateSegment(field, segment, listingType, sold),
-    count: (segment) => countSegment(segment, listingType, sold),
+    aggregate: (field, segment) => aggregateSegment(field, segment, listingType, status),
+    count: (segment) => countSegment(segment, listingType, status),
   })
   const total = segments.reduce((sum, segment) => sum + segment.count, 0)
   const pages = sitemapPageCount(segments, pageSize)
@@ -231,7 +235,7 @@ async function buildPlan(
     JSON.stringify({
       boards: boardIds,
       type: listingType,
-      sold,
+      status,
       segments: segments.length,
       total,
       pages,
@@ -255,7 +259,7 @@ async function getPlan(
   const inflight = planInflight.get(key)
   if (inflight) return inflight
 
-  const promise = buildPlan(boardIds, pageSize, listingType, sold)
+  const promise = buildPlan(boardIds, pageSize, listingType, sitemapStatusParams(sold))
     .then((plan) => {
       planCache.set(key, { expiresAt: Date.now() + (sold ? SOLD_TTL_MS : PLAN_TTL_MS), plan })
       return plan
@@ -333,7 +337,7 @@ async function fetchSegmentPage(
   segment: ListingSitemapSegment,
   pageNum: number,
   listingType: RplType,
-  sold: boolean,
+  status: StatusParams,
 ): Promise<Record<string, unknown>[]> {
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
@@ -347,7 +351,7 @@ async function fetchSegmentPage(
           fields: LISTING_FIELDS,
         },
         listingType,
-        sold,
+        status,
       )
       return Array.isArray(result['listings']) ? (result['listings'] as Record<string, unknown>[]) : []
     } catch (err) {
@@ -367,7 +371,7 @@ async function fetchSegmentPage(
 async function buildInventory(
   plan: Plan,
   listingType: RplType,
-  sold: boolean,
+  status: StatusParams,
 ): Promise<ListingSitemapRow[]> {
   const started = Date.now()
   const rows = await collectSitemapRows(
@@ -376,7 +380,7 @@ async function buildInventory(
     async (segmentIndex, pageNum) => {
       const segment = plan.segments[segmentIndex]
       if (!segment) return []
-      const listings = await fetchSegmentPage(segment, pageNum, listingType, sold)
+      const listings = await fetchSegmentPage(segment, pageNum, listingType, status)
       if (listings.length === 0 && segment.count > 0) {
         console.warn(
           '[listings:sitemap] empty page',
@@ -395,7 +399,7 @@ async function buildInventory(
   )
   console.log(
     '[listings:sitemap] inventory',
-    JSON.stringify({ type: listingType, sold, raw: plan.total, urls: rows.length, ms: Date.now() - started }),
+    JSON.stringify({ type: listingType, status, raw: plan.total, urls: rows.length, ms: Date.now() - started }),
   )
   return rows
 }
@@ -410,7 +414,7 @@ async function getInventory(
   if (cached && cached.expiresAt > Date.now()) return cached.rows
   const inflight = inventoryInflight.get(cacheKey)
   if (inflight) return inflight
-  const promise = buildInventory(plan, listingType, sold)
+  const promise = buildInventory(plan, listingType, sitemapStatusParams(sold))
     .then((rows) => {
       inventoryCache.set(cacheKey, { expiresAt: Date.now() + (sold ? SOLD_TTL_MS : PLAN_TTL_MS), rows })
       return rows
@@ -430,7 +434,10 @@ export async function getListingSitemapPage(
   listingType: RplType = RplType.Sale,
   sold = false,
 ): Promise<ListingSitemapPage> {
-  const size = Math.min(SITEMAP_PAGE_MAX, Math.max(1, Math.floor(pageSize) || SITEMAP_PAGE_MAX))
+  // Sold pages may be a whole 10,000-URL sitemap chunk (the route allows it
+  // so the stored index and this fallback page the same way).
+  const pageMax = sold ? SOLD_PAGE_MAX : SITEMAP_PAGE_MAX
+  const size = Math.min(pageMax, Math.max(1, Math.floor(pageSize) || SITEMAP_PAGE_MAX))
   const ids = [...new Set(boardIds.filter((id) => Number.isInteger(id) && id > 0))]
   if (ids.length === 0) return { total: 0, pages: 0, entries: [] }
 
@@ -450,4 +457,25 @@ export async function getListingSitemapPage(
   const pages = total === 0 ? 0 : Math.ceil(total / size)
   const start = (page - 1) * size
   return { total, pages, entries: inventory.slice(start, start + size) }
+}
+
+/**
+ * Every public sale closed between two dates (inclusive, YYYY-MM-DD), as
+ * sitemap rows. `updatedOn` on each row is the sold date. Not cached: the
+ * stored sold index (soldListingIndex.ts) calls this one window at a time.
+ */
+export async function collectSoldRows(
+  boardIds: number[],
+  minSoldDate: string,
+  maxSoldDate: string,
+  listingType: RplType = RplType.Sale,
+): Promise<ListingSitemapRow[]> {
+  const status: StatusParams = {
+    standardStatus: [RplStandardStatus.Closed],
+    minSoldDate,
+    maxSoldDate,
+  }
+  const plan = await buildPlan(boardIds, REPLIERS_PAGE_SIZE, listingType, status)
+  if (plan.total === 0) return []
+  return buildInventory(plan, listingType, status)
 }

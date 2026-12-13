@@ -13,6 +13,7 @@ import { processPushAlerts } from '../services/pushAlerts.js'
 import { warmClubListings } from './warmClubListings.js'
 import { trackScheduledJob } from './cronRuns.js'
 import { refreshRecentAutoSearches } from '../services/autoSearch.js'
+import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
@@ -115,6 +116,25 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'club-listings-warm', noOverlap: true },
     )
     logger.info('[cron] club-listings-warm scheduled every 15 minutes')
+
+    // Stored sold-homes index for the sold sitemap: recent sales once a day,
+    // then a few older months each hour until it reaches 2016.
+    cron.schedule(
+      '50 * * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('sold-listing-index', () => runSoldListingIndexSync())
+          logger.info(
+            { data: { recent: result.recent, months: result.months.length, backfilledFrom: result.backfilledFrom, totalRows: result.totalRows, stoppedForSize: result.stoppedForSize } },
+            '[cron] sold-listing-index done',
+          )
+        } catch (err) {
+          logger.error({ err }, '[cron] sold-listing-index failed')
+        }
+      },
+      { name: 'sold-listing-index', noOverlap: true },
+    )
+    logger.info('[cron] sold-listing-index scheduled hourly at :50')
 
     // "Homes picked for you": nightly, before the 8 AM saved-search digest.
     cron.schedule(
