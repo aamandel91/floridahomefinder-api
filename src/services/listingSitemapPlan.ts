@@ -262,8 +262,12 @@ export async function partitionListingSitemap(args: {
 }
 
 const ACTIVE_STATUSES = [RplStandardStatus.Active, RplStandardStatus.ComingSoon]
-/** Sold sitemap window (Andy, 2026-12-12): sales closed in the last 12 months. */
-const SOLD_WINDOW_DAYS = 365
+/**
+ * Sold sitemap window: sales closed in the last 3 years (Andy asked for more
+ * than 12 months on 2026-12-13). About 265k South Florida sales, a daily
+ * ~2,700-call Repliers walk; 5 years (~475k) is too heavy for one walk.
+ */
+const SOLD_WINDOW_YEARS = 3
 
 /**
  * Status filter for one sitemap: Active + Coming Soon, or Closed within the
@@ -271,7 +275,8 @@ const SOLD_WINDOW_DAYS = 365
  */
 export function sitemapStatusParams(sold: boolean, now = new Date()): Record<string, unknown> {
   if (!sold) return { standardStatus: ACTIVE_STATUSES }
-  const since = new Date(now.getTime() - SOLD_WINDOW_DAYS * 24 * 60 * 60 * 1000)
+  const since = new Date(now)
+  since.setUTCFullYear(since.getUTCFullYear() - SOLD_WINDOW_YEARS)
   return {
     standardStatus: [RplStandardStatus.Closed],
     minSoldDate: since.toISOString().slice(0, 10),

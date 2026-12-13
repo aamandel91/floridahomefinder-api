@@ -134,10 +134,10 @@ describe('sitemapStatusParams', () => {
     })
   })
 
-  it('asks for sales closed in the last 12 months on the sold sitemap', () => {
+  it('asks for sales closed in the last 3 years on the sold sitemap', () => {
     assert.deepEqual(sitemapStatusParams(true, new Date('2026-12-12T12:00:00Z')), {
       standardStatus: [RplStandardStatus.Closed],
-      minSoldDate: '2025-12-12',
+      minSoldDate: '2023-12-12',
     })
   })
 })

@@ -317,7 +317,7 @@ router.get('/by-slug', optionalAuth, async (req: Request, res: Response, next: N
  * GET /listings/sitemap?page=1&limit=500&boardId=175&boardId=177
  *
  * One page of active sale listings for the public sitemap (Active + Coming Soon).
- * With sold=1, sales closed in the last 12 months instead (cached 24 h).
+ * With sold=1, sales closed in the last 3 years instead (cached 24 h).
  * Leases are omitted so a rental at the same address cannot supply the photos.
  * `type` defaults to `sale`. Sale, public display, address display, and
  * street number are filtered in the query (hidden-address listings redirect
@@ -386,7 +386,7 @@ router.get('/sitemap', async (req: Request, res: Response, next: NextFunction) =
         ? RplType.Lease
         : RplType.Sale
 
-    // sold=1: homes closed in the last 12 months (their /homes/ pages stay live).
+    // sold=1: homes closed in the last 3 years (their /homes/ pages stay live).
     const sold = req.query['sold'] === '1' || req.query['sold'] === 'true'
 
     const result = await getListingSitemapPage(page, limit, boardIds, metaOnly, listingType, sold)
