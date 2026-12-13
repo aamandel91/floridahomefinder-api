@@ -210,7 +210,7 @@ export default class ListingsService {
     // Repliers does not send photos, history and details nobody shows.
     fieldsArr.push('status', 'lastStatus', 'permissions', 'address', 'duplicates', 'boardId', 'mlsNumber', 'map', 'class', 'type', 'listPrice', 'soldPrice', 'soldDate')
     if (!lean) {
-      fieldsArr.push('images', 'imagesScore', 'details', 'listDate', 'timestamps', 'history', 'office')
+      fieldsArr.push('images', 'imagesScore', 'photoCount', 'details', 'listDate', 'timestamps', 'history', 'office')
     }
     // Item 45 — seller-controlled RESO flags (Delayed Marketing / internet opt-out / AVM).
     fieldsArr.push(...SELLER_FLAG_RAW_FIELDS)
@@ -486,10 +486,11 @@ export default class ListingsService {
   }
   @scrubbed()
   async single(params: RplListingsSingleDto) {
-    const rplParams = { ...params }
+    const { lean, ...rplParams } = params
     // Item 45 — always request seller-controlled RESO flags so validateAvailability
     // can 404 internet-opt-out / Delayed Marketing listings for guests.
-    this.ensureRequiredFields(rplParams)
+    // Lean: card photo carousels fetch only the photo list (no details/history).
+    this.ensureRequiredFields(rplParams, lean === true)
     // Repliers expects repeated locationsType params, not a comma-joined string.
     if (Array.isArray(rplParams.locationsType)) {
       rplParams.locationsType = rplParams.locationsType.flatMap((entry) =>

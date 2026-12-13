@@ -548,12 +548,15 @@ export const listingsSingleSchema = joi.object<RplListingsSingleDto>().keys({
   locations: joi.boolean(),
   locationsSource: joi.string(),
   locationsType: stringArraySchema,
+  /** Photo-only fetch for card carousels: skip details/history/office. */
+  lean: joi.boolean(),
   app_state: appStateSchema
 })
 export interface RplListingsSingleDto {
   mlsNumber?: string
   boardId?: number
   fields?: string
+  lean?: boolean
   locations?: boolean
   locationsSource?: string
   locationsType?: string[]
