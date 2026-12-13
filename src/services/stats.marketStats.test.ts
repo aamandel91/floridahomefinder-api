@@ -3,7 +3,7 @@
  */
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import StatsService, { MARKET_STATS_PROPERTY_TYPES } from './stats.js'
+import StatsService, { MARKET_STATS_PROPERTY_TYPES, placeKeyVersion } from './stats.js'
 
 function fakeRepliers() {
   const calls: Record<string, unknown>[] = []
@@ -49,5 +49,13 @@ describe('market dashboard stats', () => {
     assert.equal(result.monthsOfInventory.prior, null)
     assert.equal(result.monthsOfInventory.pctChange, null)
     assert.equal(result.absorptionRate.prior, null)
+  })
+})
+
+describe('placeKeyVersion', () => {
+  it('gives period-spelled places a fresh cache key and leaves others alone', () => {
+    assert.equal(placeKeyVersion('St. Lucie County'), 'v2:')
+    assert.equal(placeKeyVersion('Port St. Lucie'), 'v2:')
+    assert.equal(placeKeyVersion('Boca Raton'), '')
   })
 })
