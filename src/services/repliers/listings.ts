@@ -253,6 +253,18 @@ export default class RepliersListings extends RepliersBase {
       otherParams
     )
   }
+  /** Repliers /locations/autocomplete (used for county-record addresses). */
+  public locationsAutocomplete(params: Record<string, unknown>) {
+    return this.request<{ locations?: unknown[] }>(
+      'GET',
+      '/locations/autocomplete',
+      params
+    )
+  }
+  /** Repliers /locations (public-record parcels and their assessor data). */
+  public searchLocations(params: Record<string, unknown>) {
+    return this.request<{ locations?: unknown[] }>('GET', '/locations', params)
+  }
   public locations(params: RplListingsLocationsRequest) {
     return this.request<RplListingsLocationsResponse>(
       'GET',
