@@ -107,21 +107,7 @@ async function syncCity(
   // One live count site-wide: Active + Coming Soon only, sale type only.
   const activeCs = [RplStandardStatus.Active, RplStandardStatus.ComingSoon]
 
-  // 1. Total listing count
-  const countResult = (await repliersClient.search(
-    {
-      city: [entry.name],
-      type: [RplType.Sale],
-      standardStatus: activeCs,
-      boardId: boardIds,
-      listings: false,
-      resultsPerPage: 1,
-    } as unknown as Parameters<typeof repliersClient.search>[0],
-    false,
-  )) as unknown as { count?: number }
-  const totalCount = countResult.count ?? 0
-
-  // 2. Zip codes via aggregates
+  // 1+2. Total count, zip codes and neighborhood counts in one aggregates call
   const zipResult = (await repliersClient.search(
     {
       city: [entry.name],
@@ -130,15 +116,17 @@ async function syncCity(
       boardId: boardIds,
       listings: false,
       resultsPerPage: 1,
-      aggregates: 'address.zip',
+      aggregates: 'address.zip,address.neighborhood',
     } as unknown as Parameters<typeof repliersClient.search>[0],
     false,
   )) as unknown as {
+    count?: number
     aggregates?: {
       'address.zip'?: Record<string, number>
-      address?: { zip?: Record<string, number> }
+      address?: { zip?: Record<string, number>; neighborhood?: Record<string, number> }
     }
   }
+  const totalCount = zipResult.count ?? 0
 
   const zipAgg = zipResult.aggregates ?? {}
   const zipData =
@@ -149,10 +137,17 @@ async function syncCity(
     .filter((z) => /^\d{5}$/.test(z))
     .sort()
 
+  // Active counts per neighborhood, matched by name (case-insensitive).
+  const hoodCounts = new Map(
+    Object.entries(zipAgg.address?.neighborhood ?? {}).map(
+      ([name, count]) => [name.toLowerCase(), Number(count) || 0] as const,
+    ),
+  )
+
   // 3. Neighborhoods from pre-fetched /locations data (no extra API call)
   const hoodNames = neighborhoodsByCity.get(entry.name.toLowerCase()) ?? []
   const neighborhoods = hoodNames
-    .map((name) => ({ name, activeCount: 0 }))
+    .map((name) => ({ name, activeCount: hoodCounts.get(name.toLowerCase()) ?? 0 }))
     .sort((a, b) => a.name.localeCompare(b.name))
 
   // 4. Per-subtype listing counts
