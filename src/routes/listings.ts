@@ -39,6 +39,7 @@ import {
 } from '../services/scrubber/soldGate.js'
 import { AssumableLoanDataService } from '../services/assumableLoanData.js'
 import { coViewRateLimit, requireSiteOrigin } from '../middleware/rateLimit.js'
+import { recordListingBrowse, type ListingSnapshotInput } from '../services/autoSearch.js'
 import {
   coViewedMlsNumbers,
   isValidVisitorId,
@@ -1328,8 +1329,10 @@ router.get('/:propertyId/similar', optionalAuth, async (req, res, next) => {
 })
 
 /**
- * POST /listings/:mlsNumber/co-view  { visitorId }
+ * POST /listings/:mlsNumber/co-view  { visitorId, listing? }
  * Anonymous view beacon from the listing page (for-sale homes only).
+ * `listing` (price, beds, baths, homeType, waterfront, city) also feeds the
+ * lead's auto-search profile (services/autoSearch.ts).
  */
 router.post('/:mlsNumber/co-view', requireSiteOrigin, coViewRateLimit, async (req, res, next) => {
   try {
@@ -1339,6 +1342,8 @@ router.post('/:mlsNumber/co-view', requireSiteOrigin, coViewRateLimit, async (re
       return res.status(400).json({ message: 'Invalid view' })
     }
     await recordCoView(visitorId, req.params.mlsNumber)
+    const listing = (req.body as { listing?: ListingSnapshotInput }).listing
+    if (listing) await recordListingBrowse(visitorId, req.params.mlsNumber, listing)
     res.status(204).end()
   } catch (err) {
     next(err)

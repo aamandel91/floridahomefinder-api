@@ -1,0 +1,123 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  describeMlsCriteria,
+  mirrorSiteFilters,
+  mlsCriteriaToParams,
+  sanitizeMlsCriteria,
+} from './mlsCriteria.js'
+
+test('defaults: Active + Coming Soon sale, timeshares left out', () => {
+  const p = mlsCriteriaToParams({})
+  assert.deepEqual(p['type'], ['sale'])
+  assert.deepEqual(p['standardStatus'], ['Active', 'Coming Soon'])
+  assert.deepEqual(p['raw.PropertySubType'], ['not:Timeshare', 'not:CoOwnership'])
+  assert.equal(p['operator'], undefined)
+})
+
+test('Matrix-style search maps to MLS fields', () => {
+  const p = mlsCriteriaToParams({
+    statuses: ['Active', 'Active Under Contract'],
+    propertyType: 'Residential',
+    subTypes: ['Condominium', 'Townhouse'],
+    cities: ['Boca Raton'],
+    mlsAreas: ['4260'],
+    subdivisions: ['Boca West'],
+    price: { min: 400000, max: 900000 },
+    beds: { min: 2 },
+    fullBaths: { min: 2 },
+    lotAcres: { min: 0.25 },
+    flags: { waterfront: 'Y', membership: 'N', senior: 'N' },
+    features: {
+      view: { values: ['Ocean', 'Intercoastal'], mode: 'or' },
+      interiorFeatures: { values: ['Elevator', 'WalkInClosets'], mode: 'and' },
+      unitDescription: { values: ['Garden Apartment'], mode: 'not' },
+    },
+    keywords: 'boat dock',
+  })
+  assert.deepEqual(p['standardStatus'], ['Active', 'Active Under Contract'])
+  assert.equal(p['raw.PropertyType'], 'Residential')
+  assert.deepEqual(p['raw.PropertySubType'], ['Condominium', 'Townhouse'])
+  assert.deepEqual(p['city'], ['Boca Raton'])
+  assert.deepEqual(p['raw.MLSAreaMajor'], ['4260'])
+  assert.deepEqual(p['raw.SubdivisionName'], ['contains:Boca West'])
+  assert.equal(p['minPrice'], 400000)
+  assert.equal(p['maxPrice'], 900000)
+  assert.equal(p['minBeds'], 2)
+  assert.equal(p['minBaths'], 2)
+  assert.equal(p['minLotSizeSqft'], 10890)
+  assert.equal(p['raw.WaterfrontYN'], 'true')
+  assert.equal(p['raw.CustomProperty_MembershipRequiredYN'], 'False')
+  assert.equal(p['raw.SeniorCommunityYN'], 'false')
+  assert.deepEqual(p['raw.View'], ['contains:Ocean', 'contains:Intercoastal'])
+  assert.deepEqual(p['raw.InteriorFeatures'], ['contains:Elevator', 'contains:WalkInClosets'])
+  assert.deepEqual(p['raw.CustomProperty_UnitLocation'], ['notContains:Garden Apartment'])
+  // Or groups need no operator; And groups do; a single Not needs none.
+  assert.deepEqual(p['operator'], ['and:raw.InteriorFeatures'])
+  assert.equal(p['search'], 'boat dock')
+  assert.equal(p['searchFields'], 'description')
+})
+
+test('lease types search leases; Not subtypes exclude', () => {
+  const p = mlsCriteriaToParams({ propertyType: 'ResidentialLease', subTypes: ['Apartment'], subTypeMode: 'not' })
+  assert.deepEqual(p['type'], ['lease'])
+  assert.deepEqual(p['raw.PropertySubType'], ['not:Apartment', 'not:Timeshare', 'not:CoOwnership'])
+})
+
+test('raw whole-number ranges use exclusions or exact values', () => {
+  const min = mlsCriteriaToParams({ unitFloor: { min: 3 } })
+  assert.deepEqual(min['raw.EntryLevel'], ['not:0', 'not:1', 'not:2', 'not:null'])
+  const both = mlsCriteriaToParams({ stories: { min: 1, max: 2 } })
+  assert.deepEqual(both['raw.StoriesTotal'], ['1', '2'])
+})
+
+test('sanitize drops unknown fields, bad tokens and operator text', () => {
+  const c = sanitizeMlsCriteria({
+    statuses: ['Active', 'Closed'],
+    propertyType: 'Bogus',
+    subTypes: ['Condominium', 'Timeshare'],
+    zips: ['33432', 'abc'],
+    mlsAreas: ['4260', 'x'],
+    cities: ['Boca Raton', 'contains:evil|x'],
+    features: { view: { values: ['Ocean', 'NotAToken'], mode: 'weird' }, nope: { values: ['x'] } },
+    flags: { waterfront: 'Y', pool: 'Y' },
+    price: { min: 900000, max: 400000 },
+    extra: 1,
+  })
+  assert.deepEqual(c.statuses, ['Active'])
+  assert.equal(c.propertyType, undefined)
+  assert.deepEqual(c.subTypes, ['Condominium'])
+  assert.deepEqual(c.zips, ['33432'])
+  assert.deepEqual(c.mlsAreas, ['4260'])
+  assert.deepEqual(c.cities, ['Boca Raton', 'contains evil x'])
+  assert.deepEqual(c.features, { view: { values: ['Ocean'], mode: 'and' } })
+  assert.deepEqual(c.flags, { waterfront: 'Y' })
+  assert.deepEqual(c.price, { min: 400000, max: 900000 })
+  assert.equal((c as Record<string, unknown>)['extra'], undefined)
+})
+
+test('summary reads like the Matrix criteria', () => {
+  const lines = describeMlsCriteria({
+    propertyType: 'Residential',
+    subTypes: ['SingleFamilyResidence'],
+    cities: ['Parkland'],
+    price: { min: 800000, max: 1500000 },
+    beds: { min: 4 },
+    flags: { privatePool: 'Y' },
+    features: { lotFeatures: { values: ['CornerLot', 'CulDeSac'], mode: 'or' } },
+  })
+  assert.deepEqual(lines, [
+    'Active, Coming Soon',
+    'Residential: Single Family',
+    'Parkland',
+    '$800K–$1.5M',
+    '4+ beds',
+    'Private Pool: Yes',
+    'Lot Features: Corner Lot or Cul-De-Sac',
+  ])
+})
+
+test('mirror filters keep the account page readable', () => {
+  const f = mirrorSiteFilters({ cities: ['Parkland'], price: { max: 900000 }, beds: { min: 3 }, flags: { privatePool: 'Y' } })
+  assert.deepEqual(f, { listingStatus: 'active', city: ['Parkland'], maxPrice: 900000, minBeds: 3, pool: 'Y' })
+})

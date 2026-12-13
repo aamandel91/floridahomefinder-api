@@ -413,6 +413,17 @@ router.post('/club-stats-warm', requireCronSecret, async (req: Request, res: Res
  * Fills the 15-minute club listings cache (and its 6-hour last-good copy) so
  * a page view does not call Repliers. One club at a time.
  */
+/**
+ * POST /cron/auto-search
+ * Refreshes "Homes picked for you" for leads who browsed in the last 48h.
+ * Dry run unless AUTO_SEARCH_LIVE=1.
+ */
+router.post('/auto-search', requireCronSecret, async (_req: Request, res: Response) => {
+  const { refreshRecentAutoSearches } = await import('../services/autoSearch.js')
+  const result = await refreshRecentAutoSearches()
+  res.json({ ok: true, ...result })
+})
+
 router.post('/club-listings-warm', requireCronSecret, async (_req: Request, res: Response) => {
   const { warmClubListings } = await import('../lib/warmClubListings.js')
   const result = await warmClubListings()
