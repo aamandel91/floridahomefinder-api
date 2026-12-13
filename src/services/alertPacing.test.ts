@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { test } from 'node:test'
 
 import { alertTier, isEmailDue, latestDate, stageHold } from './alertPacing.js'
 import { describeCriteria } from './savedSearchSummary.js'
@@ -53,3 +54,13 @@ assert.equal(describeCriteria({ listingType: 'condo', maxPrice: 400000 }), 'Cond
 assert.equal(describeCriteria({ listingStatus: 'rent', city: 'Weston' }), 'Homes for rent in Weston')
 
 console.log('alertPacing tests passed')
+
+test('chosen frequency is a floor; engagement only slows it further', async () => {
+  const { alertPace } = await import('./alertPacing.js')
+  const now = new Date('2026-12-13T12:00:00Z')
+  assert.deepEqual(alertPace('weekly', now, now), { tier: 'weekly', intervalDays: 7 })
+  assert.deepEqual(alertPace('daily', now, now), { tier: 'daily', intervalDays: 1 })
+  const quiet = new Date(now.getTime() - 200 * 86400000)
+  assert.deepEqual(alertPace('weekly', quiet, now), { tier: 'monthly', intervalDays: 30 })
+  assert.deepEqual(alertPace('monthly', now, now), { tier: 'monthly', intervalDays: 30 })
+})

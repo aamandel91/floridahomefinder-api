@@ -34,7 +34,7 @@ import {
   diffCriteria,
 } from './savedSearchUpdate.js'
 import { RplStatus } from '../types/repliers.js'
-import { alertTier, isEmailDue, latestDate, stageHold } from './alertPacing.js'
+import { alertPace, isEmailDue, latestDate, stageHold } from './alertPacing.js'
 import { describeCriteria } from './savedSearchSummary.js'
 import { logAlertEmail } from './alertEmailLog.js'
 import { signEngagementToken } from '../lib/emailEngagementToken.js'
@@ -628,7 +628,7 @@ export class SiteSavedSearchDigestService {
       user?.lastReturnVisitAt,
       doc.createdAt,
     )
-    const pace = alertTier(engagedAt, now)
+    const pace = alertPace(doc.alertFrequency, engagedAt, now)
     doc.sendTier = pace.tier
 
     const pending = [...(doc.pendingMlsNumbers || [])]

@@ -83,3 +83,22 @@ export function stageHold(stage: string | undefined | null): StageHold | null {
   if (STOPPED.test(s)) return { reason: s, kind: 'stopped' }
   return null
 }
+
+const BASE_DAYS: Record<string, number> = { daily: 1, weekly: 7, biweekly: 14, monthly: 30, quarterly: 90 }
+
+/**
+ * The slower of the chosen frequency (alertFrequency, e.g. an agent's
+ * "weekly") and the engagement tier. Quiet leads still slow down from there;
+ * a chosen frequency is never sped up.
+ */
+export function alertPace(
+  alertFrequency: string | undefined,
+  lastEngagedAt: Date | undefined,
+  now: Date,
+): { tier: AlertTier; intervalDays: number } {
+  const byEngagement = alertTier(lastEngagedAt, now)
+  const base = BASE_DAYS[String(alertFrequency || 'daily').toLowerCase()] ?? 1
+  if (base <= byEngagement.intervalDays) return byEngagement
+  const tier = (Object.keys(BASE_DAYS).find((k) => BASE_DAYS[k] === base) || 'daily') as AlertTier
+  return { tier, intervalDays: base }
+}
