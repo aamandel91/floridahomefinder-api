@@ -21,6 +21,7 @@ import {
   shouldEnrollBuyerAutomation,
   type PersonLeadRoutingState,
 } from './suresendLeadDefaults.js'
+import { resolveReferralAgent } from './referralAgents.js'
 import {
   personHasEmail,
   phonesForUpdate,
@@ -61,6 +62,8 @@ export type SureSendLeadInput = {
   source?: string
   tags?: string[]
   assignedUserId?: string
+  /** Team member slug from an agent referral link (?ref=). */
+  referralAgent?: string
   propertyAddress?: string
   mlsNumber?: string
   customFields?: Record<string, string | number | boolean>
@@ -820,7 +823,20 @@ export async function syncLead(
     }
   }
 
-  const defaultAssignedUserId = await resolveDefaultAssignedUserId()
+  // Agent referral link: that agent replaces the default assignee, so it
+  // never overrides an explicit assignee or an existing lead's agent.
+  const referral = input.referralAgent
+    ? await resolveReferralAgent(input.referralAgent).catch((err) => {
+        console.error('[SureSend] referral agent lookup failed:', err)
+        return null
+      })
+    : null
+  if (referral) {
+    const line = `Came through ${referral.name}'s referral link.`
+    sessionNote = sessionNote ? `${sessionNote}\n\n${line}` : line
+  }
+  const defaultAssignedUserId =
+    referral?.crmUserId ?? (await resolveDefaultAssignedUserId())
   const routing = mergeLeadRoutingFields({
     isNew: isNewPerson,
     inputAssignedUserId: input.assignedUserId,
