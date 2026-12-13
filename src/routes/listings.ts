@@ -1029,20 +1029,39 @@ router.post('/map-pins', async (req: Request, res: Response, next: NextFunction)
   }
 })
 
+// Filter dropdown values change slowly; one Repliers call per hour per query.
+const AGGREGATES_TTL_MS = 60 * 60 * 1000
+const aggregatesCache = new Map<string, { expiresAt: number; payload: unknown }>()
+
 router.get('/aggregates', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { aggregates, boardId, city } = req.query
+    const { aggregates } = req.query
     if (!aggregates || typeof aggregates !== 'string') {
       return res.status(400).json({ message: 'aggregates query param is required' })
     }
-    const boardIds = boardId
-      ? [parseInt(boardId as string, 10)]
+    // boardId and city may repeat (?city=A&city=B); repeated city is an OR.
+    const toList = (value: unknown) =>
+      (Array.isArray(value) ? value : value ? [value] : []).map(String).filter(Boolean)
+    const requestedBoards = toList(req.query['boardId'])
+      .map((value) => parseInt(value, 10))
+      .filter((id) => Number.isFinite(id) && id > 0)
+    const boardIds = requestedBoards.length
+      ? requestedBoards
       : config.settings.defaults.boardId
+    const cities = toList(req.query['city'])
+
+    const cacheKey = JSON.stringify([aggregates, boardIds, [...cities].sort()])
+    const cached = aggregatesCache.get(cacheKey)
+    if (cached && cached.expiresAt > Date.now()) {
+      res.set('Cache-Control', 'public, max-age=3600')
+      return res.json(cached.payload)
+    }
+
     // When no city scopes the query, restrict aggregates to the admin-configured
     // bounds so filter dropdowns never surface out-of-area values.
     let geoConstraint: Record<string, unknown>
-    if (city && typeof city === 'string') {
-      geoConstraint = { city: [city] }
+    if (cities.length) {
+      geoConstraint = { city: cities }
     } else {
       const { mapParam } = await getSearchAreaCache()
       geoConstraint = { map: mapParam }
@@ -1062,7 +1081,10 @@ router.get('/aggregates', async (req: Request, res: Response, next: NextFunction
       ...geoConstraint,
       ...scopeConstraint,
     } as any)
-    res.json({ aggregates: results.aggregates || {} })
+    const payload = { aggregates: results.aggregates || {} }
+    aggregatesCache.set(cacheKey, { expiresAt: Date.now() + AGGREGATES_TTL_MS, payload })
+    res.set('Cache-Control', 'public, max-age=3600')
+    res.json(payload)
   } catch (err) {
     next(err)
   }
