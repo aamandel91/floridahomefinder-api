@@ -97,7 +97,7 @@ export async function refreshSearchInsight(
   const keep = new Set(recentHomes)
   const facts = await fetchFacts(recentHomes)
   const searches = await SavedSearchModel.find(
-    { userId, deliveryMode: 'site_digest', deliveryStatus: 'active' },
+    { userId, deliveryMode: 'site_digest', deliveryStatus: 'active', autoManaged: { $ne: true } },
     { filters: 1 },
   ).lean()
 
