@@ -142,6 +142,8 @@ export interface RplListingsSearchDto {
   resultsPerPage?: number
   search?: string
   searchFields?: string
+  /** Site search-bar typeahead: fetch only the fields the scrubber needs. Not sent to Repliers. */
+  lean?: boolean
   sortBy?: RplSortBy
   sqft?: string[]
   statistics?: string
@@ -373,6 +375,7 @@ export const listingSearchSchemaKeys = {
   resultsPerPage: joi.number().positive().integer().max(500),
   search: joi.string(),
   searchFields: joi.string(),
+  lean: joi.boolean(),
   sortBy: rplSortBySchema,
   sqft: stringArraySchema,
   statistics: rplStatisticsSchema,
