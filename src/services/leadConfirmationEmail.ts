@@ -2,6 +2,7 @@ import { tenant as backendTenant } from '../config/tenant.config.js'
 import { formatLeadConfirmationSummary } from './leadConfirmationEmailCopy.js'
 import { sendgridService } from './instances.js'
 import type { SureSendLeadInput } from './suresend.js'
+import { emailEnabled } from './emailSwitches.js'
 
 const SITE_PHONE = '(954) 280-5673'
 
@@ -30,6 +31,7 @@ export async function sendLeadConfirmationEmail(
   if (input.intent === 'identify') return
   const formType = input.formType ?? ''
   if (SKIP_FORM_TYPES.has(formType)) return
+  if (!(await emailEnabled('inquiryConfirmation'))) return
 
   const summary = formatLeadConfirmationSummary(input)
   const team = backendTenant.brand.teamName

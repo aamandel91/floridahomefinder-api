@@ -6,6 +6,8 @@
 import { tenant as backendTenant } from '../config/tenant.config.js'
 import type { CmaComparable } from './cma.js'
 import { sendgridService } from './instances.js'
+import { openPixelTag } from './emailEngagement.js'
+import { logEmailSend, sendCampaign } from './emailSendLog.js'
 
 const GOLD = '#7d6824'
 const NAVY = '#0F1621'
@@ -40,6 +42,8 @@ export interface HomeValueEmailPayload {
   /** When true, subject is prefixed with [TEST] and no subscription is implied. */
   isTest?: boolean
   isUpdate?: boolean
+  /** Subscription id: logs the send and adds an open pixel (admin Emails page). */
+  subscriptionId?: string
 }
 
 function escapeHtml(s: string | undefined | null): string {
@@ -209,6 +213,7 @@ export function buildHomeValueEmailHtml(payload: HomeValueEmailPayload): {
       </table>
     </td></tr>
   </table>
+  ${payload.subscriptionId && !payload.isTest ? openPixelTag(siteUrl, { email: payload.toEmail, campaign: sendCampaign('home_value', payload.subscriptionId) }) : ''}
 </body>
 </html>`
 
@@ -252,5 +257,16 @@ export async function sendHomeValueEmail(
     html,
     text,
   })
+  if (payload.subscriptionId && !payload.isTest && !result.skipped) {
+    await logEmailSend({
+      type: 'home_value',
+      refId: payload.subscriptionId,
+      email: payload.toEmail,
+      subject,
+      isUpdate: Boolean(payload.isUpdate),
+      messageId: result.messageId,
+      sentAt: new Date(),
+    }).catch(() => undefined) // logging never blocks the email
+  }
   return result
 }

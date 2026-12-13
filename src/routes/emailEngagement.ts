@@ -10,6 +10,7 @@ import { leadRateLimit } from '../middleware/rateLimit.js'
 import { logger } from '../services/instances.js'
 import { recordAlertEngagement } from '../services/alertEmailLog.js'
 import { SavedSearchModel } from '../models/SavedSearch.js'
+import { recordSendOpen } from '../services/emailSendLog.js'
 
 /** Per-email open/click counts and the search's engagement clock (alert pacing). */
 async function recordAlertEngagementSafe(input: {
@@ -74,6 +75,11 @@ router.get('/open/:token', async (req: Request, res: Response) => {
       email: result.activity.email,
       campaign: result.activity.metadata?.['campaign'],
     })
+    const campaign = result.activity.metadata?.['campaign']
+    await recordSendOpen({
+      email: result.activity.email,
+      campaign: typeof campaign === 'string' ? campaign : undefined,
+    }).catch((err) => logger.warn({ err }, '[emailEngagement] send log update failed'))
     logger.info(
       {
         data: {

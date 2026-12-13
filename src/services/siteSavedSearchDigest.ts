@@ -37,6 +37,7 @@ import { RplStatus } from '../types/repliers.js'
 import { alertPace, isEmailDue, latestDate, stageHold } from './alertPacing.js'
 import { describeCriteria } from './savedSearchSummary.js'
 import { logAlertEmail } from './alertEmailLog.js'
+import { emailEnabled } from './emailSwitches.js'
 import { signEngagementToken } from '../lib/emailEngagementToken.js'
 import { findPersonStageByEmail } from './suresend.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
@@ -655,6 +656,16 @@ export class SiteSavedSearchDigestService {
       doc.sentMlsNumbers = [...(doc.sentMlsNumbers || []), ...(doc.pendingMlsNumbers || [])]
       doc.pendingMlsNumbers = []
       doc.pausedReason = hold.reason
+      doc.lastAlertedAt = now
+      doc.newCount = 0
+      await doc.save()
+      return { sent: false }
+    }
+    // Admin email switch off: absorb new matches like a hold, so turning it
+    // back on doesn't send a backlog.
+    if (!(await emailEnabled(doc.autoManaged ? 'autoSearchAlerts' : 'savedSearchAlerts'))) {
+      doc.sentMlsNumbers = [...(doc.sentMlsNumbers || []), ...(doc.pendingMlsNumbers || [])]
+      doc.pendingMlsNumbers = []
       doc.lastAlertedAt = now
       doc.newCount = 0
       await doc.save()

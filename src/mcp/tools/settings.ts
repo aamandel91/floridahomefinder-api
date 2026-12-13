@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { AdminSettingModel } from '../../models/AdminSetting.js'
 import type { SearchAreaConfig } from '../../types/searchArea.js'
-import type { PpcRegistrationSettings, OrganicRegistrationSettings } from '../../services/adminSettings.js'
+import { getRegistrationGate, saveRegistrationGate } from '../../services/registrationGate.js'
 import type { McpContext } from '../context.js'
 import { jsonResult, assertWrite, type McpAuth } from './helpers.js'
 
@@ -351,14 +351,11 @@ export function registerSettingsTools(server: McpServer, ctx: McpContext, auth: 
     {
       title: 'Get registration-gate settings',
       description:
-        'Returns the forced-registration rules: PPC traffic (enabled, matching sources, ' +
-        'view threshold) and organic traffic (enabled, view threshold).',
+        'Returns when listing pages ask visitors to register, for paid-ad visitors (ppc) ' +
+        'and everyone else (organic): enabled, freeViews (listings before the form; 0 = ' +
+        'first listing) and mode (forced = no close button, optional = can close).',
     },
-    async () =>
-      jsonResult({
-        ppc: await adminSettings.getPpcRegistrationSettings(),
-        organic: await adminSettings.getOrganicRegistrationSettings(),
-      }),
+    async () => jsonResult(await getRegistrationGate()),
   )
 
   server.registerTool(
@@ -366,39 +363,36 @@ export function registerSettingsTools(server: McpServer, ctx: McpContext, auth: 
     {
       title: 'Update registration-gate settings',
       description:
-        'Updates the PPC and/or organic forced-registration rules. viewThreshold is the ' +
-        'number of page views before registration is required.',
+        'Updates the ppc and/or organic registration rules. Fields left out keep their value.',
       inputSchema: {
         ppc: z
           .object({
-            enabled: z.boolean(),
-            sources: z.array(z.string()),
-            viewThreshold: z.number().int().min(1),
+            enabled: z.boolean().optional(),
+            freeViews: z.number().int().min(0).max(50).optional(),
+            mode: z.enum(['forced', 'optional']).optional(),
           })
           .optional(),
         organic: z
           .object({
-            enabled: z.boolean(),
-            viewThreshold: z.number().int().min(1),
+            enabled: z.boolean().optional(),
+            freeViews: z.number().int().min(0).max(50).optional(),
+            mode: z.enum(['forced', 'optional']).optional(),
           })
           .optional(),
       },
     },
     async ({ ppc, organic }) => {
       assertWrite(auth)
-      const actor = `mcp:${auth.keyName ?? 'api-key'}`
-      // Casts are safe: the zod schema enforces all fields present at runtime.
-      if (ppc) await adminSettings.updatePpcRegistrationSettings(ppc as PpcRegistrationSettings, actor)
-      if (organic) {
-        // Write the key that getOrganicRegistrationSettings actually reads.
-        // (The REST service writes 'organic_registration_optional' — a known
-        // inconsistency we deliberately do not replicate here.)
-        await adminSettings.updateSetting('organic_registration_required', organic as OrganicRegistrationSettings, actor)
-      }
-      return jsonResult({
-        ppc: await adminSettings.getPpcRegistrationSettings(),
-        organic: await adminSettings.getOrganicRegistrationSettings(),
-      })
+      const current = await getRegistrationGate()
+      return jsonResult(
+        await saveRegistrationGate(
+          {
+            ppc: { ...current.ppc, ...(ppc ?? {}) },
+            organic: { ...current.organic, ...(organic ?? {}) },
+          },
+          `mcp:${auth.keyName ?? 'api-key'}`,
+        ),
+      )
     },
   )
 }

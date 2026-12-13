@@ -17,6 +17,8 @@ import {
 } from '../services/mlsSubdivisionCuration.js'
 import type { MlsSubdivisionConfidence } from '../types/mlsSubdivisionCuration.js'
 import { AdminUserModel } from '../models/AdminUser.js'
+import { buildEmailReport } from '../services/emailReport.js'
+import { listReferralAgents } from '../services/referralAgents.js'
 import { ApiKeyModel, API_KEY_SCOPES, type ApiKeyScope } from '../models/ApiKey.js'
 import { createApiKey } from '../mcp/apiKeys.js'
 import {
@@ -918,5 +920,23 @@ router.delete(
     }
   },
 )
+
+// Emails page: sends, opens and clicks for the automated emails.
+router.get('/email-report', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await buildEmailReport(Number(req.query.days) || 7))
+  } catch (err) {
+    next(err)
+  }
+})
+
+// Referral links page: active team members and whether SureSend knows them.
+router.get('/referral-agents', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json({ agents: await listReferralAgents() })
+  } catch (err) {
+    next(err)
+  }
+})
 
 export default router

@@ -208,6 +208,7 @@ router.post(
           ? body.tags.map(String).filter(Boolean)
           : undefined,
         assignedUserId: asString(body.assignedUserId),
+        referralAgent: asString(body.referralAgent),
         propertyAddress: asString(body.propertyAddress),
         mlsNumber: asString(body.mlsNumber),
         customFields:
