@@ -24,6 +24,7 @@ import {
 } from '../services/urlRedirects.js'
 import { getRegistrationGate, saveRegistrationGate } from '../services/registrationGate.js'
 import { getEmailSwitches, saveEmailSwitches } from '../services/emailSwitches.js'
+import { getHiddenPhotoEntries } from '../services/hiddenListingPhotos.js'
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -490,6 +491,21 @@ router.put('/site-navigation', requireAdminApi, async (req: Request, res: Respon
     if ('error' in result) return res.status(400).json({ message: result.error })
     await adminSettingsService.updateSetting(SITE_NAVIGATION_KEY, result)
     res.json(result)
+  } catch (err) {
+    next(err)
+  }
+})
+
+// ─── Hidden listing photos ───────────────────────────────────────────────────
+
+// Public GET — MLS numbers whose photos are hidden (the website strips them
+// from its direct Repliers calls too). Edited under /admin/hidden-photos.
+router.get('/hidden-photos', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const entries = await getHiddenPhotoEntries()
+    res
+      .setHeader('Cache-Control', 'public, max-age=60, s-maxage=60')
+      .json({ mlsNumbers: entries.map((e) => e.mlsNumber) })
   } catch (err) {
     next(err)
   }
