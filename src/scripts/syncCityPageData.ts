@@ -136,6 +136,9 @@ async function syncCity(
   const zipCodes = Object.keys(zipData as Record<string, number>)
     .filter((z) => /^\d{5}$/.test(z))
     .sort()
+  const zipCounts = Object.fromEntries(
+    zipCodes.map((z) => [z, Number((zipData as Record<string, number>)[z]) || 0]),
+  )
 
   // Active counts per neighborhood, matched by name (case-insensitive).
   const hoodCounts = new Map(
@@ -190,6 +193,7 @@ async function syncCity(
         listingCount: totalCount,
         listingCountUpdatedAt: new Date(),
         zipCodes,
+        zipCounts,
         neighborhoods,
         subTypeCounts,
         pageDataUpdatedAt: new Date(),

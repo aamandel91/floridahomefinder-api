@@ -42,6 +42,8 @@ export interface ICity extends Document {
   listingCountUpdatedAt?: Date
   /** Zip codes with active listings in this city, pre-calculated by cron. */
   zipCodes: string[]
+  /** Active listing count per zip in this city, from the same sync. */
+  zipCounts: Record<string, number>
   /** Neighborhoods with active listing counts, pre-calculated by cron. */
   neighborhoods: ICityNeighborhood[]
   /**
@@ -104,6 +106,7 @@ const CitySchema = new Schema<ICity>(
     listingCount: { type: Number, default: 0 },
     listingCountUpdatedAt: { type: Date },
     zipCodes: { type: [String], default: [] },
+    zipCounts: { type: Schema.Types.Mixed, default: {} },
     neighborhoods: { type: [NeighborhoodSchema], default: [] },
     subTypeCounts:        { type: Schema.Types.Mixed, default: {} },
     subTypeMedianPrices:  { type: Schema.Types.Mixed, default: {} },
