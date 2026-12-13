@@ -51,6 +51,11 @@ export interface ISavedSearch extends Document {
   lastDigestMlsNumbers: string[]
   /** When the most recent digest email was sent. */
   lastDigestAt?: Date
+  /**
+   * true = FHF built this search from the lead's browsing ("Homes picked for
+   * you") and keeps updating it. Turns false for good once the lead edits it.
+   */
+  autoManaged?: boolean
   createdAt: Date
   updatedAt: Date
 }
@@ -91,6 +96,7 @@ const SavedSearchSchema = new Schema<ISavedSearch>(
     sentMlsNumbers: { type: [String], default: [] },
     lastDigestMlsNumbers: { type: [String], default: [] },
     lastDigestAt: { type: Date },
+    autoManaged: { type: Boolean },
   },
   {
     timestamps: true,

@@ -135,6 +135,8 @@ export type SiteDigestApiShape = {
   deliveryMode: 'site_digest'
   deliveryStatus: string
   status: boolean
+  /** FHF built this search from the lead's browsing and keeps it updated. */
+  autoManaged?: boolean
   type: 'sale' | 'lease'
   class: string[]
   customFilters?: Record<string, unknown>
@@ -374,6 +376,8 @@ export class SiteSavedSearchDigestService {
         mapBounds?: IMapBounds
       }
     },
+    /** auto: FHF's nightly auto-search refresh, not the lead. */
+    opts: { auto?: boolean } = {},
   ): Promise<SiteDigestApiShape | null> {
     if (!isMongoObjectId(searchId)) return null
     const doc = await SavedSearchModel.findOne({
@@ -383,6 +387,12 @@ export class SiteSavedSearchDigestService {
       source: 'site',
     })
     if (!doc) return null
+    // A lead who renames or edits their auto-search now owns it: FHF stops
+    // updating it. Pausing alone does not count.
+    if (!opts.auto && doc.autoManaged && (patch.name?.trim() || patch.criteria)) {
+      doc.autoManaged = false
+      await SiteUserModel.updateOne({ _id: userId }, { $set: { autoSearchOptOut: true } })
+    }
     if (patch.name?.trim()) doc.name = patch.name.trim()
     if (patch.deliveryStatus) doc.deliveryStatus = patch.deliveryStatus
 
@@ -423,15 +433,21 @@ export class SiteSavedSearchDigestService {
         await doc.save()
 
         if (doc.email) {
-          await trackLeadActivitySafe(
-            buildSavedSearchUpdateActivity({
-              email: doc.email,
-              searchName: doc.name,
-              searchId: String(doc._id),
-              changes,
-              totalMatchCount: totalCount,
-            }),
-          )
+          const activity = buildSavedSearchUpdateActivity({
+            email: doc.email,
+            searchName: doc.name,
+            searchId: String(doc._id),
+            changes,
+            totalMatchCount: totalCount,
+          })
+          if (opts.auto && activity.note) {
+            activity.note.subject = `Auto-search updated: ${doc.name}`
+            activity.note.body = activity.note.body.replace(
+              'The lead changed the criteria of saved search',
+              "FHF updated the lead's auto-search from their recent browsing,",
+            )
+          }
+          await trackLeadActivitySafe(activity)
         }
         this.logger.info(
           {
@@ -455,13 +471,17 @@ export class SiteSavedSearchDigestService {
 
   async delete(searchId: string, userId: string): Promise<boolean> {
     if (!isMongoObjectId(searchId)) return false
-    const result = await SavedSearchModel.deleteOne({
+    const deleted = await SavedSearchModel.findOneAndDelete({
       _id: searchId,
       userId,
       deliveryMode: 'site_digest',
       source: 'site',
     })
-    return result.deletedCount === 1
+    // Deleting the auto-search means "stop": never build another one.
+    if (deleted?.autoManaged) {
+      await SiteUserModel.updateOne({ _id: userId }, { $set: { autoSearchOptOut: true } })
+    }
+    return Boolean(deleted)
   }
 
   async getOne(searchId: string, userId: string): Promise<SiteDigestApiShape | null> {
@@ -829,6 +849,7 @@ export class SiteSavedSearchDigestService {
       deliveryMode: 'site_digest',
       deliveryStatus: doc.deliveryStatus,
       status: doc.deliveryStatus === 'active',
+      autoManaged: doc.autoManaged === true,
       type,
       class: Array.isArray(filters['class'])
         ? (filters['class'] as string[])
