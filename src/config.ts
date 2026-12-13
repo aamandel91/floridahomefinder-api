@@ -118,6 +118,8 @@ export interface AppConfig {
   }
   repliers: {
     api_key: string
+    /** Key for crons, scripts and page builds (Repliers wants them apart from visitor traffic). */
+    jobs_api_key: string
     api_key_extra: string
     historical_data_key: string
     base_url: string
@@ -213,7 +215,6 @@ export interface AppConfig {
   xff: {
     ssr_token: string
     ssg_token: string
-    ssr_ipaddr_offset: number
   }
   smtp: {
     enabled: boolean
@@ -425,6 +426,7 @@ const config: AppConfig = {
   },
   repliers: {
     api_key: process.env['REPLIERS_API_KEY'] || '',
+    jobs_api_key: process.env['REPLIERS_JOBS_API_KEY'] || '',
     api_key_extra: process.env['REPLIERS_API_KEY_EXTRA'] || '',
     historical_data_key: process.env['REPLIERS_API_KEY_EXTRA'] || '',
     base_url: process.env['REPLIERS_BASE_URL'] || 'https://api.repliers.io',
@@ -602,7 +604,7 @@ const config: AppConfig = {
   xff: {
     ssr_token: process.env['XFF_SSR_TOKEN'] || '',
     ssg_token: process.env['XFF_SSG_TOKEN'] || '',
-    ssr_ipaddr_offset: parseInt(process.env['XFF_SSR_IPADDR_OFFSET'] || '2')
+
   },
   smtp: {
     enabled: process.env['SMTP_ENABLED'] === 'true',

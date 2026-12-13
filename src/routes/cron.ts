@@ -25,6 +25,7 @@ import { setInRedis, invalidatePattern, getFromRedis, setListingSingleInRedis } 
 import { refreshListingSitemapEsCache } from '../services/listingSitemapEs.js'
 import { listingsService, statsService } from '../services/instances.js'
 import { clubMarketStatsScope } from '../lib/clubMarketStatsScope.js'
+import { repliersHeaders } from '../lib/repliersContext.js'
 
 /** Convert an as-listed HOA amount to a monthly equivalent using MLS frequency. */
 function hoaToMonthly(amount: number, frequency?: string | null): number {
@@ -103,7 +104,7 @@ async function fetchCountyNeighborhoodMap(
   county: string,
 ): Promise<Map<string, string[]>> {
   const headers = {
-    'REPLIERS-API-KEY': config.repliers.api_key,
+    ...repliersHeaders(),
     'Content-Type': 'application/json',
   }
   const collected: RepliersLocationEntry[] = []

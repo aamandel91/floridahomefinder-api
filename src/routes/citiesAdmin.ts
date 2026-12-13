@@ -7,6 +7,7 @@ import { CitiesService } from '../services/areas.js'
 import { repliersLocationsService, repliersListings } from '../services/instances.js'
 import config from '../config.js'
 import { computeBoundsFromAreas } from '../lib/searchAreaBounds.js'
+import { repliersHeaders } from '../lib/repliersContext.js'
 
 const router = Router()
 
@@ -211,7 +212,7 @@ router.get('/repliers/liveby-autocomplete', async (req: Request, res: Response, 
     })
     const url = `${config.repliers.base_url}/locations?${params}`
     const apiRes = await fetch(url, {
-      headers: { 'REPLIERS-API-KEY': config.repliers.api_key },
+      headers: repliersHeaders(),
     })
     if (!apiRes.ok) return res.json([])
 
@@ -511,7 +512,7 @@ async function fetchLiveByBoundary(
   if (parentCity) params.append('city', parentCity)
 
   const apiRes = await fetch(`${config.repliers.base_url}/locations?${params.toString()}`, {
-    headers: { 'REPLIERS-API-KEY': config.repliers.api_key },
+    headers: repliersHeaders(),
   })
   if (!apiRes.ok) return null
 

@@ -13,7 +13,6 @@ import config from '../config.js'
 import { getElasticsearchClient } from '../providers/elasticsearch.js'
 import { ElasticsearchListingsService } from '../services/elasticsearch/listings.js'
 import RepliersListings from '../services/repliers/listings.js'
-import { XFFProvider } from '../lib/xffprovider.js'
 import { RplStatus } from '../types/repliers.js'
 import type { RplListingsSingle } from '../services/repliers/listings.js'
 import dayjs from 'dayjs'
@@ -31,8 +30,7 @@ async function main() {
   console.log(`    Since:       ${updatedOnMin}`)
   console.log(`    Page size:   ${PAGE_SIZE}\n`)
 
-  const xff            = new XFFProvider()
-  const repliersClient = new RepliersListings(config, xff)
+  const repliersClient = new RepliersListings(config)
   const esClient       = getElasticsearchClient()
   const esService      = new ElasticsearchListingsService(esClient)
 

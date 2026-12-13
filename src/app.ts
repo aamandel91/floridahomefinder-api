@@ -8,6 +8,7 @@ import router from './routes/index.js'
 import { errorHandler } from './middleware/errorHandler.js'
 import { ApiError } from './lib/errors.js'
 import config from './config.js'
+import { repliersContextMiddleware } from './lib/repliersContext.js'
 
 const app = express()
 
@@ -68,7 +69,8 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
   next()
 })
 
-// Routes
+// Routes (each request gets its own Repliers visitor context)
+app.use(repliersContextMiddleware)
 app.use('/api', router)
 
 // 404 handler

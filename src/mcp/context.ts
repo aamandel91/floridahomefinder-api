@@ -11,7 +11,6 @@ import RepliersFavorites from '../services/repliers/favorites.js'
 import RepliersSearches from '../services/repliers/searches.js'
 import RepliersEstimate from '../services/repliers/estimate.js'
 import RepliersAgents from '../services/repliers/agents.js'
-import { XFFProvider } from '../lib/xffprovider.js'
 
 /**
  * Minimal service graph for the MCP server.
@@ -42,16 +41,15 @@ export function getMcpContext(opts: { logToStderr?: boolean } = {}): McpContext 
   const adminSettings = new AdminSettingsService(logger, config)
   const curation = new MlsSubdivisionCurationService(logger, config, adminSettings)
 
-  const xff = new XFFProvider()
-  const listings = new RepliersListings(config, xff)
+  const listings = new RepliersListings(config)
   const repliersService = new RepliersService(
     listings,
-    new RepliersMessages(config, xff),
-    new RepliersClients(config, xff),
-    new RepliersFavorites(config, xff),
-    new RepliersSearches(config, xff),
-    new RepliersEstimate(config, xff),
-    new RepliersAgents(config, xff),
+    new RepliersMessages(config),
+    new RepliersClients(config),
+    new RepliersFavorites(config),
+    new RepliersSearches(config),
+    new RepliersEstimate(config),
+    new RepliersAgents(config),
   )
   const seoTemplates = new SeoMetaTemplatesService(repliersService)
 

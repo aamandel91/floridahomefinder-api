@@ -2,6 +2,7 @@ import config from '../config.js'
 import { AdminSettingModel } from '../models/AdminSetting.js'
 import { SEARCH_AREA_KEY } from '../types/searchArea.js'
 import { DEFAULT_SEARCH_AREA_BOUNDS } from '../lib/searchAreaBounds.js'
+import { repliersHeaders } from '../lib/repliersContext.js'
 
 /**
  * Location data backed by the Repliers API.
@@ -104,7 +105,7 @@ export class RepliersLocationsService {
 
   get repliersHeaders(): Record<string, string> {
     return {
-      'REPLIERS-API-KEY': config.repliers.api_key,
+      ...repliersHeaders(),
       'Content-Type': 'application/json',
     }
   }
