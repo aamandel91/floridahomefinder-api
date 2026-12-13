@@ -37,6 +37,8 @@ import {
   touchSiteUserActivity,
 } from '../services/leadTags.js'
 import { recordListingView } from '../services/repeatView.js'
+import { isValidVisitorId } from '../services/alsoViewed.js'
+import { linkVisitorToUser, refreshAutoSearch } from '../services/autoSearch.js'
 import { buildFavoriteActivity } from '../services/favoriteActivity.js'
 import { sanitizeNote } from '../services/coBuyers.js'
 import { trackLeadActivitySafe } from '../services/leadActivity.js'
@@ -522,6 +524,33 @@ router.get('/site-user/me', requireAuth, async (req, res, next) => {
       search_history: user.searchHistory || [],
       created_at: user.createdAt,
     })
+  } catch (err) {
+    next(err)
+  }
+})
+
+/**
+ * POST /auth/site-user/browse-link  { visitorId }
+ * Ties this browser's anonymous browsing (before and after sign-up) to the
+ * signed-in lead, then refreshes their auto-search in the background.
+ */
+router.post('/site-user/browse-link', requireAuth, async (req, res, next) => {
+  try {
+    if (req.user?.role !== 'site_user') {
+      return res.status(403).json({ message: 'Not a site user' })
+    }
+    const visitorId = (req.body as { visitorId?: unknown } | undefined)?.visitorId
+    if (!isValidVisitorId(visitorId)) {
+      return res.status(400).json({ message: 'Invalid visitor id' })
+    }
+    const userId = String(req.user.userId)
+    const linked = await linkVisitorToUser(userId, visitorId)
+    if (linked) {
+      void refreshAutoSearch(userId).catch((err) =>
+        logger.warn({ err }, '[auto-search] refresh after link failed'),
+      )
+    }
+    res.json({ ok: true, linked })
   } catch (err) {
     next(err)
   }

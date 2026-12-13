@@ -140,6 +140,8 @@ export type SiteDigestApiShape = {
   deliveryMode: 'site_digest'
   deliveryStatus: string
   status: boolean
+  /** FHF built this search from the lead's browsing and keeps it updated. */
+  autoManaged?: boolean
   type: 'sale' | 'lease'
   class: string[]
   customFilters?: Record<string, unknown>
@@ -383,6 +385,11 @@ export class SiteSavedSearchDigestService {
         mapBounds?: IMapBounds
       }
     },
+    /**
+     * auto: FHF's auto-search refresh, not the lead; reasons go in the note.
+     * agentName: an agent edited it in the SureSend widget, not the lead.
+     */
+    opts: { auto?: boolean; reasons?: string[]; agentName?: string } = {},
   ): Promise<SiteDigestApiShape | null> {
     if (!isMongoObjectId(searchId)) return null
     const doc = await SavedSearchModel.findOne({
@@ -392,6 +399,21 @@ export class SiteSavedSearchDigestService {
       source: 'site',
     })
     if (!doc) return null
+    // A lead who renames or edits their auto-search now owns it: FHF stops
+    // updating it. Pausing alone does not count.
+    const byLead = !opts.auto && !opts.agentName
+    if (byLead && doc.autoManaged && (patch.name?.trim() || patch.criteria)) {
+      doc.autoManaged = false
+      await SiteUserModel.updateOne({ _id: userId }, { $set: { autoSearchOptOut: true } })
+    }
+    if (byLead && patch.deliveryStatus === 'paused') {
+      // "Stop this alert" on the auto-search stops it for good; stopping one
+      // of their own searches keeps the auto-search paused (SOW Phase 2).
+      await SiteUserModel.updateOne(
+        { _id: userId },
+        { $set: doc.autoManaged ? { autoSearchOptOut: true } : { autoSearchHeld: true } },
+      )
+    }
     if (patch.name?.trim()) doc.name = patch.name.trim()
     if (patch.deliveryStatus) {
       doc.deliveryStatus = patch.deliveryStatus
@@ -440,15 +462,29 @@ export class SiteSavedSearchDigestService {
         await doc.save()
 
         if (doc.email) {
-          await trackLeadActivitySafe(
-            buildSavedSearchUpdateActivity({
-              email: doc.email,
-              searchName: doc.name,
-              searchId: String(doc._id),
-              changes,
-              totalMatchCount: totalCount,
-            }),
-          )
+          const activity = buildSavedSearchUpdateActivity({
+            email: doc.email,
+            searchName: doc.name,
+            searchId: String(doc._id),
+            changes,
+            totalMatchCount: totalCount,
+          })
+          if (opts.auto && activity.note) {
+            activity.note.subject = `Auto-search updated: ${doc.name}`
+            activity.note.body = activity.note.body.replace(
+              'The lead changed the criteria of saved search',
+              "FHF updated the lead's auto-search from their recent browsing,",
+            )
+            if (opts.reasons?.length) {
+              activity.note.body += `\n\nWhy:\n${opts.reasons.map((r) => `• ${r}`).join('\n')}`
+            }
+          } else if (opts.agentName && activity.note) {
+            activity.note.body = activity.note.body.replace(
+              'The lead changed the criteria of saved search',
+              `${opts.agentName} changed the criteria of saved search`,
+            )
+          }
+          await trackLeadActivitySafe(activity)
         }
         this.logger.info(
           {
@@ -472,13 +508,21 @@ export class SiteSavedSearchDigestService {
 
   async delete(searchId: string, userId: string): Promise<boolean> {
     if (!isMongoObjectId(searchId)) return false
-    const result = await SavedSearchModel.deleteOne({
+    const deleted = await SavedSearchModel.findOneAndDelete({
       _id: searchId,
       userId,
       deliveryMode: 'site_digest',
       source: 'site',
     })
-    return result.deletedCount === 1
+    // Deleting the auto-search means "stop": never build another one.
+    // Deleting their own search keeps the auto-search paused (SOW Phase 2).
+    if (deleted) {
+      await SiteUserModel.updateOne(
+        { _id: userId },
+        { $set: deleted.autoManaged ? { autoSearchOptOut: true } : { autoSearchHeld: true } },
+      )
+    }
+    return Boolean(deleted)
   }
 
   async getOne(searchId: string, userId: string): Promise<SiteDigestApiShape | null> {
@@ -690,6 +734,21 @@ export class SiteSavedSearchDigestService {
       doc.pendingMlsNumbers = [...(doc.pendingMlsNumbers || []), ...fresh]
     }
     return fresh.length
+  }
+
+  /** New listings matching these filters in the last `days` days (auto-search volume check). */
+  async countNewMatches(filters: Record<string, unknown>, days = 30): Promise<number> {
+    const base = filtersToListingsSearchParams(filters)
+    await applyClubCommunityScope(base as { neighborhood?: string[] })
+    const since = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10)
+    const result = (await this.listings.search({
+      ...base,
+      minListDate: since,
+      pageNum: 1,
+      resultsPerPage: 1,
+      listings: false,
+    } as RplListingsSearchDto)) as { count?: number }
+    return result.count ?? 0
   }
 
   private async snapshotMatches(filters: Record<string, unknown>): Promise<{
@@ -942,6 +1001,7 @@ export class SiteSavedSearchDigestService {
       deliveryMode: 'site_digest',
       deliveryStatus: doc.deliveryStatus,
       status: doc.deliveryStatus === 'active',
+      autoManaged: doc.autoManaged === true,
       type,
       class: Array.isArray(filters['class'])
         ? (filters['class'] as string[])
@@ -988,11 +1048,20 @@ export class SiteSavedSearchDigestService {
   /** "Stop this alert": pause just this search (not a global unsubscribe). */
   async stopFromEmail(searchId: string, email: string): Promise<ISavedSearch | null> {
     if (!isMongoObjectId(searchId)) return null
-    return SavedSearchModel.findOneAndUpdate(
+    const doc = await SavedSearchModel.findOneAndUpdate(
       { _id: searchId, email: email.toLowerCase(), deliveryMode: 'site_digest' },
       { $set: { deliveryStatus: 'paused', pausedReason: 'lead_stopped' } },
       { new: true },
     )
+    // Same rule as a pause in update(): stopping the auto-search stops it for
+    // good; stopping one of their own searches holds the auto-search.
+    if (doc) {
+      await SiteUserModel.updateOne(
+        { _id: doc.userId },
+        { $set: doc.autoManaged ? { autoSearchOptOut: true } : { autoSearchHeld: true } },
+      )
+    }
+    return doc
   }
 }
 

@@ -27,6 +27,17 @@ export interface ISiteUser extends Document {
   coBuyerInviteToken?: string
   /** Linked co-buyers: each side sees the other's favorites and notes. */
   coBuyerIds: mongoose.Types.ObjectId[]
+  /** Browser visitor ids seen signed in as this user (auto-search history). */
+  browseVisitorIds: string[]
+  /** The lead edited, stopped or deleted their auto-search: FHF stops making one. */
+  autoSearchOptOut?: boolean
+  /**
+   * The lead stopped or deleted one of their own saved searches: keep the
+   * auto-search paused even when no saved search is left (SOW Phase 2).
+   */
+  autoSearchHeld?: boolean
+  /** The page the lead registered on (latest browse event at sign-up). */
+  autoSearchSeed?: Record<string, unknown>
   createdAt: Date
   updatedAt: Date
 }
@@ -49,6 +60,10 @@ const SiteUserSchema = new Schema<ISiteUser>(
     lastActivityAt: { type: Date },
     coBuyerInviteToken: { type: String },
     coBuyerIds: { type: [Schema.Types.ObjectId], ref: 'SiteUser', default: [] },
+    browseVisitorIds: { type: [String], default: [] },
+    autoSearchOptOut: { type: Boolean },
+    autoSearchHeld: { type: Boolean },
+    autoSearchSeed: { type: Schema.Types.Mixed },
   },
   {
     timestamps: true,
@@ -58,6 +73,7 @@ const SiteUserSchema = new Schema<ISiteUser>(
 )
 
 SiteUserSchema.index({ repliersClientId: 1 })
+SiteUserSchema.index({ browseVisitorIds: 1 })
 SiteUserSchema.index({ coBuyerInviteToken: 1 }, { unique: true, sparse: true })
 
 export const SiteUserModel: Model<ISiteUser> =

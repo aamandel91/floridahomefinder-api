@@ -413,6 +413,17 @@ router.post('/club-stats-warm', requireCronSecret, async (req: Request, res: Res
  * Fills the 15-minute club listings cache (and its 6-hour last-good copy) so
  * a page view does not call Repliers. One club at a time.
  */
+/**
+ * POST /cron/auto-search
+ * Refreshes "Homes picked for you" for leads who browsed in the last 48h.
+ * Dry run unless AUTO_SEARCH_LIVE=1.
+ */
+router.post('/auto-search', requireCronSecret, async (_req: Request, res: Response) => {
+  const { refreshRecentAutoSearches } = await import('../services/autoSearch.js')
+  const result = await refreshRecentAutoSearches()
+  res.json({ ok: true, ...result })
+})
+
 router.post('/club-listings-warm', requireCronSecret, async (_req: Request, res: Response) => {
   const { warmClubListings } = await import('../lib/warmClubListings.js')
   const result = await warmClubListings()
@@ -681,20 +692,7 @@ router.post(
         // One live count site-wide: Active + Coming Soon only.
         const activeCs = [RplStandardStatus.Active, RplStandardStatus.ComingSoon]
 
-        // 1. Total listing count
-        const countResult = (await repliersListings.search(
-          {
-            ...cityBaseScope,
-            standardStatus: activeCs,
-            boardId: boardIds,
-            listings: false,
-            resultsPerPage: 1,
-          } as unknown as Parameters<typeof repliersListings.search>[0],
-          false,
-        )) as unknown as { count?: number }
-        const totalCount = countResult.count ?? 0
-
-        // 2. Zip codes via aggregates
+        // 1+2. Total count, zip codes and neighborhood counts in one aggregates call
         const zipResult = (await repliersListings.search(
           {
             ...cityBaseScope,
@@ -702,15 +700,17 @@ router.post(
             boardId: boardIds,
             listings: false,
             resultsPerPage: 1,
-            aggregates: 'address.zip',
+            aggregates: 'address.zip,address.neighborhood',
           } as unknown as Parameters<typeof repliersListings.search>[0],
           false,
         )) as unknown as {
+          count?: number
           aggregates?: {
             'address.zip'?: Record<string, number>
-            address?: { zip?: Record<string, number> }
+            address?: { zip?: Record<string, number>; neighborhood?: Record<string, number> }
           }
         }
+        const totalCount = zipResult.count ?? 0
 
         const zipAgg = zipResult.aggregates ?? {}
         const zipData =
@@ -721,6 +721,13 @@ router.post(
           .filter((z) => /^\d{5}$/.test(z))
           .sort()
 
+        // Active counts per neighborhood, matched by name (case-insensitive).
+        const hoodCounts = new Map(
+          Object.entries(zipAgg.address?.neighborhood ?? {}).map(
+            ([name, count]) => [name.toLowerCase(), Number(count) || 0] as const,
+          ),
+        )
+
         // 3. Neighborhoods from pre-fetched /locations data.
         // Repliers `/locations?type=neighborhood` often omits whole cities
         // (e.g. Parkland — communities never tagged with address.city=Parkland).
@@ -728,7 +735,7 @@ router.post(
         const hoodNames =
           neighborhoodsByCity.get(entry.name.toLowerCase()) ?? []
         let neighborhoods = hoodNames
-          .map((name) => ({ name, activeCount: 0 }))
+          .map((name) => ({ name, activeCount: hoodCounts.get(name.toLowerCase()) ?? 0 }))
           .sort((a, b) => a.name.localeCompare(b.name))
         if (neighborhoods.length === 0) {
           try {

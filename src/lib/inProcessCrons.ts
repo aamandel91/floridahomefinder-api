@@ -12,6 +12,7 @@ import { processSearchInsights } from '../services/searchInsightJob.js'
 import { processPushAlerts } from '../services/pushAlerts.js'
 import { warmClubListings } from './warmClubListings.js'
 import { trackScheduledJob } from './cronRuns.js'
+import { refreshRecentAutoSearches } from '../services/autoSearch.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
@@ -114,6 +115,24 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'club-listings-warm', noOverlap: true },
     )
     logger.info('[cron] club-listings-warm scheduled every 15 minutes')
+
+    // "Homes picked for you": nightly, before the 8 AM saved-search digest.
+    cron.schedule(
+      '30 3 * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('auto-search', () => refreshRecentAutoSearches())
+          logger.info(
+            { data: { checked: result.checked, created: result.created, updated: result.updated, dryRun: result.dryRun } },
+            '[cron] auto-search done',
+          )
+        } catch (err) {
+          logger.error({ err }, '[cron] auto-search failed')
+        }
+      },
+      { name: 'auto-search', timezone: 'America/New_York', noOverlap: true },
+    )
+    logger.info('[cron] auto-search scheduled 3:30 AM ET')
   }
 
   if (homeValue.enabled) {
