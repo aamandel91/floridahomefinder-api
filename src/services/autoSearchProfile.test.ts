@@ -147,3 +147,17 @@ describe('describeAutoSearch', () => {
     )
   })
 })
+
+describe('area pages and city spelling', () => {
+  it('boosts a viewed city from its page URL name but never adds an unseen city', () => {
+    const rows: BrowseRow[] = [
+      home('A', { city: 'Port St. Lucie' }),
+      home('B', { city: 'Jupiter' }),
+      home('C', { city: 'Jupiter' }),
+      { kind: 'area', key: 'port st lucie||', count: 6, lastAt: daysAgo(1), city: 'Port St Lucie' },
+      { kind: 'area', key: 'stuart||', count: 20, lastAt: daysAgo(1), city: 'Stuart' },
+    ]
+    const f = buildAutoSearchFilters(rows, new Set(), NOW)!
+    assert.deepEqual(f.city, ['Jupiter', 'Port St. Lucie'])
+  })
+})

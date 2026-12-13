@@ -5,8 +5,9 @@
  * Each listing view adds weight to its price, beds, baths, home type, city
  * and waterfront. A favorite counts 3x. Weight halves every HALF_LIFE_DAYS,
  * so the search follows the buyer as their taste moves. City, neighborhood
- * and niche page views add (smaller) weight to the city and, for niches like
- * "waterfront" or "condos", to the matching feature.
+ * and niche page views add (smaller) weight to a city the lead has also
+ * viewed homes in and, for niches like "waterfront" or "condos", to the
+ * matching feature.
  */
 
 export const HALF_LIFE_DAYS = 14
@@ -90,8 +91,9 @@ export function nicheHints(niche: string | undefined): { homeType?: string; wate
   return out
 }
 
-function titleCity(city: string): string {
-  return city.trim().replace(/\s+/g, ' ')
+/** "Port St. Lucie" and "port-st-lucie" (from a page URL) share one key. */
+function cityKey(city: string): string {
+  return city.toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
 export function buildAutoSearchFilters(
@@ -104,6 +106,8 @@ export function buildAutoSearchFilters(
   const beds: Array<[number, number]> = []
   const baths: Array<[number, number]> = []
   const cityWeight = new Map<string, number>()
+  const cityName = new Map<string, string>()
+  const areaCityWeight = new Map<string, number>()
   const typeWeight = new Map<string, number>()
   let typeTotal = 0
   let waterWeight = 0
@@ -122,8 +126,9 @@ export function buildAutoSearchFilters(
       if (r.beds != null && r.beds >= 0) beds.push([r.beds, w])
       if (r.baths != null && r.baths >= 0) baths.push([r.baths, w])
       if (r.city) {
-        const c = titleCity(r.city)
+        const c = cityKey(r.city)
         cityWeight.set(c, (cityWeight.get(c) || 0) + w)
+        if (!cityName.has(c)) cityName.set(c, r.city.trim().replace(/\s+/g, ' '))
       }
       if (r.homeType) {
         typeWeight.set(r.homeType, (typeWeight.get(r.homeType) || 0) + w)
@@ -136,8 +141,8 @@ export function buildAutoSearchFilters(
     } else {
       const w = count * decay(ageDays) * AREA_PAGE_WEIGHT
       if (r.city) {
-        const c = titleCity(r.city)
-        cityWeight.set(c, (cityWeight.get(c) || 0) + w)
+        const c = cityKey(r.city)
+        areaCityWeight.set(c, (areaCityWeight.get(c) || 0) + w)
       }
       const hints = nicheHints(r.niche)
       if (hints.homeType) {
@@ -153,6 +158,12 @@ export function buildAutoSearchFilters(
 
   if (listings.size < MIN_LISTINGS) return null
 
+  // Area pages only boost cities the lead also viewed homes in, so every
+  // city in the search uses the MLS spelling from a real listing.
+  for (const [c, w] of areaCityWeight) {
+    if (cityWeight.has(c)) cityWeight.set(c, cityWeight.get(c)! + w)
+  }
+
   // Cities: strongest first, until they cover most of the interest (max 3).
   const cities = [...cityWeight.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
   const cityTotal = cities.reduce((s, [, w]) => s + w, 0)
@@ -160,7 +171,7 @@ export function buildAutoSearchFilters(
   let covered = 0
   for (const [c, w] of cities) {
     if (chosen.length >= MAX_CITIES) break
-    chosen.push(c)
+    chosen.push(cityName.get(c)!)
     covered += w
     if (covered / cityTotal >= CITY_COVERAGE) break
   }
