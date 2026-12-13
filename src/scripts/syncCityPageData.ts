@@ -19,13 +19,13 @@
 import 'dotenv/config'
 import mongoose from 'mongoose'
 import config from '../config.js'
-import { XFFProvider } from '../lib/xffprovider.js'
 import RepliersListings from '../services/repliers/listings.js'
 import { MlsCityModel } from '../models/City.js'
 import { activeCities, activeCounties, slugify } from '../config/activeMarkets.js'
 import { buildSubTypeFilters, type SubTypeConfig } from '../config/subTypes.js'
 import { getNiches } from '../services/niches.js'
 import { RplStandardStatus, RplStatus, RplType } from '../types/repliers.js'
+import { repliersHeaders } from '../lib/repliersContext.js'
 
 /** Exact city names, comma-separated. "Port St. Lucie,Fort Pierce" syncs those two. */
 const CITY_FILTERS = (process.env['CITY_FILTER'] ?? '')
@@ -56,7 +56,7 @@ async function fetchCountyNeighborhoods(
   county: string,
 ): Promise<Map<string, string[]>> {
   const headers = {
-    'REPLIERS-API-KEY': config.repliers.api_key,
+    ...repliersHeaders(),
     'Content-Type': 'application/json',
   }
   const collected: RepliersLocationEntry[] = []
@@ -241,8 +241,7 @@ async function main() {
   const niches = (await getNiches()).filter((n) => n.enabled)
   console.log(`   Niches: ${niches.length}\n`)
 
-  const xff = new XFFProvider()
-  const repliersClient = new RepliersListings(config, xff)
+  const repliersClient = new RepliersListings(config)
 
   // Pre-fetch neighborhoods per county (one call per county, not per city)
   console.log('📍  Pre-fetching neighborhoods from Repliers /locations...')

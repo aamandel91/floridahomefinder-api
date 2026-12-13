@@ -20,6 +20,7 @@ import {
 import { AdminSettingModel } from '../models/AdminSetting.js'
 import { SEARCH_AREA_KEY } from '../types/searchArea.js'
 import { DEFAULT_SEARCH_AREA_BOUNDS } from '../lib/searchAreaBounds.js'
+import { repliersHeaders } from '../lib/repliersContext.js'
 
 type SearchAreaGeo = {
   bounds: {
@@ -1529,7 +1530,7 @@ export default class MlsSubdivisionCurationService {
 
   private repliersHeaders(): Record<string, string> {
     return {
-      'REPLIERS-API-KEY': this.config.repliers.api_key,
+      ...repliersHeaders(),
       'Content-Type': 'application/json',
     }
   }

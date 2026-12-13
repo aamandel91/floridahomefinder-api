@@ -8,6 +8,7 @@ import type {
 } from '../types/aiContent.js'
 import { getMarketContext } from '../utils/aiPromptContext.js'
 import { tenant } from '../config/tenant.config.js'
+import { repliersHeaders } from '../lib/repliersContext.js'
 
 export class AIContentService {
   private anthropic: Anthropic
@@ -309,7 +310,7 @@ Rules for the body 'text' module:
     if (!apiKey || !locationId) return null
     try {
       const url = `https://api.repliers.io/locations?locationId=${encodeURIComponent(locationId)}`
-      const res = await fetch(url, { headers: { 'REPLIERS-API-KEY': apiKey } })
+      const res = await fetch(url, { headers: repliersHeaders() })
       if (!res.ok) return null
       const json = await res.json() as { locations?: Array<{ demographics?: Record<string, unknown> }> }
       return json.locations?.[0]?.demographics ?? null
@@ -334,7 +335,7 @@ Rules for the body 'text' module:
       })
       if (city) params.set('city', city)
       const url = `https://csr-api.repliers.io/locations/autocomplete?${params}`
-      const res = await fetch(url, { headers: { 'REPLIERS-API-KEY': apiKey } })
+      const res = await fetch(url, { headers: repliersHeaders() })
       if (!res.ok) return null
       const data = await res.json() as Array<{ locationId?: string; name?: string }>
       const results = Array.isArray(data) ? data : []
