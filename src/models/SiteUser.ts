@@ -23,6 +23,10 @@ export interface ISiteUser extends Document {
    * baseline for the "Reengaged Buyer" 14-day-quiet rule.
    */
   lastActivityAt?: Date
+  /** Secret for the "shop together" invite link (/favorites/join/<token>). */
+  coBuyerInviteToken?: string
+  /** Linked co-buyers: each side sees the other's favorites and notes. */
+  coBuyerIds: mongoose.Types.ObjectId[]
   createdAt: Date
   updatedAt: Date
 }
@@ -43,6 +47,8 @@ const SiteUserSchema = new Schema<ISiteUser>(
     repliersClientId: { type: Number },
     lastReturnVisitAt: { type: Date },
     lastActivityAt: { type: Date },
+    coBuyerInviteToken: { type: String },
+    coBuyerIds: { type: [Schema.Types.ObjectId], ref: 'SiteUser', default: [] },
   },
   {
     timestamps: true,
@@ -52,6 +58,7 @@ const SiteUserSchema = new Schema<ISiteUser>(
 )
 
 SiteUserSchema.index({ repliersClientId: 1 })
+SiteUserSchema.index({ coBuyerInviteToken: 1 }, { unique: true, sparse: true })
 
 export const SiteUserModel: Model<ISiteUser> =
   mongoose.models['SiteUser'] || mongoose.model<ISiteUser>('SiteUser', SiteUserSchema)

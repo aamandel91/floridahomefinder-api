@@ -38,6 +38,7 @@ import {
 } from '../services/leadTags.js'
 import { recordListingView } from '../services/repeatView.js'
 import { buildFavoriteActivity } from '../services/favoriteActivity.js'
+import { sanitizeNote } from '../services/coBuyers.js'
 import { trackLeadActivitySafe } from '../services/leadActivity.js'
 
 const scryptAsync = promisify(crypto.scrypt)
@@ -715,6 +716,39 @@ router.post('/site-favorites', requireAuth, async (req, res, next) => {
       logger.error({ err, data: { mlsNumber } }, '[auth.site-favorites] favorite rules failed'),
     )
 
+    res.json({ favorites })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// A private note on a saved home ("loved the yard, roof is old"). Linked
+// co-buyers see it next to the home.
+router.patch('/site-favorites/:mlsNumber', requireAuth, async (req, res, next) => {
+  try {
+    if (req.user?.role !== 'site_user') {
+      return res.status(403).json({ message: 'Not a site user' })
+    }
+    const note = sanitizeNote((req.body as { note?: unknown })?.note)
+    if (note === null) {
+      return res.status(400).json({ message: 'note must be a string' })
+    }
+    const user = await SiteUserModel.findById(req.user.userId)
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' })
+    }
+    const favorites = [...(user.favorites || [])] as Array<Record<string, unknown>>
+    const index = favorites.findIndex((f) => f['mlsNumber'] === req.params.mlsNumber)
+    if (index === -1) {
+      return res.status(404).json({ message: 'Save this home first, then add a note' })
+    }
+    const updated = { ...favorites[index] }
+    if (note) updated['note'] = note
+    else delete updated['note']
+    favorites[index] = updated
+    user.favorites = favorites
+    user.markModified('favorites')
+    await user.save()
     res.json({ favorites })
   } catch (err) {
     next(err)
