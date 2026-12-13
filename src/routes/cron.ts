@@ -17,7 +17,8 @@ import { CommunityAliasModel } from '../models/CommunityAlias.js'
 import type { MergeType } from '../models/CommunityAlias.js'
 import { activeCities, activeCounties, slugify } from '../config/activeMarkets.js'
 import { countyIsSelected } from '../lib/countyName.js'
-import { allSubTypes, buildSubTypeFilters } from '../config/subTypes.js'
+import { buildSubTypeFilters } from '../config/subTypes.js'
+import { getNiches } from '../services/niches.js'
 import type { SearchAreaBounds } from '../types/searchArea.js'
 import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
 import { setInRedis, invalidatePattern, getFromRedis, setListingSingleInRedis } from '../lib/listingsRedisCache.js'
@@ -659,6 +660,9 @@ router.post(
       }
     }
 
+    // Admin-edited niche list (built-in defaults + saved changes), enabled only.
+    const niches = (await getNiches()).filter((n) => n.enabled)
+
     for (const entry of targetCities) {
       const slug = slugify(entry.name)
 
@@ -750,7 +754,7 @@ router.post(
         // 4. Per-subtype counts and median prices
         const subTypeCounts: Record<string, number> = {}
         const subTypeMedianPrices: Record<string, number> = {}
-        for (const subType of allSubTypes) {
+        for (const subType of niches) {
           try {
             const filters = buildSubTypeFilters(subType)
             // buildSubTypeFilters supplies type (sale/lease) + style etc. —

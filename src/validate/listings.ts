@@ -221,6 +221,10 @@ export interface RplListingsSearchDto {
   ['raw.PetsAllowed']?: string | string[]
   /** All Amenities tokens that the amenities parameter cannot match. AND of contains: tokens. */
   ['raw.AssociationAmenities']?: string | string[]
+  /** Niche pages: no-HOA homes (exact true/false). */
+  ['raw.AssociationYN']?: string
+  /** Niche pages: foreclosures (contains:RealEstateOwned, contains:InForeclosure). */
+  ['raw.SpecialListingConditions']?: string | string[]
   /** LiveBy location IDs from /locations/autocomplete. */
   locationId?: string[]
 }
@@ -238,7 +242,7 @@ export interface RplListingsCountDto
     RplListingsSearchDto,
     (typeof listingsCountOmittedFields)[number]
   > {}
-const listingSearchSchemaKeys = {
+export const listingSearchSchemaKeys = {
   app_state: appStateSchema,
   agent: stringArraySchema,
   aggregates: joi.string(),
@@ -443,6 +447,9 @@ const listingSearchSchemaKeys = {
   ['raw.PetsAllowed']: stringArraySchema,
   // All Amenities tokens that the amenities parameter cannot match — AND of contains: tokens.
   ['raw.AssociationAmenities']: stringArraySchema,
+  // Niche pages: no-HOA homes and foreclosures.
+  ['raw.AssociationYN']: joi.string().valid('true', 'false', 'True', 'False'),
+  ['raw.SpecialListingConditions']: stringArraySchema,
   /** LiveBy /locations/autocomplete IDs — attendance zones, ZIPs, counties, districts. */
   locationId: stringArraySchema,
   body: joi.object().keys({

@@ -31,6 +31,7 @@ import contactRouter from './contact.js'
 import autosuggestRouter from './autosuggest.js'
 import searchWithSchoolsRouter from './searchWithSchools.js'
 import seoMetaTemplatesRouter from './seoMetaTemplates.js'
+import nichesRouter from './niches.js'
 import relatedBlogPostsRouter from './relatedBlogPosts.js'
 import areasRouter from './areas.js'
 import citiesAdminRouter from './citiesAdmin.js'
@@ -93,6 +94,7 @@ router.use('/searches-with-schools', requireSiteOrigin, searchWithSchoolsRouter)
 // Alias matching the frontend client path (APISearch.searchWithSchools).
 router.use('/search', requireSiteOrigin, searchWithSchoolsRouter)
 router.use('/seo-meta-templates', seoMetaTemplatesRouter)
+router.use('/niches', nichesRouter)
 router.use('/related-blog-posts', relatedBlogPostsRouter)
 router.use('/areas', areasRouter)
 // Admin-managed cities live under /cities-admin so they cannot shadow the
