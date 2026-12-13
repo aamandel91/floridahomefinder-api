@@ -32,6 +32,7 @@ dayjs.extend(utc)
 import config from '../config.js'
 import { readMedPriceSqft, readMonthlyMedPriceSqft } from './statsPriceSqft.js'
 import { ApiError } from '../lib/errors.js'
+import { mlsPlaceName } from '../config/activeMarkets.js'
 
 export interface CountyMetric {
   current: number | null
@@ -848,8 +849,8 @@ export default class StatsService {
     const namedGeo = scope.map
       ? { map: scope.map }
       : {
-          ...(scope.area?.length ? { area: scope.area } : {}),
-          ...(scope.city?.length ? { city: scope.city } : {}),
+          ...(scope.area?.length ? { area: scope.area.map(mlsPlaceName) } : {}),
+          ...(scope.city?.length ? { city: scope.city.map(mlsPlaceName) } : {}),
           ...(scope.neighborhood?.length ? { neighborhood: scope.neighborhood } : {}),
           ...(scope.zip?.length ? { zip: scope.zip } : {}),
           ...(scope.locationId?.length ? { locationId: scope.locationId } : {}),

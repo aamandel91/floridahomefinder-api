@@ -15,7 +15,7 @@ import type { IMarketTimelineEntry } from '../models/CityMarketStats.js'
 import { ClubModel } from '../models/Club.js'
 import { CommunityAliasModel } from '../models/CommunityAlias.js'
 import type { MergeType } from '../models/CommunityAlias.js'
-import { activeCities, activeCounties, slugify } from '../config/activeMarkets.js'
+import { activeCities, activeCounties, mlsPlaceName, slugify } from '../config/activeMarkets.js'
 import { countyIsSelected } from '../lib/countyName.js'
 import { buildSubTypeFilters } from '../config/subTypes.js'
 import { getNiches } from '../services/niches.js'
@@ -353,12 +353,25 @@ router.post('/listings-sitemap-es-refresh', requireCronSecret, async (_req, res)
  * instead of fanning out to Repliers.
  */
 router.post('/city-stats-warm', requireCronSecret, async (req: Request, res: Response) => {
-  const { warmCityMarketStats } = await import('../lib/warmCityMarketStats.js')
-  const limit = Number(req.query.limit)
-  const result = await warmCityMarketStats({
-    limit: Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : undefined,
-  })
-  res.json({ ok: true, ...result })
+  if (inFlightCronJobs.has('city-stats-warm')) {
+    return res.status(409).json({ ok: false, error: 'city-stats-warm already running' })
+  }
+  inFlightCronJobs.add('city-stats-warm')
+  // Detached: ~75 cities x 8 Repliers calls runs for minutes, past the
+  // Vercel cron proxy's timeout. Respond now, keep warming.
+  res.status(202).json({ ok: true, started: true, job: 'city-stats-warm' })
+  try {
+    const { warmCityMarketStats } = await import('../lib/warmCityMarketStats.js')
+    const limit = Number(req.query.limit)
+    const result = await warmCityMarketStats({
+      limit: Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : undefined,
+    })
+    console.log(`[city-stats-warm] warmed=${result.warmed} errors=${result.errors} ms=${result.durationMs}`)
+  } catch (err: unknown) {
+    console.error('[city-stats-warm] failed:', err instanceof Error ? err.message : err)
+  } finally {
+    inFlightCronJobs.delete('city-stats-warm')
+  }
 })
 
 /**
@@ -685,7 +698,7 @@ router.post(
         // Default type=sale so city totals / zip aggs exclude leases; rental
         // subtypes override via buildSubTypeFilters (type=lease).
         const cityBaseScope: Record<string, unknown> = {
-          city: [entry.name],
+          city: [mlsPlaceName(entry.name)],
           type: [RplType.Sale],
         }
         await applyClubCommunityScope(cityBaseScope)
@@ -733,7 +746,7 @@ router.post(
         // (e.g. Parkland — communities never tagged with address.city=Parkland).
         // Fall back to admin-curated MLS subdivision groups for that city.
         const hoodNames =
-          neighborhoodsByCity.get(entry.name.toLowerCase()) ?? []
+          neighborhoodsByCity.get(mlsPlaceName(entry.name).toLowerCase()) ?? []
         let neighborhoods = hoodNames
           .map((name) => ({ name, activeCount: hoodCounts.get(name.toLowerCase()) ?? 0 }))
           .sort((a, b) => a.name.localeCompare(b.name))
