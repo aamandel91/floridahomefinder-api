@@ -253,7 +253,10 @@ router.get('/lead-activity/:userId', async (req: Request, res: Response, next: N
         createdAt: s.createdAt,
         lastDigestAt: s.lastDigestAt ?? null,
       })),
-      searchHistory: history.slice(-50).reverse(),
+      // Newest first already; property views are in `views` above.
+      searchHistory: history
+        .filter((h) => ((h as { filters?: { type?: string } })?.filters?.type ?? '') !== 'property_view')
+        .slice(0, 50),
     })
   } catch (err) {
     next(err)
