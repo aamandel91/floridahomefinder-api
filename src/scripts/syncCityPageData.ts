@@ -19,12 +19,13 @@
 import 'dotenv/config'
 import mongoose from 'mongoose'
 import config from '../config.js'
-import { XFFProvider } from '../lib/xffprovider.js'
 import RepliersListings from '../services/repliers/listings.js'
 import { MlsCityModel } from '../models/City.js'
 import { activeCities, activeCounties, slugify } from '../config/activeMarkets.js'
-import { allSubTypes, buildSubTypeFilters } from '../config/subTypes.js'
+import { buildSubTypeFilters, type SubTypeConfig } from '../config/subTypes.js'
+import { getNiches } from '../services/niches.js'
 import { RplStandardStatus, RplStatus, RplType } from '../types/repliers.js'
+import { repliersHeaders } from '../lib/repliersContext.js'
 
 /** Exact city names, comma-separated. "Port St. Lucie,Fort Pierce" syncs those two. */
 const CITY_FILTERS = (process.env['CITY_FILTER'] ?? '')
@@ -55,7 +56,7 @@ async function fetchCountyNeighborhoods(
   county: string,
 ): Promise<Map<string, string[]>> {
   const headers = {
-    'REPLIERS-API-KEY': config.repliers.api_key,
+    ...repliersHeaders(),
     'Content-Type': 'application/json',
   }
   const collected: RepliersLocationEntry[] = []
@@ -98,27 +99,15 @@ async function syncCity(
   boardIds: number[],
   /** Pre-fetched neighborhood map: lowercased city name → neighborhood names */
   neighborhoodsByCity: Map<string, string[]>,
+  /** Enabled niches (built-in + admin-saved) to count. */
+  niches: SubTypeConfig[],
 ) {
   const slug = slugify(entry.name)
 
   // One live count site-wide: Active + Coming Soon only, sale type only.
   const activeCs = [RplStandardStatus.Active, RplStandardStatus.ComingSoon]
 
-  // 1. Total listing count
-  const countResult = (await repliersClient.search(
-    {
-      city: [entry.name],
-      type: [RplType.Sale],
-      standardStatus: activeCs,
-      boardId: boardIds,
-      listings: false,
-      resultsPerPage: 1,
-    } as unknown as Parameters<typeof repliersClient.search>[0],
-    false,
-  )) as unknown as { count?: number }
-  const totalCount = countResult.count ?? 0
-
-  // 2. Zip codes via aggregates
+  // 1+2. Total count, zip codes and neighborhood counts in one aggregates call
   const zipResult = (await repliersClient.search(
     {
       city: [entry.name],
@@ -127,15 +116,17 @@ async function syncCity(
       boardId: boardIds,
       listings: false,
       resultsPerPage: 1,
-      aggregates: 'address.zip',
+      aggregates: 'address.zip,address.neighborhood',
     } as unknown as Parameters<typeof repliersClient.search>[0],
     false,
   )) as unknown as {
+    count?: number
     aggregates?: {
       'address.zip'?: Record<string, number>
-      address?: { zip?: Record<string, number> }
+      address?: { zip?: Record<string, number>; neighborhood?: Record<string, number> }
     }
   }
+  const totalCount = zipResult.count ?? 0
 
   const zipAgg = zipResult.aggregates ?? {}
   const zipData =
@@ -145,18 +136,28 @@ async function syncCity(
   const zipCodes = Object.keys(zipData as Record<string, number>)
     .filter((z) => /^\d{5}$/.test(z))
     .sort()
+  const zipCounts = Object.fromEntries(
+    zipCodes.map((z) => [z, Number((zipData as Record<string, number>)[z]) || 0]),
+  )
+
+  // Active counts per neighborhood, matched by name (case-insensitive).
+  const hoodCounts = new Map(
+    Object.entries(zipAgg.address?.neighborhood ?? {}).map(
+      ([name, count]) => [name.toLowerCase(), Number(count) || 0] as const,
+    ),
+  )
 
   // 3. Neighborhoods from pre-fetched /locations data (no extra API call)
   const hoodNames = neighborhoodsByCity.get(entry.name.toLowerCase()) ?? []
   const neighborhoods = hoodNames
-    .map((name) => ({ name, activeCount: 0 }))
+    .map((name) => ({ name, activeCount: hoodCounts.get(name.toLowerCase()) ?? 0 }))
     .sort((a, b) => a.name.localeCompare(b.name))
 
   // 4. Per-subtype listing counts
   const subTypeCounts: Record<string, number> = {}
   const subTypeErrors: string[] = []
 
-  for (const subType of allSubTypes) {
+  for (const subType of niches) {
     try {
       const filters = buildSubTypeFilters(subType)
       // buildSubTypeFilters supplies type (sale/lease) + style — spread last.
@@ -192,6 +193,7 @@ async function syncCity(
         listingCount: totalCount,
         listingCountUpdatedAt: new Date(),
         zipCodes,
+        zipCounts,
         neighborhoods,
         subTypeCounts,
         pageDataUpdatedAt: new Date(),
@@ -234,13 +236,12 @@ async function main() {
   console.log(`   Boards:   ${boardIds.join(', ')}`)
   console.log(`   Cities:   ${citiesToProcess.length}`)
   if (CITY_FILTERS.length) console.log(`   Filter:   ${CITY_FILTERS.join(', ')}`)
-  console.log(`   Subtypes: ${allSubTypes.length}\n`)
-
   await mongoose.connect(config.db.uri)
   console.log('✅  MongoDB connected\n')
+  const niches = (await getNiches()).filter((n) => n.enabled)
+  console.log(`   Niches: ${niches.length}\n`)
 
-  const xff = new XFFProvider()
-  const repliersClient = new RepliersListings(config, xff)
+  const repliersClient = new RepliersListings(config)
 
   // Pre-fetch neighborhoods per county (one call per county, not per city)
   console.log('📍  Pre-fetching neighborhoods from Repliers /locations...')
@@ -283,6 +284,7 @@ async function main() {
         repliersClient,
         boardIds,
         neighborhoodsByCity,
+        niches,
       )
       const activeSubTypes = Object.keys(result.subTypeCounts).length
       console.log(

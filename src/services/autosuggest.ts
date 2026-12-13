@@ -20,6 +20,11 @@ import addresser from 'addresser'
 import _ from 'lodash'
 import _debug from 'debug'
 import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
+import {
+  PUBLIC_RECORD_AREAS,
+  toAddressSuggestion,
+  type PublicRecordSuggestion
+} from './publicRecordAddress.js'
 const debug = _debug('repliers:services:autosuggest')
 // config imported at module level
 const defaultSuffixMapKey = 'Street'
@@ -124,10 +129,33 @@ export default class AutosuggestService {
     }
   }
   public async address(params: AutosuggestAddressDto) {
+    // County records first: every suggestion is a real parcel in our five
+    // counties. Mapbox / Google stay as the fallback (no hit, or an error).
+    const fromRecords = await this.publicRecordAddress(params).catch((err) => {
+      debug('[address] public record autocomplete failed: %o', err)
+      return []
+    })
+    if (fromRecords.length) return fromRecords
     if (this.config.repliers.autosuggest.provider === 'googlemaps') {
       return this.googleAddress(params)
     }
     return this.mapboxAddress(params)
+  }
+  private async publicRecordAddress(params: AutosuggestAddressDto) {
+    // Street addresses start with a house number; skip names and cities.
+    if (!/^\s*\d+\s+\S{2,}/.test(params.q)) return []
+    const result = await this.repliersService.listings.locationsAutocomplete({
+      search: params.q.slice(0, 100),
+      source: ['PublicRecord'],
+      type: ['property'],
+      area: PUBLIC_RECORD_AREAS,
+      resultsPerPage: 8,
+      fields: 'locationId,name,address,map.latitude,map.longitude'
+    })
+    const rows = (result?.locations ?? []) as PublicRecordSuggestion[]
+    return rows
+      .map(toAddressSuggestion)
+      .filter((row): row is NonNullable<typeof row> => row !== null)
   }
   private async mapboxAddress(params: AutosuggestAddressDto) {
     debug('[mapboxAddress]: params: %o', params)

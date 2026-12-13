@@ -7,6 +7,14 @@ import type { IPolygonZone } from '../models/SavedSearch.js'
 
 const router = Router()
 
+/** A saved-search change can pause or resume the lead's auto-search. */
+function refreshAutoSearchSoon(userId: string | null): void {
+  if (!userId) return
+  void import('../services/autoSearch.js')
+    .then((m) => m.refreshAutoSearch(userId))
+    .catch(() => {})
+}
+
 function siteUserMongoId(req: Request): string | null {
   if (req.user?.role !== 'site_user') return null
   const userId =
@@ -144,6 +152,7 @@ router.post('/', requireAuth, async (req: Request, res: Response, next: NextFunc
         filters: filtersFromCreateBody(body),
         polygons: polygonsFromCreateBody(body),
       })
+      refreshAutoSearchSoon(siteUserMongoId(req))
       return res.status(201).json(result)
     }
 
@@ -197,6 +206,7 @@ router.patch(
         if (!updated) {
           return res.status(404).json({ message: 'Saved search not found' })
         }
+        refreshAutoSearchSoon(userId)
         return res.json(updated)
       }
 
@@ -252,6 +262,7 @@ router.delete(
         if (!ok) {
           return res.status(404).json({ message: 'Saved search not found' })
         }
+        refreshAutoSearchSoon(userId)
         return res.json({ ok: true })
       }
 

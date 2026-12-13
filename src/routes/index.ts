@@ -4,6 +4,7 @@ import { requireSiteOrigin } from '../middleware/rateLimit.js'
 import authRouter from './auth.js'
 import blogsRouter from './blogs.js'
 import adminRouter from './admin.js'
+import adminToolsRouter from './adminTools.js'
 import listingsRouter from './listings.js'
 import favoritesRouter from './favorites.js'
 import searchesRouter from './searches.js'
@@ -30,6 +31,7 @@ import contactRouter from './contact.js'
 import autosuggestRouter from './autosuggest.js'
 import searchWithSchoolsRouter from './searchWithSchools.js'
 import seoMetaTemplatesRouter from './seoMetaTemplates.js'
+import nichesRouter from './niches.js'
 import relatedBlogPostsRouter from './relatedBlogPosts.js'
 import areasRouter from './areas.js'
 import citiesAdminRouter from './citiesAdmin.js'
@@ -47,21 +49,31 @@ import walkScoresRouter from './walkScores.js'
 import exactSearchRouter from './exactSearch.js'
 import suresendRouter from './suresend.js'
 import emailEngagementRouter from './emailEngagement.js'
+import savedSearchAlertsRouter from './savedSearchAlerts.js'
+import pushRouter from './push.js'
 import teamRouter from './team.js'
 import aiAssistantRouter from './aiAssistant.js'
 import mcpRouter from './mcp.js'
 import seoPagesRouter from './seoPages.js'
+import siteCoBuyersRouter from './siteCoBuyers.js'
+import browseRouter from './browse.js'
+import agentSearchesRouter from './agentSearches.js'
 
 const router = Router()
 
+// Before /auth so its routes win over /auth/site-favorites/:mlsNumber.
+router.use('/auth/site-favorites/co-buyers', siteCoBuyersRouter)
 router.use('/auth', authRouter)
 router.use('/blogs', blogsRouter)
 router.use('/admin', requireAdminApi, adminRouter)
+router.use('/admin', requireAdminApi, adminToolsRouter)
 router.use('/admin/home-value', requireAdminApi, homeValueAdminRouter)
 router.use('/admin/cma', requireAdminApi, cmaAdminRouter)
 router.use('/admin/market-reports', requireAdminApi, marketReportsAdminRouter)
 router.use('/admin/market-comparisons', requireAdminApi, marketComparisonsAdminRouter)
 router.use('/listings', listingsRouter)
+router.use('/browse', browseRouter)
+router.use('/agent-searches', agentSearchesRouter)
 router.use('/ai-assistant', aiAssistantRouter)
 router.use('/favorites', favoritesRouter)
 router.use('/searches', searchesRouter)
@@ -88,6 +100,7 @@ router.use('/searches-with-schools', requireSiteOrigin, searchWithSchoolsRouter)
 // Alias matching the frontend client path (APISearch.searchWithSchools).
 router.use('/search', requireSiteOrigin, searchWithSchoolsRouter)
 router.use('/seo-meta-templates', seoMetaTemplatesRouter)
+router.use('/niches', nichesRouter)
 router.use('/related-blog-posts', relatedBlogPostsRouter)
 router.use('/areas', areasRouter)
 // Admin-managed cities live under /cities-admin so they cannot shadow the
@@ -110,6 +123,8 @@ router.use('/communities', communitiesRouter)
 router.use('/walk-scores', walkScoresRouter)
 router.use('/suresend', suresendRouter)
 router.use('/email-engagement', emailEngagementRouter)
+router.use('/saved-search-alerts', savedSearchAlertsRouter)
+router.use('/push', pushRouter)
 router.use('/team', teamRouter)
 // MCP (Model Context Protocol) — API-key auth handled inside the router.
 router.use('/mcp', mcpRouter)

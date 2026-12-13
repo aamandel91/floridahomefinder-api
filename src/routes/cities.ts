@@ -238,12 +238,15 @@ function newestCityLastmod(...values: Array<Date | string | null | undefined>): 
  * zipCodes are the 5-digit zips stored by that sync, so the zip sitemap
  * does not need one Repliers aggregate call per city.
  *
- * Shape: { entries: Array<{ slug, lastmod, zipCodes }> }
+ * subTypeCounts are the nightly per-niche active counts, so the niche sitemap
+ * can list only /{city}/{niche} pages with enough listings.
+ *
+ * Shape: { entries: Array<{ slug, lastmod, zipCodes, zipCounts, subTypeCounts }> }
  */
 router.get('/sitemap', async (_req: Request, res: Response, next: NextFunction) => {
   try {
     const cities = await MlsCityModel.find({ status: 'published' })
-      .select('slug pageDataUpdatedAt listingCountUpdatedAt updatedAt zipCodes neighborhoods.stats.statsUpdatedAt')
+      .select('slug pageDataUpdatedAt listingCountUpdatedAt updatedAt zipCodes zipCounts subTypeCounts neighborhoods.stats.statsUpdatedAt')
       .lean()
 
     const marketStats = await CityMarketStatsModel.find({
@@ -267,6 +270,8 @@ router.get('/sitemap', async (_req: Request, res: Response, next: NextFunction) 
           ...neighborhoodStats,
         ),
         zipCodes: (c.zipCodes ?? []).filter((zip) => /^\d{5}$/.test(zip)),
+        zipCounts: c.zipCounts ?? {},
+        subTypeCounts: c.subTypeCounts ?? {},
       }
     })
 

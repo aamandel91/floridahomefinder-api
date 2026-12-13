@@ -3,7 +3,7 @@ import type { AppConfig } from '../../config.js'
 import { ApiError } from '../../lib/errors.js'
 import _debug from 'debug'
 import pThrottle from 'p-throttle'
-import { XFFProvider } from '../../lib/xffprovider.js'
+import { currentVisitorIp, repliersKeyFor } from '../../lib/repliersContext.js'
 const debug = _debug('repliers:services:repliers')
 export type ApiMethod = 'POST' | 'GET' | 'PATCH' | 'DELETE'
 export interface ApiRequest extends Record<string, unknown> {}
@@ -35,14 +35,11 @@ function retryAfterMs(header: string | string[] | undefined): number {
 export default class RepliersBase {
   private throttledRequest
   private queueDepth = 0
+  private currentKey: string
 
-  constructor(
-    private config: AppConfig,
-    private xff: XFFProvider
-  ) {
-    const { axiosInstance, throttler } = this.createAxios(
-      this.config.repliers.api_key
-    )
+  constructor(private config: AppConfig) {
+    this.currentKey = this.config.repliers.api_key
+    const { axiosInstance, throttler } = this.createAxios(this.currentKey)
     this.throttledRequest = throttler(axiosInstance.request)
   }
 
@@ -76,6 +73,7 @@ export default class RepliersBase {
   // but this will require adding typings for private throttledRequest which is currently inferred perfectly
   // So this is just lazy way to avoid adding typings
   switchKey(key: string) {
+    this.currentKey = key
     const { axiosInstance, throttler } = this.createAxios(key)
     this.throttledRequest = throttler(axiosInstance.request)
     this.queueDepth = 0
@@ -133,11 +131,13 @@ export default class RepliersBase {
       data: body
     }
 
-    options.headers = this.xff.isEnabled()
-      ? {
-          'x-repliers-forwarded-for': this.xff.getHeader()
-        }
-      : {}
+    // Visitor calls carry the visitor IP ("protected" in Repliers); background
+    // calls on the main key move to the jobs key when one is set.
+    const visitorIp = currentVisitorIp()
+    options.headers = visitorIp ? { 'x-repliers-forwarded-for': visitorIp } : {}
+    if (this.currentKey === this.config.repliers.api_key) {
+      options.headers['REPLIERS-API-KEY'] = repliersKeyFor(visitorIp)
+    }
 
     const fullUrl = `${this.config.repliers.base_url}${url}`
     const tEnqueue = Date.now()

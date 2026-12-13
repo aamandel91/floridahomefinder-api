@@ -7,6 +7,7 @@ import {
   collectSitemapRows,
   dedupeSitemapRows,
   listingSitemapPath,
+  sitemapLastmod,
   sortSitemapRowsStable,
   type ListingSitemapRow,
   type RankedSitemapRow,
@@ -300,5 +301,18 @@ describe('listing sitemap rows', () => {
     }
     assert.equal(sum, rows.length)
     assert.equal(seen.size, rows.length)
+  })
+})
+
+describe('sitemapLastmod', () => {
+  it('dates a sold listing by its sale, not its last MLS touch', () => {
+    assert.equal(
+      sitemapLastmod({ soldDate: '2021-12-31T00:00:00.000Z', updatedOn: '2026-08-27T14:23:46.000Z' }),
+      '2021-12-31T00:00:00.000Z',
+    )
+  })
+
+  it('keeps updatedOn for an active listing', () => {
+    assert.equal(sitemapLastmod({ soldDate: null, updatedOn: '2026-12-01' }), '2026-12-01')
   })
 })

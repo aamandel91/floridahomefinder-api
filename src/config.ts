@@ -118,6 +118,8 @@ export interface AppConfig {
   }
   repliers: {
     api_key: string
+    /** Key for crons, scripts and page builds (Repliers wants them apart from visitor traffic). */
+    jobs_api_key: string
     api_key_extra: string
     historical_data_key: string
     base_url: string
@@ -213,7 +215,6 @@ export interface AppConfig {
   xff: {
     ssr_token: string
     ssg_token: string
-    ssr_ipaddr_offset: number
   }
   smtp: {
     enabled: boolean
@@ -257,6 +258,14 @@ export interface AppConfig {
       schedule: string
       timezone: string
       /** Max expired tags removed per run. */
+      limit: number
+    }
+    searchInsights: {
+      /** When true, daily "What they're looking for" SureSend notes run in-process. */
+      enabled: boolean
+      schedule: string
+      timezone: string
+      /** Max buyers processed per run. */
       limit: number
     }
     homeValueUpdates: {
@@ -427,6 +436,7 @@ const config: AppConfig = {
   },
   repliers: {
     api_key: process.env['REPLIERS_API_KEY'] || '',
+    jobs_api_key: process.env['REPLIERS_JOBS_API_KEY'] || '',
     api_key_extra: process.env['REPLIERS_API_KEY_EXTRA'] || '',
     historical_data_key: process.env['REPLIERS_API_KEY_EXTRA'] || '',
     base_url: process.env['REPLIERS_BASE_URL'] || 'https://api.repliers.io',
@@ -604,7 +614,7 @@ const config: AppConfig = {
   xff: {
     ssr_token: process.env['XFF_SSR_TOKEN'] || '',
     ssg_token: process.env['XFF_SSG_TOKEN'] || '',
-    ssr_ipaddr_offset: parseInt(process.env['XFF_SSR_IPADDR_OFFSET'] || '2')
+
   },
   smtp: {
     enabled: process.env['SMTP_ENABLED'] === 'true',
@@ -658,6 +668,20 @@ const config: AppConfig = {
         schedule: process.env['CRON_LEAD_TAG_SWEEP_SCHEDULE'] || '15 3 * * *',
         timezone: process.env['CRON_LEAD_TAG_SWEEP_TZ'] || 'America/New_York',
         limit: Math.min(1000, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 200)),
+      }
+    })(),
+    searchInsights: (() => {
+      const envEnabled = process.env['CRON_SEARCH_INSIGHTS_ENABLED']
+      const enabled =
+        envEnabled === 'true' ||
+        (envEnabled !== 'false' && process.env['NODE_ENV'] === 'production')
+      const rawLimit = Number(process.env['CRON_SEARCH_INSIGHTS_LIMIT'] || 300)
+      return {
+        enabled,
+        // 8:30 AM Eastern daily — covers buyers who viewed homes in the last 24h.
+        schedule: process.env['CRON_SEARCH_INSIGHTS_SCHEDULE'] || '30 8 * * *',
+        timezone: process.env['CRON_SEARCH_INSIGHTS_TZ'] || 'America/New_York',
+        limit: Math.min(1000, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 300)),
       }
     })(),
     homeValueUpdates: (() => {

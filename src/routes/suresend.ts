@@ -11,6 +11,7 @@ import {
 import { buildShareActivity, isShareMethod } from '../services/shareActivity.js'
 import { applyClickTag, listUsers, syncLead, type SureSendLeadInput } from '../services/suresend.js'
 import { applyHomeownerTagIfMatched } from '../services/homeownerLookup.js'
+import { addSellerSignalsNote } from '../services/sellerSignals.js'
 import { sendLeadConfirmationEmail } from '../services/leadConfirmationEmail.js'
 import { markLeadActivity } from '../services/suresendLeadFields.js'
 
@@ -244,6 +245,9 @@ router.post(
       if (input.formType === 'estimate') {
         void applyHomeownerTagIfMatched(input).catch((err) =>
           console.error('[HomeownerLookup] failed:', err),
+        )
+        void addSellerSignalsNote(input).catch((err) =>
+          console.error('[SellerSignals] failed:', err),
         )
       }
       void sendLeadConfirmationEmail(input).catch((err) =>

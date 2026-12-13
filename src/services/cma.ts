@@ -285,7 +285,10 @@ function similarityScore(
   if (subject.propertyType && comp.propertyType) {
     const sType = subject.propertyType.toLowerCase()
     const cType = comp.propertyType.toLowerCase()
-    if (sType === cType) score *= 1.0
+    // MLS comps say "Residential" (the umbrella) for every home, so also match
+    // the subject's label (e.g. "Single Family") against the comp's style.
+    const sameStyle = comp.style != null && (stylesForPropertyType(subject.propertyType)?.includes(comp.style) ?? false)
+    if (sType === cType || sameStyle) score *= 1.0
     else if (bothResidential(sType, cType)) score *= 0.85
     else score *= 0.4
   }

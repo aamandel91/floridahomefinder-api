@@ -51,6 +51,35 @@ export interface ISavedSearch extends Document {
   lastDigestMlsNumbers: string[]
   /** When the most recent digest email was sent. */
   lastDigestAt?: Date
+  /** Last click on one of this search's emails, or criteria edit by the lead. */
+  lastEngagedAt?: Date
+  /** Send pace picked on the last digest run (daily … quarterly). */
+  sendTier?: string
+  /**
+   * Why emails are held. `lead_stopped` = the lead clicked "Stop this alert"
+   * (deliveryStatus is paused). Otherwise the SureSend stage name that holds
+   * alerts (Under Contract, Closed…); cleared automatically when it changes.
+   */
+  pausedReason?: string
+  /**
+   * true = FHF built this search from the lead's browsing ("Homes picked for
+   * you") and keeps updating it. Turns false for good once the lead edits it.
+   */
+  autoManaged?: boolean
+  /** Auto-search: why each criterion was picked, for agents. */
+  autoReasons?: string[]
+  /** Auto-search: registration_page | one_listing | activity */
+  autoBasis?: string
+  /** Auto-search: why FHF paused it (e.g. 'saved_search'). Cleared on resume. */
+  autoPausedReason?: string
+  /** Auto-search: last time FHF changed the criteria (max once a day). */
+  autoUpdatedAt?: Date
+  /** Auto-search: past versions, newest last (max 20). */
+  autoHistory?: Array<{ at: Date; filters: Record<string, unknown>; reasons: string[] }>
+  /** 'agent' = an agent built it in the SureSend widget (MLS-style criteria). */
+  createdBy?: 'agent'
+  /** Agent who built or last edited it in the widget. */
+  agentName?: string
   createdAt: Date
   updatedAt: Date
 }
@@ -91,6 +120,17 @@ const SavedSearchSchema = new Schema<ISavedSearch>(
     sentMlsNumbers: { type: [String], default: [] },
     lastDigestMlsNumbers: { type: [String], default: [] },
     lastDigestAt: { type: Date },
+    lastEngagedAt: { type: Date },
+    sendTier: { type: String },
+    pausedReason: { type: String },
+    autoManaged: { type: Boolean },
+    autoReasons: { type: [String], default: undefined },
+    autoBasis: { type: String },
+    autoPausedReason: { type: String },
+    autoUpdatedAt: { type: Date },
+    autoHistory: { type: Schema.Types.Mixed },
+    createdBy: { type: String, enum: ['agent'] },
+    agentName: { type: String },
   },
   {
     timestamps: true,

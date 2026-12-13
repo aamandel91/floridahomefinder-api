@@ -36,6 +36,18 @@ function getAdminSettingsService() {
   return adminSettingsService
 }
 
+const ADMIN_USER_ROLES = ['admin', 'root']
+
+/** Returns a message when admin-user input is not acceptable. Missing fields are allowed (PATCH). */
+export function adminUserInputProblem(input: { email?: string; password?: string; role?: string }): string | null {
+  if (input.email !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) return 'Enter a valid email'
+  if (input.password !== undefined && input.password !== '' && input.password.length < 12) return 'Password must be at least 12 characters'
+  if (input.role !== undefined && input.role !== '' && !ADMIN_USER_ROLES.includes(input.role)) {
+    return `role must be one of: ${ADMIN_USER_ROLES.join(', ')}`
+  }
+  return null
+}
+
 function formatAdminUser(doc: {
   _id?: { toString(): string }
   id?: string
@@ -812,6 +824,8 @@ router.post('/users', async (req: Request, res: Response, next: NextFunction) =>
     if (!email || !password) {
       return res.status(400).json({ message: 'Email and password are required' })
     }
+    const problem = adminUserInputProblem({ email, password, role })
+    if (problem) return res.status(400).json({ message: problem })
 
     const existing = await AdminUserModel.findOne({
       email: email.toLowerCase(),
@@ -851,6 +865,9 @@ router.patch(
         role?: string
       }
 
+      const problem = adminUserInputProblem({ email, password, role })
+      if (problem) return res.status(400).json({ message: problem })
+
       const updates: Record<string, unknown> = {}
       if (email) updates.email = email.toLowerCase()
       if (first_name !== undefined) updates.firstName = first_name
@@ -885,6 +902,12 @@ router.delete(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params
+      if (req.user?.sub && String(req.user.sub) === String(id)) {
+        return res.status(400).json({ message: "You can't delete your own account" })
+      }
+      if ((await AdminUserModel.countDocuments()) <= 1) {
+        return res.status(400).json({ message: "Can't delete the last admin" })
+      }
       const deleted = await AdminUserModel.findByIdAndDelete(id)
       if (!deleted) {
         throw new ApiError('User not found', 404)

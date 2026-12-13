@@ -8,13 +8,55 @@ import type { AppConfig } from '../config.js'
 import { siteSavedSearchDigestService } from '../services/instances.js'
 import { removeExpiredLeadTags } from '../services/leadTags.js'
 import { processDueHomeValueUpdates } from '../services/homeValueSubscription.js'
+import { processSearchInsights } from '../services/searchInsightJob.js'
+import { processPushAlerts } from '../services/pushAlerts.js'
 import { warmClubListings } from './warmClubListings.js'
 import { syncLeadFields } from '../services/suresendLeadFields.js'
+import { trackScheduledJob } from './cronRuns.js'
+import { refreshRecentAutoSearches } from '../services/autoSearch.js'
+import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
   const tagSweep = config.cron.leadTagSweep
   const homeValue = config.cron.homeValueUpdates
+  const insights = config.cron.searchInsights
+
+  // Push alerts: every 5 minutes; the job itself sends only 7 AM to 10 PM ET
+  // and only once VAPID keys are set on the service.
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_PUSH_ALERTS_ENABLED'] !== 'false') {
+    cron.schedule(
+      '*/5 * * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('push-alerts', () => processPushAlerts())
+          logger.info({ data: result }, '[cron] push-alerts done')
+        } catch (err) {
+          logger.error({ err }, '[cron] push-alerts failed')
+        }
+      },
+      { name: 'push-alerts', noOverlap: true },
+    )
+    logger.info('[cron] push-alerts scheduled every 5 minutes')
+  }
+
+  if (insights.enabled && cron.validate(insights.schedule)) {
+    cron.schedule(
+      insights.schedule,
+      async () => {
+        try {
+          const result = await trackScheduledJob('search-insights', () => processSearchInsights(insights.limit))
+          logger.info({ data: result }, '[cron] search-insights done')
+        } catch (err) {
+          logger.error({ err }, '[cron] search-insights failed')
+        }
+      },
+      { name: 'search-insights', timezone: insights.timezone, noOverlap: true },
+    )
+    logger.info({ data: { schedule: insights.schedule } }, '[cron] search-insights scheduled')
+  } else {
+    logger.info('[cron] search-insights disabled')
+  }
 
   if (tagSweep.enabled) {
     if (cron.validate(tagSweep.schedule)) {
@@ -23,7 +65,7 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
         async () => {
           try {
             logger.info('[cron] lead-tag-sweep starting')
-            const result = await removeExpiredLeadTags(tagSweep.limit)
+            const result = await trackScheduledJob('lead-tag-sweep', () => removeExpiredLeadTags(tagSweep.limit))
             logger.info({ data: result }, '[cron] lead-tag-sweep done')
           } catch (err) {
             logger.error({ err }, '[cron] lead-tag-sweep failed')
@@ -63,7 +105,7 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       async () => {
         try {
           logger.info('[cron] club-listings-warm starting')
-          const result = await warmClubListings()
+          const result = await trackScheduledJob('club-listings-warm', () => warmClubListings())
           logger.info(
             { data: { warmed: result.warmed, errors: result.errors, durationMs: result.durationMs } },
             '[cron] club-listings-warm done',
@@ -75,6 +117,43 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'club-listings-warm', noOverlap: true },
     )
     logger.info('[cron] club-listings-warm scheduled every 15 minutes')
+
+    // Stored sold-homes index for the sold sitemap: recent sales once a day,
+    // then a few older months each hour until it reaches 2016.
+    cron.schedule(
+      '50 * * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('sold-listing-index', () => runSoldListingIndexSync())
+          logger.info(
+            { data: { recent: result.recent, months: result.months.length, backfilledFrom: result.backfilledFrom, totalRows: result.totalRows, stoppedForSize: result.stoppedForSize } },
+            '[cron] sold-listing-index done',
+          )
+        } catch (err) {
+          logger.error({ err }, '[cron] sold-listing-index failed')
+        }
+      },
+      { name: 'sold-listing-index', noOverlap: true },
+    )
+    logger.info('[cron] sold-listing-index scheduled hourly at :50')
+
+    // "Homes picked for you": nightly, before the 8 AM saved-search digest.
+    cron.schedule(
+      '30 3 * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('auto-search', () => refreshRecentAutoSearches())
+          logger.info(
+            { data: { checked: result.checked, created: result.created, updated: result.updated, dryRun: result.dryRun } },
+            '[cron] auto-search done',
+          )
+        } catch (err) {
+          logger.error({ err }, '[cron] auto-search failed')
+        }
+      },
+      { name: 'auto-search', timezone: 'America/New_York', noOverlap: true },
+    )
+    logger.info('[cron] auto-search scheduled 3:30 AM ET')
   }
 
   if (homeValue.enabled) {
@@ -84,7 +163,7 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
         async () => {
           try {
             logger.info('[cron] home-value-updates starting')
-            const result = await processDueHomeValueUpdates(homeValue.limit)
+            const result = await trackScheduledJob('home-value-updates', () => processDueHomeValueUpdates(homeValue.limit))
             logger.info({ data: result }, '[cron] home-value-updates done')
           } catch (err) {
             logger.error({ err }, '[cron] home-value-updates failed')
@@ -156,8 +235,8 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
     async () => {
       try {
         logger.info('[cron] saved-search-digest starting')
-        const result = await siteSavedSearchDigestService.processDueDigests(
-          digest.limit,
+        const result = await trackScheduledJob('saved-search-digest', () =>
+          siteSavedSearchDigestService.processDueDigests(digest.limit),
         )
         logger.info({ data: result }, '[cron] saved-search-digest done')
       } catch (err) {

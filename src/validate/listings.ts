@@ -142,6 +142,8 @@ export interface RplListingsSearchDto {
   resultsPerPage?: number
   search?: string
   searchFields?: string
+  /** Site search-bar typeahead: fetch only the fields the scrubber needs. Not sent to Repliers. */
+  lean?: boolean
   sortBy?: RplSortBy
   sqft?: string[]
   statistics?: string
@@ -221,6 +223,10 @@ export interface RplListingsSearchDto {
   ['raw.PetsAllowed']?: string | string[]
   /** All Amenities tokens that the amenities parameter cannot match. AND of contains: tokens. */
   ['raw.AssociationAmenities']?: string | string[]
+  /** Niche pages: no-HOA homes (exact true/false). */
+  ['raw.AssociationYN']?: string
+  /** Niche pages: foreclosures (contains:RealEstateOwned, contains:InForeclosure). */
+  ['raw.SpecialListingConditions']?: string | string[]
   /** LiveBy location IDs from /locations/autocomplete. */
   locationId?: string[]
 }
@@ -238,7 +244,7 @@ export interface RplListingsCountDto
     RplListingsSearchDto,
     (typeof listingsCountOmittedFields)[number]
   > {}
-const listingSearchSchemaKeys = {
+export const listingSearchSchemaKeys = {
   app_state: appStateSchema,
   agent: stringArraySchema,
   aggregates: joi.string(),
@@ -369,6 +375,7 @@ const listingSearchSchemaKeys = {
   resultsPerPage: joi.number().positive().integer().max(500),
   search: joi.string(),
   searchFields: joi.string(),
+  lean: joi.boolean(),
   sortBy: rplSortBySchema,
   sqft: stringArraySchema,
   statistics: rplStatisticsSchema,
@@ -443,6 +450,9 @@ const listingSearchSchemaKeys = {
   ['raw.PetsAllowed']: stringArraySchema,
   // All Amenities tokens that the amenities parameter cannot match — AND of contains: tokens.
   ['raw.AssociationAmenities']: stringArraySchema,
+  // Niche pages: no-HOA homes and foreclosures.
+  ['raw.AssociationYN']: joi.string().valid('true', 'false', 'True', 'False'),
+  ['raw.SpecialListingConditions']: stringArraySchema,
   /** LiveBy /locations/autocomplete IDs — attendance zones, ZIPs, counties, districts. */
   locationId: stringArraySchema,
   body: joi.object().keys({
@@ -538,12 +548,15 @@ export const listingsSingleSchema = joi.object<RplListingsSingleDto>().keys({
   locations: joi.boolean(),
   locationsSource: joi.string(),
   locationsType: stringArraySchema,
+  /** Photo-only fetch for card carousels: skip details/history/office. */
+  lean: joi.boolean(),
   app_state: appStateSchema
 })
 export interface RplListingsSingleDto {
   mlsNumber?: string
   boardId?: number
   fields?: string
+  lean?: boolean
   locations?: boolean
   locationsSource?: string
   locationsType?: string[]

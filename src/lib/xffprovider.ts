@@ -37,22 +37,21 @@ export class XFFProvider {
   }
 
   private getClientIp(req: Request): string {
-    const xForwardedFor = req.headers['x-forwarded-for']
-    if (!xForwardedFor || typeof xForwardedFor !== 'string') {
-      return ''
+    if (this.isSsgRequest(req)) return ''
+    if (this.isSsrRequest(req)) {
+      // The website's server copies the visitor's X-Forwarded-For; Render only
+      // appends after it, so the leftmost entry is the visitor.
+      const xff = req.headers['x-forwarded-for']
+      const first = typeof xff === 'string' ? xff.split(',')[0] : ''
+      return first ? sanitizeIpAddr(first) : ''
     }
-    const ips = xForwardedFor.split(',')
-    const lastIndex = ips.length - 1
-    const lastIp =
-      typeof ips[lastIndex] === 'string' ? sanitizeIpAddr(ips[lastIndex]) : ''
-    switch (true) {
-      case this.isSsrRequest(req):
-        return this.getClientIpBehindSSR(ips)
-      case this.isSsgRequest(req):
-        return ''
-      default:
-        return lastIp
-    }
+    // Other calls from the website's own server (page builds) are not a visitor.
+    const siteToken = process.env['SITE_INTERNAL_TOKEN']
+    if (siteToken && req.headers['x-site-token'] === siteToken) return ''
+    // Browser calls: Render sits behind Cloudflare, which sets the real client
+    // IP here. X-Forwarded-For is not used because clients can prepend to it.
+    const cf = req.headers['cf-connecting-ip'] || req.headers['true-client-ip']
+    return typeof cf === 'string' ? sanitizeIpAddr(cf) : ''
   }
 
   private isSsrRequest(req: Request): boolean {
@@ -67,21 +66,5 @@ export class XFFProvider {
     const ssgToken = config.xff.ssg_token
     debug(`[isSsgRequest]: nextToken: ${String(nextToken)}, expectedToken: ${ssgToken}`)
     return !!nextToken && nextToken === ssgToken
-  }
-
-  private getClientIpBehindSSR(ips: string[]): string {
-    let offset = config.xff.ssr_ipaddr_offset
-    while (0 < offset) {
-      const desiredIndex = ips.length - offset
-      if (desiredIndex < 0 || typeof ips[desiredIndex] !== 'string') {
-        debug(
-          `[getClientIpBehindSSR]: offset ${offset} -> ${desiredIndex} is out of bounds for ips: ${ips}. Decreasing offset`
-        )
-        offset -= 1
-        continue
-      }
-      return sanitizeIpAddr(ips[desiredIndex])
-    }
-    return ''
   }
 }

@@ -8,7 +8,6 @@ import { otpStore } from '../providers/keyv.otp.js'
 import { blocklist } from '../providers/keyv.blocklist.js'
 import { BlocklistRepository } from '../repository/blocklist.js'
 import { AclRepository } from '../repository/acl.js'
-import { XFFProvider } from '../lib/xffprovider.js'
 import { VtourRepository } from '../repository/vtour.js'
 import { SyncRepository, PeopleSyncRepository } from '../repository/sync.js'
 import { ContentPagesRepository } from '../repository/contentPages.js'
@@ -71,15 +70,14 @@ import communitiesData, { revComunities } from './stats/communities.js'
 export const logger = pino({ level: config.app.loglevel || 'info' })
 
 // ─── Low-level adapters ───────────────────────────────────────────────────────
-const xff = new XFFProvider()
 
-const repliersListings = new RepliersListings(config, xff)
-const repliersMessages = new RepliersMessages(config, xff)
-const repliersClients = new RepliersClients(config, xff)
-const repliersFavorites = new RepliersFavorites(config, xff)
-const repliersSearches = new RepliersSearches(config, xff)
-const repliersEstimate = new RepliersEstimate(config, xff)
-const repliersAgents = new RepliersAgents(config, xff)
+const repliersListings = new RepliersListings(config)
+const repliersMessages = new RepliersMessages(config)
+const repliersClients = new RepliersClients(config)
+const repliersFavorites = new RepliersFavorites(config)
+const repliersSearches = new RepliersSearches(config)
+const repliersEstimate = new RepliersEstimate(config)
+const repliersAgents = new RepliersAgents(config)
 
 // ─── Repliers aggregate service ───────────────────────────────────────────────
 export const repliersService = new RepliersService(

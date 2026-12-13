@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express'
 import dayjs from 'dayjs'
 import config from '../config.js'
+import { trackCronRequests, recordCronRun } from '../lib/cronRuns.js'
 import { repliersListings, listingAlertsService, adminSettingsService, crmSavedSearchEmailService, crmSavedSearchBatchService, siteSavedSearchDigestService, mlsSubdivisionCurationService } from '../services/instances.js'
 import { elasticsearchListingsService, elasticsearchSeoPagesService } from '../services/instances.js'
 import { syncSeoPages } from '../services/seoPagesSync.js'
@@ -15,15 +16,18 @@ import type { IMarketTimelineEntry } from '../models/CityMarketStats.js'
 import { ClubModel } from '../models/Club.js'
 import { CommunityAliasModel } from '../models/CommunityAlias.js'
 import type { MergeType } from '../models/CommunityAlias.js'
-import { activeCities, activeCounties, slugify } from '../config/activeMarkets.js'
+import { activeCities, activeCounties, mlsPlaceName, slugify } from '../config/activeMarkets.js'
 import { countyIsSelected } from '../lib/countyName.js'
-import { allSubTypes, buildSubTypeFilters } from '../config/subTypes.js'
+import { buildSubTypeFilters } from '../config/subTypes.js'
+import { getNiches } from '../services/niches.js'
 import type { SearchAreaBounds } from '../types/searchArea.js'
 import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
 import { setInRedis, invalidatePattern, getFromRedis, setListingSingleInRedis } from '../lib/listingsRedisCache.js'
 import { refreshListingSitemapEsCache } from '../services/listingSitemapEs.js'
+import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
 import { listingsService, statsService } from '../services/instances.js'
 import { clubMarketStatsScope } from '../lib/clubMarketStatsScope.js'
+import { repliersHeaders } from '../lib/repliersContext.js'
 
 /** Convert an as-listed HOA amount to a monthly equivalent using MLS frequency. */
 function hoaToMonthly(amount: number, frequency?: string | null): number {
@@ -102,7 +106,7 @@ async function fetchCountyNeighborhoodMap(
   county: string,
 ): Promise<Map<string, string[]>> {
   const headers = {
-    'REPLIERS-API-KEY': config.repliers.api_key,
+    ...repliersHeaders(),
     'Content-Type': 'application/json',
   }
   const collected: RepliersLocationEntry[] = []
@@ -135,6 +139,9 @@ async function fetchCountyNeighborhoodMap(
 
 const router = Router()
 
+// Jobs page: log every authorized run.
+router.use(trackCronRequests)
+
 /**
  * Middleware: require CRON_SECRET header to protect this route.
  */
@@ -161,6 +168,33 @@ function requireCronSecret(req: Request, res: Response, next: () => void) {
  *
  * Auth: x-cron-secret: <CRON_SECRET>
  */
+/**
+ * POST /cron/runs — the website's Vercel crons report their runs here.
+ * Body: { job, status: 'ok'|'failed', startedAt, finishedAt?, httpStatus?, error?, trigger? }
+ */
+router.post('/runs', requireCronSecret, async (req: Request, res: Response) => {
+  const b = (req.body ?? {}) as Record<string, unknown>
+  const job = typeof b['job'] === 'string' ? b['job'].trim() : ''
+  const startedAt = new Date(String(b['startedAt'] ?? ''))
+  if (!/^[a-z0-9-]{1,64}$/.test(job) || Number.isNaN(startedAt.getTime())) {
+    res.status(400).json({ error: 'job and startedAt are required' })
+    return
+  }
+  const finishedAt = b['finishedAt'] ? new Date(String(b['finishedAt'])) : undefined
+  await recordCronRun({
+    job,
+    source: 'website',
+    status: b['status'] === 'failed' ? 'failed' : 'ok',
+    httpStatus: typeof b['httpStatus'] === 'number' ? b['httpStatus'] : undefined,
+    trigger: b['trigger'] === 'manual' ? 'manual' : 'schedule',
+    error: typeof b['error'] === 'string' ? b['error'].slice(0, 500) : undefined,
+    startedAt,
+    finishedAt: finishedAt && !Number.isNaN(finishedAt.getTime()) ? finishedAt : undefined,
+    durationMs: finishedAt ? finishedAt.getTime() - startedAt.getTime() : undefined,
+  })
+  res.status(204).end()
+})
+
 router.post('/listings-sync', requireCronSecret, async (req: Request, res: Response) => {
   const startedAt = Date.now()
   const full =
@@ -322,12 +356,25 @@ router.post('/listings-sitemap-es-refresh', requireCronSecret, async (_req, res)
  * instead of fanning out to Repliers.
  */
 router.post('/city-stats-warm', requireCronSecret, async (req: Request, res: Response) => {
-  const { warmCityMarketStats } = await import('../lib/warmCityMarketStats.js')
-  const limit = Number(req.query.limit)
-  const result = await warmCityMarketStats({
-    limit: Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : undefined,
-  })
-  res.json({ ok: true, ...result })
+  if (inFlightCronJobs.has('city-stats-warm')) {
+    return res.status(409).json({ ok: false, error: 'city-stats-warm already running' })
+  }
+  inFlightCronJobs.add('city-stats-warm')
+  // Detached: ~75 cities x 8 Repliers calls runs for minutes, past the
+  // Vercel cron proxy's timeout. Respond now, keep warming.
+  res.status(202).json({ ok: true, started: true, job: 'city-stats-warm' })
+  try {
+    const { warmCityMarketStats } = await import('../lib/warmCityMarketStats.js')
+    const limit = Number(req.query.limit)
+    const result = await warmCityMarketStats({
+      limit: Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : undefined,
+    })
+    console.log(`[city-stats-warm] warmed=${result.warmed} errors=${result.errors} ms=${result.durationMs}`)
+  } catch (err: unknown) {
+    console.error('[city-stats-warm] failed:', err instanceof Error ? err.message : err)
+  } finally {
+    inFlightCronJobs.delete('city-stats-warm')
+  }
 })
 
 /**
@@ -382,6 +429,17 @@ router.post('/club-stats-warm', requireCronSecret, async (req: Request, res: Res
  * Fills the 15-minute club listings cache (and its 6-hour last-good copy) so
  * a page view does not call Repliers. One club at a time.
  */
+/**
+ * POST /cron/auto-search
+ * Refreshes "Homes picked for you" for leads who browsed in the last 48h.
+ * Dry run unless AUTO_SEARCH_LIVE=1.
+ */
+router.post('/auto-search', requireCronSecret, async (_req: Request, res: Response) => {
+  const { refreshRecentAutoSearches } = await import('../services/autoSearch.js')
+  const result = await refreshRecentAutoSearches()
+  res.json({ ok: true, ...result })
+})
+
 router.post('/club-listings-warm', requireCronSecret, async (_req: Request, res: Response) => {
   const { warmClubListings } = await import('../lib/warmClubListings.js')
   const result = await warmClubListings()
@@ -629,7 +687,19 @@ router.post(
       }
     }
 
-    for (const entry of targetCities) {
+    // Admin-edited niche list (built-in defaults + saved changes), enabled only.
+    const niches = (await getNiches()).filter((n) => n.enabled)
+
+    // A city that fails goes to the back of the queue for one more try after a
+    // pause. On 2026-12-13, 27 of 70 cities had no City doc after the nightly
+    // run (failures came in consecutive runs, Boca Raton among them), and a
+    // city without a doc 404s its city page.
+    const queue = targetCities.map((entry) => ({ entry, retry: false }))
+    for (let q = 0; q < queue.length; q++) {
+      const { entry, retry } = queue[q]
+      if (retry && !queue[q - 1]?.retry) {
+        await new Promise((resolve) => setTimeout(resolve, 30_000))
+      }
       const slug = slugify(entry.name)
 
       try {
@@ -640,27 +710,14 @@ router.post(
         // Default type=sale so city totals / zip aggs exclude leases; rental
         // subtypes override via buildSubTypeFilters (type=lease).
         const cityBaseScope: Record<string, unknown> = {
-          city: [entry.name],
+          city: [mlsPlaceName(entry.name)],
           type: [RplType.Sale],
         }
         await applyClubCommunityScope(cityBaseScope)
         // One live count site-wide: Active + Coming Soon only.
         const activeCs = [RplStandardStatus.Active, RplStandardStatus.ComingSoon]
 
-        // 1. Total listing count
-        const countResult = (await repliersListings.search(
-          {
-            ...cityBaseScope,
-            standardStatus: activeCs,
-            boardId: boardIds,
-            listings: false,
-            resultsPerPage: 1,
-          } as unknown as Parameters<typeof repliersListings.search>[0],
-          false,
-        )) as unknown as { count?: number }
-        const totalCount = countResult.count ?? 0
-
-        // 2. Zip codes via aggregates
+        // 1+2. Total count, zip codes and neighborhood counts in one aggregates call
         const zipResult = (await repliersListings.search(
           {
             ...cityBaseScope,
@@ -668,15 +725,17 @@ router.post(
             boardId: boardIds,
             listings: false,
             resultsPerPage: 1,
-            aggregates: 'address.zip',
+            aggregates: 'address.zip,address.neighborhood',
           } as unknown as Parameters<typeof repliersListings.search>[0],
           false,
         )) as unknown as {
+          count?: number
           aggregates?: {
             'address.zip'?: Record<string, number>
-            address?: { zip?: Record<string, number> }
+            address?: { zip?: Record<string, number>; neighborhood?: Record<string, number> }
           }
         }
+        const totalCount = zipResult.count ?? 0
 
         const zipAgg = zipResult.aggregates ?? {}
         const zipData =
@@ -686,15 +745,25 @@ router.post(
         const zipCodes = Object.keys(zipData as Record<string, number>)
           .filter((z) => /^\d{5}$/.test(z))
           .sort()
+        const zipCounts = Object.fromEntries(
+          zipCodes.map((z) => [z, Number((zipData as Record<string, number>)[z]) || 0]),
+        )
+
+        // Active counts per neighborhood, matched by name (case-insensitive).
+        const hoodCounts = new Map(
+          Object.entries(zipAgg.address?.neighborhood ?? {}).map(
+            ([name, count]) => [name.toLowerCase(), Number(count) || 0] as const,
+          ),
+        )
 
         // 3. Neighborhoods from pre-fetched /locations data.
         // Repliers `/locations?type=neighborhood` often omits whole cities
         // (e.g. Parkland — communities never tagged with address.city=Parkland).
         // Fall back to admin-curated MLS subdivision groups for that city.
         const hoodNames =
-          neighborhoodsByCity.get(entry.name.toLowerCase()) ?? []
+          neighborhoodsByCity.get(mlsPlaceName(entry.name).toLowerCase()) ?? []
         let neighborhoods = hoodNames
-          .map((name) => ({ name, activeCount: 0 }))
+          .map((name) => ({ name, activeCount: hoodCounts.get(name.toLowerCase()) ?? 0 }))
           .sort((a, b) => a.name.localeCompare(b.name))
         if (neighborhoods.length === 0) {
           try {
@@ -720,7 +789,7 @@ router.post(
         // 4. Per-subtype counts and median prices
         const subTypeCounts: Record<string, number> = {}
         const subTypeMedianPrices: Record<string, number> = {}
-        for (const subType of allSubTypes) {
+        for (const subType of niches) {
           try {
             const filters = buildSubTypeFilters(subType)
             // buildSubTypeFilters supplies type (sale/lease) + style etc. —
@@ -765,6 +834,7 @@ router.post(
               listingCount: totalCount,
               listingCountUpdatedAt: new Date(),
               zipCodes,
+              zipCounts,
               neighborhoods,
               subTypeCounts,
               subTypeMedianPrices,
@@ -796,9 +866,14 @@ router.post(
         })
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err)
+        if (!retry) {
+          queue.push({ entry, retry: true })
+          continue
+        }
         errors.push(`${entry.name}: ${msg}`)
       }
     }
+    if (errors.length) console.error('[city-page-data-sync] failed cities:', errors)
 
     const totalListings = results.reduce((sum, r) => sum + r.count, 0)
 
@@ -813,6 +888,22 @@ router.post(
     })
   },
 )
+
+/**
+ * POST /cron/sold-listing-index[?months=N]
+ *
+ * Fills the stored sold-homes index behind the sold sitemap: the last 14
+ * days once a day, then N older months (default 4) back to 2016. Also runs
+ * hourly in-process (lib/inProcessCrons.ts); this route is for a manual
+ * kick. Replies 202 and keeps working.
+ */
+router.post('/sold-listing-index', requireCronSecret, (req: Request, res: Response) => {
+  const months = Math.min(240, Math.max(0, parseInt(String(req.query['months'] ?? ''), 10) || 4))
+  res.status(202).json({ ok: true, started: true, job: 'sold-listing-index', months })
+  runSoldListingIndexSync({ months })
+    .then((result) => console.log('[cron] sold-listing-index done', JSON.stringify(result)))
+    .catch((err) => console.error('[cron] sold-listing-index failed', err))
+})
 
 // Long-running syncs run detached: handler replies 202 immediately and the
 // job finishes in-process, so callers (Vercel Cron proxies) never time out.

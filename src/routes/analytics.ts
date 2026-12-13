@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express'
+import { requireAdminApi } from '../middleware/auth.js'
 import { AnalyticsEventModel, type AnalyticsEventType } from '../models/AnalyticsEvent.js'
 
 const router = Router()
@@ -35,7 +36,7 @@ router.post('/track', async (req: Request, res: Response, next: NextFunction) =>
 })
 
 // Admin: dashboard summary — events per day for last N days, plus totals
-router.get('/dashboard', async (req: Request, res: Response, next: NextFunction) => {
+router.get('/dashboard', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const days = Math.min(Number(req.query.days ?? 30), 90)
     const since = new Date()

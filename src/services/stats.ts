@@ -32,6 +32,7 @@ dayjs.extend(utc)
 import config from '../config.js'
 import { readMedPriceSqft, readMonthlyMedPriceSqft } from './statsPriceSqft.js'
 import { ApiError } from '../lib/errors.js'
+import { mlsPlaceName } from '../config/activeMarkets.js'
 
 export interface CountyMetric {
   current: number | null
@@ -142,6 +143,16 @@ function clubStatsCache() {
 }
 
 let _clubMarketStatsCache: ReturnType<typeof clubStatsCache> | null = null
+/**
+ * Cache-key version for a city/county name. Names with a period ("St. Lucie",
+ * "Port St. Lucie") were cached with near-empty stats before mlsPlaceName
+ * fixed the MLS spelling, and the 24h entry plus its lastGood copy kept
+ * serving them. A new key makes those few recompute; others keep their cache.
+ */
+export function placeKeyVersion(name: string): string {
+  return mlsPlaceName(name) !== name ? 'v2:' : ''
+}
+
 function clubMarketStatsCache() {
   return (_clubMarketStatsCache ??= clubStatsCache())
 }
@@ -848,8 +859,8 @@ export default class StatsService {
     const namedGeo = scope.map
       ? { map: scope.map }
       : {
-          ...(scope.area?.length ? { area: scope.area } : {}),
-          ...(scope.city?.length ? { city: scope.city } : {}),
+          ...(scope.area?.length ? { area: scope.area.map(mlsPlaceName) } : {}),
+          ...(scope.city?.length ? { city: scope.city.map(mlsPlaceName) } : {}),
           ...(scope.neighborhood?.length ? { neighborhood: scope.neighborhood } : {}),
           ...(scope.zip?.length ? { zip: scope.zip } : {}),
           ...(scope.locationId?.length ? { locationId: scope.locationId } : {}),
@@ -1205,7 +1216,7 @@ export default class StatsService {
     countySlug: string
   ): Promise<CountyStatsResult | Cached<CountyStatsResult>> {
     return this.marketStatsCached(
-      `county:${countySlug}`,
+      `county:${placeKeyVersion(countyName)}${countySlug}`,
       CITY_COUNTY_STATS_TTL_MS,
       () => this._computeCountyStats(countyName, countySlug),
     )
@@ -1233,7 +1244,7 @@ export default class StatsService {
     citySlug: string
   ): Promise<CountyStatsResult | Cached<CountyStatsResult>> {
     return this.marketStatsCached(
-      `city:${citySlug}`,
+      `city:${placeKeyVersion(cityName)}${citySlug}`,
       CITY_COUNTY_STATS_TTL_MS,
       () => this._computeMarketStats(cityName, citySlug, { city: [cityName] }, 'city'),
     )
