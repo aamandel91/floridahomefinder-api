@@ -671,6 +671,14 @@ export async function findPersonIdByEmail(email: string): Promise<string | null>
   return existing[0]?.id || null
 }
 
+/** The person's SureSend stage by exact email, or undefined (no match / not configured). */
+export async function findPersonStageByEmail(email: string): Promise<string | undefined> {
+  const normalized = email.trim().toLowerCase()
+  if (!normalized || !config.suresend.apiToken) return undefined
+  const existing = await searchByEmail(normalized)
+  return existing[0]?.stage || undefined
+}
+
 export type SureSendActivityProperty = {
   mlsNumber?: string
   address?: string

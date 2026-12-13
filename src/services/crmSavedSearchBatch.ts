@@ -9,6 +9,7 @@
  */
 
 import type { Logger } from 'pino'
+import { alertEmailHistory, alertEmailStats } from './alertEmailLog.js'
 import type { AppConfig } from '../config.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
 import { SavedSearchModel, type ISavedSearch } from '../models/SavedSearch.js'
@@ -400,7 +401,7 @@ export class CrmSavedSearchBatchService {
     Array<{
       searchId: string
       name: string
-      source: 'site_batch'
+      source: 'site_batch' | 'site_digest'
       deliveryStatus: string
       totalMatchCount?: number
       pendingCount: number
@@ -408,23 +409,83 @@ export class CrmSavedSearchBatchService {
       notificationFrequency?: string
       filters?: Record<string, unknown>
       createdAt?: Date
+      pausedReason?: string
+      sendTier?: string
+      emailsSent?: number
+      opens?: number
+      clicks?: number
+      lastOpenedAt?: Date
+      lastClickedAt?: Date
+      recentEmails?: Array<{
+        sentAt: Date
+        subject: string
+        homes: number
+        opens: number
+        clicks: number
+        clickedMlsNumbers: string[]
+      }>
     }>
   > {
+    const email = opts.email?.trim().toLowerCase()
     const query: Record<string, unknown> = {
       source: 'crm_widget',
       deliveryMode: 'site_batch',
     }
-    if (opts.email) query['email'] = opts.email.trim().toLowerCase()
+    if (email) query['email'] = email
     else if (opts.repliersClientId)
       query['repliersClientId'] = opts.repliersClientId
     else return []
 
-    const docs = await SavedSearchModel.find(query)
-      .sort({ createdAt: -1 })
-      .limit(100)
-      .lean()
+    // The lead's own site searches (daily digests) show in the widget too,
+    // with their email history, so the agent sees what alerts the lead gets.
+    const [batchDocs, digestDocs] = await Promise.all([
+      SavedSearchModel.find(query).sort({ createdAt: -1 }).limit(100).lean(),
+      email
+        ? SavedSearchModel.find({ email, deliveryMode: 'site_digest' })
+            .sort({ createdAt: -1 })
+            .limit(50)
+            .lean()
+        : Promise.resolve([]),
+    ])
 
-    return docs.map((d) => ({
+    const digestIds = digestDocs.map((d) => String(d._id))
+    const stats = await alertEmailStats(digestIds).catch(() => new Map())
+    const histories = await Promise.all(
+      digestIds.map((id) => alertEmailHistory(id, 10).catch(() => [])),
+    )
+
+    const digests = digestDocs.map((d, i) => {
+      const st = stats.get(String(d._id))
+      return {
+        searchId: String(d._id),
+        name: d.name,
+        source: 'site_digest' as const,
+        deliveryStatus: d.deliveryStatus,
+        totalMatchCount: d.totalMatchCount,
+        pendingCount: (d.pendingMlsNumbers || []).length,
+        sentCount: (d.sentMlsNumbers || []).length,
+        notificationFrequency: d.sendTier || 'daily',
+        filters: d.filters,
+        createdAt: d.createdAt,
+        ...(d.pausedReason ? { pausedReason: d.pausedReason } : {}),
+        ...(d.sendTier ? { sendTier: d.sendTier } : {}),
+        emailsSent: st?.emailsSent ?? 0,
+        opens: st?.opens ?? 0,
+        clicks: st?.clicks ?? 0,
+        ...(st?.lastOpenedAt ? { lastOpenedAt: st.lastOpenedAt } : {}),
+        ...(st?.lastClickedAt ? { lastClickedAt: st.lastClickedAt } : {}),
+        recentEmails: (histories[i] || []).map((h) => ({
+          sentAt: h.sentAt,
+          subject: h.subject,
+          homes: (h.mlsNumbers || []).length,
+          opens: h.opens,
+          clicks: h.clicks,
+          clickedMlsNumbers: h.clickedMlsNumbers || [],
+        })),
+      }
+    })
+
+    const batches = batchDocs.map((d) => ({
       searchId: String(d._id),
       name: d.name,
       source: 'site_batch' as const,
@@ -436,6 +497,7 @@ export class CrmSavedSearchBatchService {
       filters: d.filters,
       createdAt: d.createdAt,
     }))
+    return [...digests, ...batches]
   }
 
   async deleteForClient(

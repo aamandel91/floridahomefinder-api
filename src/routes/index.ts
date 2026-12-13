@@ -49,6 +49,7 @@ import walkScoresRouter from './walkScores.js'
 import exactSearchRouter from './exactSearch.js'
 import suresendRouter from './suresend.js'
 import emailEngagementRouter from './emailEngagement.js'
+import savedSearchAlertsRouter from './savedSearchAlerts.js'
 import teamRouter from './team.js'
 import aiAssistantRouter from './aiAssistant.js'
 import mcpRouter from './mcp.js'
@@ -117,6 +118,7 @@ router.use('/communities', communitiesRouter)
 router.use('/walk-scores', walkScoresRouter)
 router.use('/suresend', suresendRouter)
 router.use('/email-engagement', emailEngagementRouter)
+router.use('/saved-search-alerts', savedSearchAlertsRouter)
 router.use('/team', teamRouter)
 // MCP (Model Context Protocol) — API-key auth handled inside the router.
 router.use('/mcp', mcpRouter)

@@ -51,6 +51,16 @@ export interface ISavedSearch extends Document {
   lastDigestMlsNumbers: string[]
   /** When the most recent digest email was sent. */
   lastDigestAt?: Date
+  /** Last click on one of this search's emails, or criteria edit by the lead. */
+  lastEngagedAt?: Date
+  /** Send pace picked on the last digest run (daily … quarterly). */
+  sendTier?: string
+  /**
+   * Why emails are held. `lead_stopped` = the lead clicked "Stop this alert"
+   * (deliveryStatus is paused). Otherwise the SureSend stage name that holds
+   * alerts (Under Contract, Closed…); cleared automatically when it changes.
+   */
+  pausedReason?: string
   createdAt: Date
   updatedAt: Date
 }
@@ -91,6 +101,9 @@ const SavedSearchSchema = new Schema<ISavedSearch>(
     sentMlsNumbers: { type: [String], default: [] },
     lastDigestMlsNumbers: { type: [String], default: [] },
     lastDigestAt: { type: Date },
+    lastEngagedAt: { type: Date },
+    sendTier: { type: String },
+    pausedReason: { type: String },
   },
   {
     timestamps: true,

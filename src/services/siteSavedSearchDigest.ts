@@ -34,6 +34,11 @@ import {
   diffCriteria,
 } from './savedSearchUpdate.js'
 import { RplStatus } from '../types/repliers.js'
+import { alertTier, isEmailDue, latestDate, stageHold } from './alertPacing.js'
+import { describeCriteria } from './savedSearchSummary.js'
+import { logAlertEmail } from './alertEmailLog.js'
+import { signEngagementToken } from '../lib/emailEngagementToken.js'
+import { findPersonStageByEmail } from './suresend.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
 
 const GOLD = '#7d6824'
@@ -151,6 +156,10 @@ export type SiteDigestApiShape = {
   excludePolygons?: [number, number][][]
   pendingCount: number
   sentCount: number
+  /** Why alerts are held (lead_stopped, or the CRM stage name). */
+  pausedReason?: string
+  /** Current send pace (daily, weekly, biweekly, monthly, quarterly). */
+  sendTier?: string
   /** Homes in the most recent digest email. */
   newCount: number
   lastAlertedAt?: Date
@@ -384,7 +393,13 @@ export class SiteSavedSearchDigestService {
     })
     if (!doc) return null
     if (patch.name?.trim()) doc.name = patch.name.trim()
-    if (patch.deliveryStatus) doc.deliveryStatus = patch.deliveryStatus
+    if (patch.deliveryStatus) {
+      doc.deliveryStatus = patch.deliveryStatus
+      // Turning a search back on undoes "Stop this alert".
+      if (patch.deliveryStatus === 'active' && doc.pausedReason === 'lead_stopped') {
+        doc.pausedReason = undefined
+      }
+    }
 
     // Criteria edit (Ruuster parity: "saved search updated"). When the
     // normalized criteria actually change, apply them and silently
@@ -420,6 +435,8 @@ export class SiteSavedSearchDigestService {
         doc.sentMlsNumbers = mlsNumbers
         doc.lastAlertedAt = new Date()
         doc.newCount = 0
+        // Editing criteria is engagement: back to the daily pace.
+        doc.lastEngagedAt = new Date()
         await doc.save()
 
         if (doc.email) {
@@ -542,10 +559,23 @@ export class SiteSavedSearchDigestService {
     let emailed = 0
     let skippedEmpty = 0
     let errors = 0
+    // One SureSend stage lookup per recipient per run.
+    const stages = new Map<string, Promise<string | undefined>>()
+    const stageFor = (email: string) => {
+      let p = stages.get(email)
+      if (!p) {
+        p = findPersonStageByEmail(email).catch((err) => {
+          this.logger.warn({ err, data: { email } }, '[SiteDigest] stage lookup failed')
+          return undefined
+        })
+        stages.set(email, p)
+      }
+      return p
+    }
 
     for (const doc of due) {
       try {
-        const result = await this.processOne(doc)
+        const result = await this.processOne(doc, stageFor)
         if (result.sent) emailed += 1
         else skippedEmpty += 1
       } catch (err) {
@@ -565,20 +595,63 @@ export class SiteSavedSearchDigestService {
     }
   }
 
-  private async processOne(doc: ISavedSearch): Promise<{ sent: boolean }> {
+  private async processOne(
+    doc: ISavedSearch,
+    stageFor: (email: string) => Promise<string | undefined> = async () => undefined,
+  ): Promise<{ sent: boolean }> {
     await this.discoverAndEnqueue(doc)
+    const now = new Date()
+    const email = (doc.email || '').toLowerCase()
 
-    const pending = [...(doc.pendingMlsNumbers || [])]
-    if (!pending.length) {
-      doc.lastAlertedAt = new Date()
+    // CRM stage hold: Under Contract / Pending pause, closed or do-not-contact
+    // stages hold too. New matches are absorbed silently, so when the stage
+    // moves back (deal fell through) alerts restart fresh, not with a backlog.
+    const hold = email ? stageHold(await stageFor(email)) : null
+    if (hold) {
+      doc.sentMlsNumbers = [...(doc.sentMlsNumbers || []), ...(doc.pendingMlsNumbers || [])]
+      doc.pendingMlsNumbers = []
+      doc.pausedReason = hold.reason
+      doc.lastAlertedAt = now
       doc.newCount = 0
       await doc.save()
       return { sent: false }
     }
+    if (doc.pausedReason) doc.pausedReason = undefined
 
-    const batch = pending.splice(0, CRM_BATCH_SIZE)
+    // Slow down instead of stopping: pace by time since the lead engaged.
+    const user = await SiteUserModel.findById(doc.userId)
+      .select({ lastActivityAt: 1, lastReturnVisitAt: 1 })
+      .lean()
+    const engagedAt = latestDate(
+      doc.lastEngagedAt,
+      user?.lastActivityAt,
+      user?.lastReturnVisitAt,
+      doc.createdAt,
+    )
+    const pace = alertTier(engagedAt, now)
+    doc.sendTier = pace.tier
+
+    const pending = [...(doc.pendingMlsNumbers || [])]
+    if (!pending.length || !isEmailDue(doc.lastDigestAt, pace.intervalDays, now)) {
+      // Not due yet: matches keep queueing for the next (slower) email.
+      doc.lastAlertedAt = now
+      if (!pending.length) doc.newCount = 0
+      await doc.save()
+      return { sent: false }
+    }
+
+    // Slowed-down emails are a digest of the newest matches since the last
+    // send, so each one is worth opening.
+    const slowed = pace.intervalDays > 1
+    const batch = slowed
+      ? pending.splice(Math.max(0, pending.length - CRM_BATCH_SIZE))
+      : pending.splice(0, CRM_BATCH_SIZE)
+    if (slowed) {
+      // Older queued matches are not emailed later; mark them seen.
+      doc.sentMlsNumbers = [...(doc.sentMlsNumbers || []), ...pending]
+      pending.length = 0
+    }
     const listings = await this.fetchPreviews(batch)
-    const email = (doc.email || '').toLowerCase()
     if (!email) throw new Error('Saved search missing email')
 
     await this.sendDigestEmail({
@@ -586,6 +659,8 @@ export class SiteSavedSearchDigestService {
       userId: String(doc.userId),
       searchId: String(doc._id),
       searchName: doc.name,
+      criteria: describeCriteria(doc.filters || {}),
+      tier: pace.tier,
       listings,
       remainingCount: pending.length,
     })
@@ -716,9 +791,17 @@ export class SiteSavedSearchDigestService {
     userId: string
     searchId: string
     searchName: string
+    criteria: string
+    tier: string
     listings: CrmListingPreview[]
     remainingCount: number
   }): Promise<void> {
+    const { url: editUrl } = await this.magicLink.generate({
+      userId: opts.userId,
+      purpose: 'site_saved_search_digest',
+      destinationPath: `/account/saved-searches/${opts.searchId}?edit=1`,
+      ttlDays: MAGIC_TTL_DAYS,
+    })
     const { url: viewUrl } = await this.magicLink.generate({
       userId: opts.userId,
       purpose: 'site_saved_search_digest',
@@ -729,6 +812,7 @@ export class SiteSavedSearchDigestService {
     const team = backendTenant.brand.teamName
     const baseUrl = backendTenant.brand.siteUrl.replace(/\/$/, '')
     const engagement = { email: opts.email, campaign: `digest:${opts.searchId}` }
+    const stopUrl = stopAlertUrl(baseUrl, opts.email, opts.searchId)
     const n = opts.listings.length
     const subject =
       n === 1
@@ -776,6 +860,12 @@ export class SiteSavedSearchDigestService {
           <div style="font-size:22px;font-weight:700;margin-top:6px;">New matches</div>
         </div>
         <div style="padding:24px;">
+          <p style="margin:0 0 6px;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#777;">Your search</p>
+          <p style="margin:0 0 14px;font-size:15px;line-height:1.5;color:#333;">${escapeHtml(opts.criteria)}</p>
+          <p style="margin:0 0 18px;">
+            <a href="${escapeHtml(editUrl)}" style="display:inline-block;border:1px solid ${GOLD};color:${GOLD};text-decoration:none;font-weight:700;font-size:13px;padding:8px 12px;border-radius:6px;margin:0 8px 6px 0;">Change my criteria</a>
+            <a href="${escapeHtml(stopUrl)}" style="display:inline-block;border:1px solid #bbb;color:#555;text-decoration:none;font-weight:700;font-size:13px;padding:8px 12px;border-radius:6px;margin:0 0 6px;">Stop this alert</a>
+          </p>
           <p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#333;">
             <strong>${n}</strong> new listing${n === 1 ? '' : 's'} match your saved search
             <strong>${escapeHtml(opts.searchName)}</strong>.
@@ -791,22 +881,45 @@ export class SiteSavedSearchDigestService {
     </body></html>`
 
     const text = [
+      `Your search: ${opts.criteria}`,
       `${n} new listing${n === 1 ? '' : 's'} match “${opts.searchName}”.`,
       opts.remainingCount > 0
         ? `${opts.remainingCount} more will be emailed tomorrow.`
         : '',
       `View: ${viewUrl}`,
+      `Change my criteria: ${editUrl}`,
+      `Stop this alert: ${stopUrl}`,
     ]
       .filter(Boolean)
       .join('\n\n')
 
-    await this.sendgrid.send({
+    const result = await this.sendgrid.send({
       to: { email: opts.email },
       fromName: team,
       subject,
       html,
       text,
+      customHeaders: {
+        'List-Unsubscribe': `<${stopUrl}>`,
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+      },
+      customArgs: { savedSearchId: opts.searchId, alertTier: opts.tier },
     })
+    if (result.skipped) return
+    try {
+      await logAlertEmail({
+        searchId: opts.searchId,
+        userId: opts.userId,
+        email: opts.email,
+        subject,
+        mlsNumbers: opts.listings.map((l) => l.mlsNumber),
+        tier: opts.tier,
+        messageId: result.messageId,
+        sentAt: new Date(),
+      })
+    } catch (err) {
+      this.logger.warn({ err, data: { searchId: opts.searchId } }, '[SiteDigest] send log failed')
+    }
   }
 
   private toApiShape(doc: ISavedSearch): SiteDigestApiShape {
@@ -867,6 +980,29 @@ export class SiteSavedSearchDigestService {
       pendingMlsNumbers: [...(doc.pendingMlsNumbers || [])],
       totalMatchCount: doc.totalMatchCount,
       createdAt: doc.createdAt,
+      ...(doc.pausedReason ? { pausedReason: doc.pausedReason } : {}),
+      ...(doc.sendTier ? { sendTier: doc.sendTier } : {}),
     }
   }
+
+  /** "Stop this alert": pause just this search (not a global unsubscribe). */
+  async stopFromEmail(searchId: string, email: string): Promise<ISavedSearch | null> {
+    if (!isMongoObjectId(searchId)) return null
+    return SavedSearchModel.findOneAndUpdate(
+      { _id: searchId, email: email.toLowerCase(), deliveryMode: 'site_digest' },
+      { $set: { deliveryStatus: 'paused', pausedReason: 'lead_stopped' } },
+      { new: true },
+    )
+  }
+}
+
+/** Signed one-click link that pauses one search. Served through the site's /backend rewrite. */
+export function stopAlertUrl(siteUrl: string, email: string, searchId: string): string {
+  const token = signEngagementToken({
+    email,
+    purpose: 'stop',
+    campaign: `digest:${searchId}`,
+    ttlDays: 400,
+  })
+  return `${siteUrl}/backend/saved-search-alerts/stop/${encodeURIComponent(token)}`
 }
