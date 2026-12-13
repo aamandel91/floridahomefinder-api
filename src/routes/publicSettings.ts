@@ -443,14 +443,15 @@ export function validateSiteNavigation(input: unknown): { menus: SiteNavMenu[] }
       const href = typeof it?.href === 'string' ? it.href.trim() : ''
       const heading = it?.heading === true
       if (!itemLabel || itemLabel.length > 60) return { error: `A link in "${label}" needs a label of 1-60 characters` }
-      if (heading) {
+      // Headings may link (e.g. a county name to its hub page) or not.
+      if (heading && !href) {
         items.push({ label: itemLabel, href: '', heading: true })
         continue
       }
       if (!(href.startsWith('/') && !href.startsWith('//')) && !href.startsWith('https://')) {
         return { error: `"${itemLabel}" link must start with / or https://` }
       }
-      items.push({ label: itemLabel, href })
+      items.push(heading ? { label: itemLabel, href, heading: true } : { label: itemLabel, href })
     }
     menus.push({ label, items })
   }

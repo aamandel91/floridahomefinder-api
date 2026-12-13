@@ -182,10 +182,10 @@ describe('site navigation validation', async () => {
   const { validateSiteNavigation } = await import('./publicSettings.js')
   it('accepts menus with links and headings', () => {
     const r = validateSiteNavigation({
-      menus: [{ label: ' Search ', items: [{ label: 'Homes', href: '/search' }, { label: 'By city', href: 'x', heading: true }] }],
+      menus: [{ label: ' Search ', items: [{ label: 'Homes', href: '/search' }, { label: 'By city', href: '', heading: true }, { label: 'Broward', href: '/broward-county', heading: true }] }],
     })
     assert.deepEqual(r, {
-      menus: [{ label: 'Search', items: [{ label: 'Homes', href: '/search' }, { label: 'By city', href: '', heading: true }] }],
+      menus: [{ label: 'Search', items: [{ label: 'Homes', href: '/search' }, { label: 'By city', href: '', heading: true }, { label: 'Broward', href: '/broward-county', heading: true }] }],
     })
   })
   it('refuses unsafe or empty input', () => {
