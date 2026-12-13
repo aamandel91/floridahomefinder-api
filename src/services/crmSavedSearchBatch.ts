@@ -20,6 +20,7 @@ import type SendGridService from './sendgrid.js'
 import type { CrmListingPreview } from './crmSavedSearchEmail.js'
 import { openPixelTag, trackedListingUrl } from './emailEngagement.js'
 import { savedSearchCriteriaKey } from './savedSearchCriteria.js'
+import { mlsCriteriaToParams, type MlsCriteria } from './mlsCriteria.js'
 import {
   RplClass,
   RplSortBy,
@@ -106,6 +107,13 @@ function listingPreview(raw: Record<string, unknown>): CrmListingPreview | null 
 export function filtersToListingsSearchParams(
   filters: Record<string, unknown>,
 ): Partial<RplListingsSearchDto> {
+  // Agent-built MLS criteria define the whole search on their own.
+  if (filters['mls'] && typeof filters['mls'] === 'object') {
+    return {
+      ...mlsCriteriaToParams(filters['mls'] as MlsCriteria),
+      sortBy: RplSortBy.createdOnDesc,
+    } as Partial<RplListingsSearchDto>
+  }
   const listingStatus = String(filters['listingStatus'] || 'active')
   const type =
     listingStatus === 'rent' ? [RplType.Lease] : [RplType.Sale]

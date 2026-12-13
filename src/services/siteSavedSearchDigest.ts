@@ -376,8 +376,11 @@ export class SiteSavedSearchDigestService {
         mapBounds?: IMapBounds
       }
     },
-    /** auto: FHF's auto-search refresh, not the lead; reasons go in the note. */
-    opts: { auto?: boolean; reasons?: string[] } = {},
+    /**
+     * auto: FHF's auto-search refresh, not the lead; reasons go in the note.
+     * agentName: an agent edited it in the SureSend widget, not the lead.
+     */
+    opts: { auto?: boolean; reasons?: string[]; agentName?: string } = {},
   ): Promise<SiteDigestApiShape | null> {
     if (!isMongoObjectId(searchId)) return null
     const doc = await SavedSearchModel.findOne({
@@ -389,11 +392,12 @@ export class SiteSavedSearchDigestService {
     if (!doc) return null
     // A lead who renames or edits their auto-search now owns it: FHF stops
     // updating it. Pausing alone does not count.
-    if (!opts.auto && doc.autoManaged && (patch.name?.trim() || patch.criteria)) {
+    const byLead = !opts.auto && !opts.agentName
+    if (byLead && doc.autoManaged && (patch.name?.trim() || patch.criteria)) {
       doc.autoManaged = false
       await SiteUserModel.updateOne({ _id: userId }, { $set: { autoSearchOptOut: true } })
     }
-    if (!opts.auto && patch.deliveryStatus === 'paused') {
+    if (byLead && patch.deliveryStatus === 'paused') {
       // "Stop this alert" on the auto-search stops it for good; stopping one
       // of their own searches keeps the auto-search paused (SOW Phase 2).
       await SiteUserModel.updateOne(
@@ -457,6 +461,11 @@ export class SiteSavedSearchDigestService {
             if (opts.reasons?.length) {
               activity.note.body += `\n\nWhy:\n${opts.reasons.map((r) => `• ${r}`).join('\n')}`
             }
+          } else if (opts.agentName && activity.note) {
+            activity.note.body = activity.note.body.replace(
+              'The lead changed the criteria of saved search',
+              `${opts.agentName} changed the criteria of saved search`,
+            )
           }
           await trackLeadActivitySafe(activity)
         }

@@ -66,6 +66,10 @@ export interface ISavedSearch extends Document {
   autoUpdatedAt?: Date
   /** Auto-search: past versions, newest last (max 20). */
   autoHistory?: Array<{ at: Date; filters: Record<string, unknown>; reasons: string[] }>
+  /** 'agent' = an agent built it in the SureSend widget (MLS-style criteria). */
+  createdBy?: 'agent'
+  /** Agent who built or last edited it in the widget. */
+  agentName?: string
   createdAt: Date
   updatedAt: Date
 }
@@ -112,6 +116,8 @@ const SavedSearchSchema = new Schema<ISavedSearch>(
     autoPausedReason: { type: String },
     autoUpdatedAt: { type: Date },
     autoHistory: { type: Schema.Types.Mixed },
+    createdBy: { type: String, enum: ['agent'] },
+    agentName: { type: String },
   },
   {
     timestamps: true,

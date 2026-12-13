@@ -55,6 +55,7 @@ import mcpRouter from './mcp.js'
 import seoPagesRouter from './seoPages.js'
 import siteCoBuyersRouter from './siteCoBuyers.js'
 import browseRouter from './browse.js'
+import agentSearchesRouter from './agentSearches.js'
 
 const router = Router()
 
@@ -70,6 +71,7 @@ router.use('/admin/market-reports', requireAdminApi, marketReportsAdminRouter)
 router.use('/admin/market-comparisons', requireAdminApi, marketComparisonsAdminRouter)
 router.use('/listings', listingsRouter)
 router.use('/browse', browseRouter)
+router.use('/agent-searches', agentSearchesRouter)
 router.use('/ai-assistant', aiAssistantRouter)
 router.use('/favorites', favoritesRouter)
 router.use('/searches', searchesRouter)
