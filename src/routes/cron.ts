@@ -687,7 +687,16 @@ router.post(
     // Admin-edited niche list (built-in defaults + saved changes), enabled only.
     const niches = (await getNiches()).filter((n) => n.enabled)
 
-    for (const entry of targetCities) {
+    // A city that fails goes to the back of the queue for one more try after a
+    // pause. On 2026-12-13, 27 of 70 cities had no City doc after the nightly
+    // run (failures came in consecutive runs, Boca Raton among them), and a
+    // city without a doc 404s its city page.
+    const queue = targetCities.map((entry) => ({ entry, retry: false }))
+    for (let q = 0; q < queue.length; q++) {
+      const { entry, retry } = queue[q]
+      if (retry && !queue[q - 1]?.retry) {
+        await new Promise((resolve) => setTimeout(resolve, 30_000))
+      }
       const slug = slugify(entry.name)
 
       try {
@@ -850,9 +859,14 @@ router.post(
         })
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err)
+        if (!retry) {
+          queue.push({ entry, retry: true })
+          continue
+        }
         errors.push(`${entry.name}: ${msg}`)
       }
     }
+    if (errors.length) console.error('[city-page-data-sync] failed cities:', errors)
 
     const totalListings = results.reduce((sum, r) => sum + r.count, 0)
 

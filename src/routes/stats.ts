@@ -10,6 +10,7 @@ import { optionalAuth } from '../middleware/auth.js'
 import { statsService } from '../services/instances.js'
 import { applyClubHeadlineToMarketStats } from '../services/stats.js'
 import { MlsCityModel } from '../models/City.js'
+import { activeCities, slugify } from '../config/activeMarkets.js'
 import { findPublishedClubBySlug } from '../lib/findPublishedClubBySlug.js'
 import { applyClubSupplyVisibility } from '../config/clubMarketFlags.js'
 
@@ -112,12 +113,18 @@ router.get('/city/:citySlug', async (req, res, next) => {
       return res.status(400).json({ message: error.message })
     }
 
-    const city = await MlsCityModel.findOne({
-      slug: value.citySlug,
-      status: 'published',
-    })
-      .select('name slug')
-      .lean()
+    // A city in the active-markets list has stats even before
+    // city-page-data-sync has written its City doc (or after a sync miss).
+    const city =
+      (await MlsCityModel.findOne({
+        slug: value.citySlug,
+        status: 'published',
+      })
+        .select('name slug')
+        .lean()) ??
+      activeCities
+        .map((c) => ({ name: c.name, slug: slugify(c.name) }))
+        .find((c) => c.slug === value.citySlug)
 
     if (!city) {
       return res.status(404).json({ message: 'City not found' })
