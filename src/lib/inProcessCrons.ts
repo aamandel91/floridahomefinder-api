@@ -9,6 +9,7 @@ import { siteSavedSearchDigestService } from '../services/instances.js'
 import { removeExpiredLeadTags } from '../services/leadTags.js'
 import { processDueHomeValueUpdates } from '../services/homeValueSubscription.js'
 import { warmClubListings } from './warmClubListings.js'
+import { trackScheduledJob } from './cronRuns.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
@@ -22,7 +23,7 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
         async () => {
           try {
             logger.info('[cron] lead-tag-sweep starting')
-            const result = await removeExpiredLeadTags(tagSweep.limit)
+            const result = await trackScheduledJob('lead-tag-sweep', () => removeExpiredLeadTags(tagSweep.limit))
             logger.info({ data: result }, '[cron] lead-tag-sweep done')
           } catch (err) {
             logger.error({ err }, '[cron] lead-tag-sweep failed')
@@ -62,7 +63,7 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       async () => {
         try {
           logger.info('[cron] club-listings-warm starting')
-          const result = await warmClubListings()
+          const result = await trackScheduledJob('club-listings-warm', () => warmClubListings())
           logger.info(
             { data: { warmed: result.warmed, errors: result.errors, durationMs: result.durationMs } },
             '[cron] club-listings-warm done',
@@ -83,7 +84,7 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
         async () => {
           try {
             logger.info('[cron] home-value-updates starting')
-            const result = await processDueHomeValueUpdates(homeValue.limit)
+            const result = await trackScheduledJob('home-value-updates', () => processDueHomeValueUpdates(homeValue.limit))
             logger.info({ data: result }, '[cron] home-value-updates done')
           } catch (err) {
             logger.error({ err }, '[cron] home-value-updates failed')
@@ -133,8 +134,8 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
     async () => {
       try {
         logger.info('[cron] saved-search-digest starting')
-        const result = await siteSavedSearchDigestService.processDueDigests(
-          digest.limit,
+        const result = await trackScheduledJob('saved-search-digest', () =>
+          siteSavedSearchDigestService.processDueDigests(digest.limit),
         )
         logger.info({ data: result }, '[cron] saved-search-digest done')
       } catch (err) {

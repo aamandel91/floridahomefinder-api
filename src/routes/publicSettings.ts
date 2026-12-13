@@ -412,5 +412,79 @@ router.put('/custom-link-sections', requireAdminApi, async (req: Request, res: R
   }
 })
 
+// ─── Site navigation (header menus) ──────────────────────────────────────────
+
+const SITE_NAVIGATION_KEY = 'site_navigation'
+
+interface SiteNavItem {
+  label: string
+  href: string
+  heading?: boolean
+}
+interface SiteNavMenu {
+  label: string
+  items: SiteNavItem[]
+}
+
+/** Returns the cleaned menus, or an error message. */
+export function validateSiteNavigation(input: unknown): { menus: SiteNavMenu[] } | { error: string } {
+  const menusIn = (input as { menus?: unknown })?.menus
+  if (!Array.isArray(menusIn) || menusIn.length === 0) return { error: 'menus must be a non-empty list' }
+  if (menusIn.length > 10) return { error: 'At most 10 menus' }
+  const menus: SiteNavMenu[] = []
+  for (const m of menusIn) {
+    const label = typeof m?.label === 'string' ? m.label.trim() : ''
+    if (!label || label.length > 40) return { error: 'Each menu needs a name of 1-40 characters' }
+    const itemsIn = Array.isArray(m?.items) ? m.items : []
+    if (itemsIn.length > 60) return { error: `"${label}" has more than 60 links` }
+    const items: SiteNavItem[] = []
+    for (const it of itemsIn) {
+      const itemLabel = typeof it?.label === 'string' ? it.label.trim() : ''
+      const href = typeof it?.href === 'string' ? it.href.trim() : ''
+      const heading = it?.heading === true
+      if (!itemLabel || itemLabel.length > 60) return { error: `A link in "${label}" needs a label of 1-60 characters` }
+      if (heading) {
+        items.push({ label: itemLabel, href: '', heading: true })
+        continue
+      }
+      if (!(href.startsWith('/') && !href.startsWith('//')) && !href.startsWith('https://')) {
+        return { error: `"${itemLabel}" link must start with / or https://` }
+      }
+      items.push({ label: itemLabel, href })
+    }
+    menus.push({ label, items })
+  }
+  return { menus }
+}
+
+// Public GET — saved header menus, or { menus: null } when the site uses its built-in menus.
+router.get('/site-navigation', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const setting = await adminSettingsService.getSetting(SITE_NAVIGATION_KEY)
+    const menus = Array.isArray((setting?.value as { menus?: unknown })?.menus)
+      ? (setting!.value as { menus: SiteNavMenu[] }).menus
+      : null
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=60').json({ menus })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// Admin PUT — replace the header menus. Body { menus: null } goes back to the built-in menus.
+router.put('/site-navigation', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (req.body?.menus === null) {
+      await adminSettingsService.updateSetting(SITE_NAVIGATION_KEY, { menus: null })
+      return res.json({ menus: null })
+    }
+    const result = validateSiteNavigation(req.body)
+    if ('error' in result) return res.status(400).json({ message: result.error })
+    await adminSettingsService.updateSetting(SITE_NAVIGATION_KEY, result)
+    res.json(result)
+  } catch (err) {
+    next(err)
+  }
+})
+
 export default router
 export { DEFAULT_CTA_SETTINGS, CTA_KEY, DEFAULT_LINK_SETTINGS as DEFAULT_LINK_SETTINGS_EXPORT, LINK_SETTINGS_KEY, CUSTOM_LINK_SECTIONS_KEY }
