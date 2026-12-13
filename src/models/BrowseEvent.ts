@@ -10,12 +10,12 @@ import { defaultSchemaOptions } from './schemaOptions.js'
  * in, their visitorId is added to SiteUser.browseVisitorIds, which is how this
  * history (from before and after sign-up) reaches the lead's profile.
  */
-export type BrowseEventKind = 'listing' | 'area'
+export type BrowseEventKind = 'listing' | 'area' | 'search'
 
 export interface IBrowseEvent extends Document {
   visitorId: string
   kind: BrowseEventKind
-  /** Listing MLS number, or `city|neighborhood|niche` for area pages. */
+  /** MLS number; `city|neighborhood|zip|niche` for area pages; filter key for searches. */
   key: string
   /** YYYY-MM-DD in America/New_York. */
   day: string
@@ -24,18 +24,29 @@ export interface IBrowseEvent extends Document {
   price?: number
   beds?: number
   baths?: number
-  /** 'condo' | 'house' | 'other' */
+  /** 'house' | 'condo' | 'townhouse' | 'villa' | 'other' */
   homeType?: string
   waterfront?: boolean
+  pool?: boolean
+  gated?: boolean
+  golf?: boolean
+  membership?: boolean
+  senior?: boolean
   city?: string
   neighborhood?: string
+  zip?: string
   niche?: string
+  /** Search pages: the filters the lead searched with. */
+  cities?: string[]
+  minPrice?: number
+  maxPrice?: number
+  minBeds?: number
 }
 
 const BrowseEventSchema = new Schema<IBrowseEvent>(
   {
     visitorId: { type: String, required: true },
-    kind: { type: String, enum: ['listing', 'area'], required: true },
+    kind: { type: String, enum: ['listing', 'area', 'search'], required: true },
     key: { type: String, required: true },
     day: { type: String, required: true },
     count: { type: Number, default: 1 },
@@ -45,9 +56,19 @@ const BrowseEventSchema = new Schema<IBrowseEvent>(
     baths: { type: Number },
     homeType: { type: String },
     waterfront: { type: Boolean },
+    pool: { type: Boolean },
+    gated: { type: Boolean },
+    golf: { type: Boolean },
+    membership: { type: Boolean },
+    senior: { type: Boolean },
     city: { type: String },
     neighborhood: { type: String },
+    zip: { type: String },
     niche: { type: String },
+    cities: { type: [String], default: undefined },
+    minPrice: { type: Number },
+    maxPrice: { type: Number },
+    minBeds: { type: Number },
   },
   { collection: 'browse_events', ...defaultSchemaOptions },
 )

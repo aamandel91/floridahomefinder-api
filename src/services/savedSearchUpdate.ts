@@ -22,6 +22,13 @@ const FIELD_LABELS: Record<string, string> = {
   style: 'Styles',
   waterfront: 'Waterfront',
   class: 'Property class',
+  zip: 'Zip',
+  maxBeds: 'Max beds',
+  pool: 'Private pool',
+  gated: 'Gated community',
+  golf: 'Golf community',
+  membership: 'Membership club',
+  senior55: '55+ community',
 }
 
 export type CriteriaChange = {

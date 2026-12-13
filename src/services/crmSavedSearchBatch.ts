@@ -178,6 +178,18 @@ export function filtersToListingsSearchParams(
     params.maxMaintenanceFee = filters['maxMaintenanceFee'] as number
   }
 
+  // MLS yes/no features (auto-search "Homes picked for you"; same raw
+  // fields the site's filter bar and niche pages use).
+  if (typeof filters['zip'] === 'string' && filters['zip']) params.zip = filters['zip']
+  if (filters['pool'] === 'Y') params['raw.PoolPrivateYN'] = 'true'
+  if (filters['senior55'] === 'Y') params['raw.SeniorCommunityYN'] = 'true'
+  if (filters['senior55'] === 'N') params['raw.SeniorCommunityYN'] = 'false'
+  if (filters['membership'] === 'Y') params['raw.CustomProperty_MembershipRequiredYN'] = 'True'
+  if (filters['gated'] === 'Y') params['raw.CommunityFeatures'] = 'contains:Gated'
+  if (filters['golf'] === 'Y') {
+    params.amenities = [...new Set([...(params.amenities || []), 'Golf Course'])]
+  }
+
   return params
 }
 

@@ -29,8 +29,15 @@ export interface ISiteUser extends Document {
   coBuyerIds: mongoose.Types.ObjectId[]
   /** Browser visitor ids seen signed in as this user (auto-search history). */
   browseVisitorIds: string[]
-  /** Set when the lead edits or deletes their auto-search: FHF stops making one. */
+  /** The lead edited, stopped or deleted their auto-search: FHF stops making one. */
   autoSearchOptOut?: boolean
+  /**
+   * The lead stopped or deleted one of their own saved searches: keep the
+   * auto-search paused even when no saved search is left (SOW Phase 2).
+   */
+  autoSearchHeld?: boolean
+  /** The page the lead registered on (latest browse event at sign-up). */
+  autoSearchSeed?: Record<string, unknown>
   createdAt: Date
   updatedAt: Date
 }
@@ -55,6 +62,8 @@ const SiteUserSchema = new Schema<ISiteUser>(
     coBuyerIds: { type: [Schema.Types.ObjectId], ref: 'SiteUser', default: [] },
     browseVisitorIds: { type: [String], default: [] },
     autoSearchOptOut: { type: Boolean },
+    autoSearchHeld: { type: Boolean },
+    autoSearchSeed: { type: Schema.Types.Mixed },
   },
   {
     timestamps: true,

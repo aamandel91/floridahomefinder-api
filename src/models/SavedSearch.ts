@@ -56,6 +56,16 @@ export interface ISavedSearch extends Document {
    * you") and keeps updating it. Turns false for good once the lead edits it.
    */
   autoManaged?: boolean
+  /** Auto-search: why each criterion was picked, for agents. */
+  autoReasons?: string[]
+  /** Auto-search: registration_page | one_listing | activity */
+  autoBasis?: string
+  /** Auto-search: why FHF paused it (e.g. 'saved_search'). Cleared on resume. */
+  autoPausedReason?: string
+  /** Auto-search: last time FHF changed the criteria (max once a day). */
+  autoUpdatedAt?: Date
+  /** Auto-search: past versions, newest last (max 20). */
+  autoHistory?: Array<{ at: Date; filters: Record<string, unknown>; reasons: string[] }>
   createdAt: Date
   updatedAt: Date
 }
@@ -97,6 +107,11 @@ const SavedSearchSchema = new Schema<ISavedSearch>(
     lastDigestMlsNumbers: { type: [String], default: [] },
     lastDigestAt: { type: Date },
     autoManaged: { type: Boolean },
+    autoReasons: { type: [String], default: undefined },
+    autoBasis: { type: String },
+    autoPausedReason: { type: String },
+    autoUpdatedAt: { type: Date },
+    autoHistory: { type: Schema.Types.Mixed },
   },
   {
     timestamps: true,

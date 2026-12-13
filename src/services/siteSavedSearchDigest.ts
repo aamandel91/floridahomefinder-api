@@ -376,8 +376,8 @@ export class SiteSavedSearchDigestService {
         mapBounds?: IMapBounds
       }
     },
-    /** auto: FHF's nightly auto-search refresh, not the lead. */
-    opts: { auto?: boolean } = {},
+    /** auto: FHF's auto-search refresh, not the lead; reasons go in the note. */
+    opts: { auto?: boolean; reasons?: string[] } = {},
   ): Promise<SiteDigestApiShape | null> {
     if (!isMongoObjectId(searchId)) return null
     const doc = await SavedSearchModel.findOne({
@@ -392,6 +392,14 @@ export class SiteSavedSearchDigestService {
     if (!opts.auto && doc.autoManaged && (patch.name?.trim() || patch.criteria)) {
       doc.autoManaged = false
       await SiteUserModel.updateOne({ _id: userId }, { $set: { autoSearchOptOut: true } })
+    }
+    if (!opts.auto && patch.deliveryStatus === 'paused') {
+      // "Stop this alert" on the auto-search stops it for good; stopping one
+      // of their own searches keeps the auto-search paused (SOW Phase 2).
+      await SiteUserModel.updateOne(
+        { _id: userId },
+        { $set: doc.autoManaged ? { autoSearchOptOut: true } : { autoSearchHeld: true } },
+      )
     }
     if (patch.name?.trim()) doc.name = patch.name.trim()
     if (patch.deliveryStatus) doc.deliveryStatus = patch.deliveryStatus
@@ -446,6 +454,9 @@ export class SiteSavedSearchDigestService {
               'The lead changed the criteria of saved search',
               "FHF updated the lead's auto-search from their recent browsing,",
             )
+            if (opts.reasons?.length) {
+              activity.note.body += `\n\nWhy:\n${opts.reasons.map((r) => `• ${r}`).join('\n')}`
+            }
           }
           await trackLeadActivitySafe(activity)
         }
@@ -478,8 +489,12 @@ export class SiteSavedSearchDigestService {
       source: 'site',
     })
     // Deleting the auto-search means "stop": never build another one.
-    if (deleted?.autoManaged) {
-      await SiteUserModel.updateOne({ _id: userId }, { $set: { autoSearchOptOut: true } })
+    // Deleting their own search keeps the auto-search paused (SOW Phase 2).
+    if (deleted) {
+      await SiteUserModel.updateOne(
+        { _id: userId },
+        { $set: deleted.autoManaged ? { autoSearchOptOut: true } : { autoSearchHeld: true } },
+      )
     }
     return Boolean(deleted)
   }
@@ -635,6 +650,21 @@ export class SiteSavedSearchDigestService {
       doc.pendingMlsNumbers = [...(doc.pendingMlsNumbers || []), ...fresh]
     }
     return fresh.length
+  }
+
+  /** New listings matching these filters in the last `days` days (auto-search volume check). */
+  async countNewMatches(filters: Record<string, unknown>, days = 30): Promise<number> {
+    const base = filtersToListingsSearchParams(filters)
+    await applyClubCommunityScope(base as { neighborhood?: string[] })
+    const since = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10)
+    const result = (await this.listings.search({
+      ...base,
+      minListDate: since,
+      pageNum: 1,
+      resultsPerPage: 1,
+      listings: false,
+    } as RplListingsSearchDto)) as { count?: number }
+    return result.count ?? 0
   }
 
   private async snapshotMatches(filters: Record<string, unknown>): Promise<{
