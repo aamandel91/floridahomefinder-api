@@ -33,10 +33,13 @@ const DEFAULT_SINCE = '2016-01-01'
 const DEFAULT_MONTHS_PER_RUN = 4
 /**
  * Stop the backfill when the database passes this size, so a small Atlas
- * plan cannot fill up (a full database also blocks lead writes). Raise it
- * with SOLD_INDEX_DB_CAP_MB on a bigger plan.
+ * plan cannot fill up (a full database also blocks lead writes). The
+ * website's sitemap snapshots live in the same database and grow with this
+ * index (two copies of every sold URL), hence the headroom under the free
+ * plan's 512 MB. The full 10 years needs about 1 GB: on a bigger plan set
+ * SOLD_INDEX_DB_CAP_MB (e.g. 4000).
  */
-const DEFAULT_DB_CAP_MB = 400
+const DEFAULT_DB_CAP_MB = 300
 const WRITE_BATCH = 1000
 
 function isoDay(date: Date): string {
