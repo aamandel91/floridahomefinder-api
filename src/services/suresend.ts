@@ -24,6 +24,8 @@ import {
 import { resolveReferralAgent } from './referralAgents.js'
 import {
   personHasEmail,
+  primaryEmail,
+  readRelationships,
   phonesForUpdate,
   readPersonPhones,
   type PersonPhone,
@@ -672,6 +674,41 @@ export async function findPersonIdByEmail(email: string): Promise<string | null>
   if (!normalized) return null
   const existing = await searchByEmail(normalized)
   return existing[0]?.id || null
+}
+
+let relationshipsLogged = false
+
+/**
+ * The lead's spouse / partner in SureSend (contact relationships), with
+ * emails. Empty when SureSend is not configured, the lead is not found, or
+ * the API returns no relationships. Logs once whether the field came back.
+ */
+export async function findHouseholdContactsByEmail(
+  email: string,
+): Promise<Array<{ email: string; name?: string }>> {
+  const normalized = email.trim().toLowerCase()
+  if (!normalized || !config.suresend.apiToken) return []
+  const hit = (await searchByEmail(normalized))[0]
+  if (!hit) return []
+  const raw = await request<Record<string, unknown>>(`/people/${hit.id}`)
+  const { present, list } = readRelationships(raw)
+  if (!relationshipsLogged) {
+    relationshipsLogged = true
+    console.info(`[SureSend] person record ${present ? 'includes' : 'has no'} relationships field`)
+  }
+  const out: Array<{ email: string; name?: string }> = []
+  for (const rel of list.slice(0, 3)) {
+    let relEmail = rel.emails[0]
+    if (!relEmail && rel.personId) {
+      try {
+        relEmail = primaryEmail(await request<Record<string, unknown>>(`/people/${rel.personId}`))
+      } catch (err) {
+        console.error('[SureSend] Failed to load related person:', err)
+      }
+    }
+    if (relEmail) out.push({ email: relEmail, ...(rel.name ? { name: rel.name } : {}) })
+  }
+  return out
 }
 
 /** The person's SureSend stage by exact email, or undefined (no match / not configured). */

@@ -39,7 +39,7 @@ import { describeCriteria } from './savedSearchSummary.js'
 import { logAlertEmail } from './alertEmailLog.js'
 import { emailEnabled } from './emailSwitches.js'
 import { signEngagementToken } from '../lib/emailEngagementToken.js'
-import { findPersonStageByEmail } from './suresend.js'
+import { findHouseholdContactsByEmail, findPersonStageByEmail } from './suresend.js'
 import { alertCopyRecipients, displayFirstName } from './coBuyers.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
 
@@ -739,9 +739,10 @@ export class SiteSavedSearchDigestService {
   }
 
   /**
-   * Linked co-buyers (spouse, partner) get a copy of the lead's alert, each
-   * with their own "Stop these copies" link. Not for the auto-search, which
-   * follows the lead's own browsing. A failed copy never fails the lead's.
+   * Co-buyers linked on the site, and the lead's spouse / partner in
+   * SureSend, get a copy of the lead's alert, each with their own "Stop these
+   * copies" link. Not for the auto-search, which follows the lead's own
+   * browsing. A failed copy never fails the lead's.
    */
   private async sendCoBuyerCopies(
     doc: ISavedSearch,
@@ -749,14 +750,20 @@ export class SiteSavedSearchDigestService {
     user: { name?: string; coBuyerIds?: unknown[] } | null,
     content: { criteria: string; tier: string; listings: CrmListingPreview[] },
   ): Promise<void> {
-    if (doc.autoManaged || !user?.coBuyerIds?.length) return
+    if (doc.autoManaged) return
     if (!(await emailEnabled('coBuyerAlertCopies'))) return
-    const coBuyers = await SiteUserModel.find({ _id: { $in: user.coBuyerIds } })
-      .select({ email: 1, name: 1 })
-      .lean()
+    const coBuyers = user?.coBuyerIds?.length
+      ? await SiteUserModel.find({ _id: { $in: user.coBuyerIds } })
+          .select({ email: 1, name: 1 })
+          .lean()
+      : []
+    const household = await findHouseholdContactsByEmail(leadEmail).catch((err) => {
+      this.logger.warn({ err, data: { searchId: String(doc._id) } }, '[SiteDigest] SureSend relationships failed')
+      return []
+    })
     const recipients = alertCopyRecipients({
       leadEmail,
-      coBuyers,
+      coBuyers: [...coBuyers, ...household],
       stoppedEmails: doc.copyStoppedEmails,
     })
     for (const r of recipients) {
