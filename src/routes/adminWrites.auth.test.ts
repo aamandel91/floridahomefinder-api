@@ -20,6 +20,7 @@ import contentPagesRouter from './contentPages.js'
 import navigationRouter from './navigation.js'
 import aiContentRouter from './aiContent.js'
 import seoMetaTemplatesRouter from './seoMetaTemplates.js'
+import nichesRouter from './niches.js'
 import ppcFeedsRouter from './ppcFeeds.js'
 import organizationRouter from './organization.js'
 import agentRouter from './agent.js'
@@ -51,6 +52,8 @@ const WRITES: Array<[string, string]> = [
   ['POST', '/ai-content/seo-guide'],
   ['POST', '/seo-meta-templates'],
   ['DELETE', '/seo-meta-templates/city'],
+  ['PUT', '/niches/boat-docks'],
+  ['DELETE', '/niches/boat-docks'],
   ['POST', '/ppc-feeds/entries'],
   ['DELETE', '/ppc-feeds/entries'],
   ['PATCH', '/organization/abc'],
@@ -96,6 +99,7 @@ before(async () => {
   app.use('/navigation', navigationRouter)
   app.use('/ai-content', aiContentRouter)
   app.use('/seo-meta-templates', seoMetaTemplatesRouter)
+  app.use('/niches', nichesRouter)
   app.use('/ppc-feeds', ppcFeedsRouter)
   app.use('/organization', organizationRouter)
   app.use('/agent', agentRouter)
@@ -169,6 +173,32 @@ describe('agent portal routes', () => {
       assert.equal(res.status, 401)
     })
   }
+})
+
+describe('niche validation', () => {
+  const adminToken = () =>
+    jwt.sign({ sub: '1', role: UserRole.Admin }, process.env['JWT_PRIVATE_KEY']!, { algorithm: 'RS256' })
+  const put = (slug: string, body: unknown) =>
+    fetch(`${base}/niches/${slug}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken()}` },
+      body: JSON.stringify(body),
+    })
+
+  it('refuses a filter the listing search would reject', async () => {
+    const res = await put('boat-docks', { label: 'Boat Docks', filterType: 'residential', params: { 'raw.NotAField': 'x' } })
+    assert.equal(res.status, 400)
+  })
+  it('refuses a bad value for a known MLS flag', async () => {
+    const res = await put('seniors', { label: '55+', filterType: 'residential', params: { 'raw.SeniorCommunityYN': 'yes' } })
+    assert.equal(res.status, 400)
+  })
+  it('refuses URL names that clash with ZIP or school pages', async () => {
+    for (const slug of ['33431', 'schools', 'Pool_Homes']) {
+      const res = await put(slug, { label: 'x', filterType: 'residential' })
+      assert.equal(res.status, 400, slug)
+    }
+  })
 })
 
 describe('organization invitation accept', () => {

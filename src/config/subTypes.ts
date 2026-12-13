@@ -1,9 +1,12 @@
 /**
- * Subtype definitions mirrored from frontend/src/configs/defaults/page-generation.ts.
+ * Built-in niche (subtype) definitions, mirrored from frontend/src/configs/defaults/page-generation.ts.
  *
  * The backend can't import from the Next.js source tree, so these are maintained
  * in sync manually. Each entry must exactly match the frontend config so that
  * Repliers filter params produce the same counts on both sides.
+ *
+ * Admins can change or add niches in the admin panel (Niche collection); the
+ * live list is services/niches.ts getNiches(), which starts from these.
  */
 
 export interface SubTypeConfig {
@@ -17,6 +20,12 @@ export interface SubTypeConfig {
   search?: string
   minLotSizeSqft?: number
   lastStatus?: string
+  /**
+   * Extra Repliers query params, sent as-is. Used for exact MLS fields such as
+   * `raw.SeniorCommunityYN: 'true'` or `raw.CommunityFeatures: 'contains:Gated'`.
+   * An array value repeats the param, which Repliers treats as OR.
+   */
+  params?: Record<string, string | string[]>
 }
 
 /**
@@ -52,6 +61,7 @@ export function buildSubTypeFilters(
   if (subType.search) params.search = subType.search
   if (subType.minLotSizeSqft) params.minLotSizeSqft = subType.minLotSizeSqft
   if (subType.lastStatus) params.lastStatus = subType.lastStatus
+  if (subType.params) Object.assign(params, subType.params)
 
   return params
 }
@@ -97,43 +107,47 @@ export const allSubTypes: SubTypeConfig[] = [
     filterType: 'residential',
     waterfront: 'Y',
   },
+  // The MLS fields below were checked against live Repliers data (Dec 2026,
+  // Boca Raton active sale). swimmingPool=Y matched 0 listings: the MLS stores
+  // pool as text, so private pools use the PoolPrivateYN flag.
   {
     slug: 'pool-homes',
     label: 'Pool Homes',
     filterType: 'residential',
-    swimmingPool: ['Y'],
+    params: { 'raw.PoolPrivateYN': 'true' },
   },
   {
     slug: 'new-construction',
     label: 'New Construction',
     filterType: 'residential',
-    search: 'new construction',
+    params: { 'raw.NewConstructionYN': 'true' },
   },
   {
     slug: '55-plus',
-    label: '55+ Communities',
+    label: '55+ Homes',
     filterType: 'residential',
-    search: '55+',
+    params: { 'raw.SeniorCommunityYN': 'true' },
   },
   {
     slug: 'gated-communities',
-    label: 'Gated Communities',
+    label: 'Gated Homes',
     filterType: 'residential',
-    search: 'gated',
+    params: { 'raw.CommunityFeatures': 'contains:Gated' },
   },
   {
     slug: 'no-hoa',
     label: 'No HOA Homes',
     filterType: 'residential',
-    search: 'no hoa',
+    params: { 'raw.AssociationYN': 'false' },
   },
   {
     slug: 'ocean-access',
     label: 'Ocean Access Homes',
     filterType: 'residential',
-    search: 'ocean access',
+    params: { 'raw.WaterfrontFeatures': 'contains:Ocean' },
   },
   {
+    // No reliable MLS field for country-club homes, so this stays a remarks search.
     slug: 'country-club',
     label: 'Country Club Homes',
     filterType: 'residential',
@@ -143,19 +157,21 @@ export const allSubTypes: SubTypeConfig[] = [
     slug: 'one-story',
     label: '1 Story Homes',
     filterType: 'residential',
-    search: '1 story',
+    params: { 'raw.Levels': 'One' },
   },
   {
     slug: 'two-story',
     label: '2 Story Homes',
     filterType: 'residential',
-    search: '2 story',
+    params: { 'raw.Levels': 'Two' },
   },
   {
     slug: 'foreclosures',
     label: 'Foreclosures',
     filterType: 'residential',
-    lastStatus: 'Lc',
+    params: {
+      'raw.SpecialListingConditions': ['contains:RealEstateOwned', 'contains:InForeclosure'],
+    },
   },
   {
     slug: 'one-acre-plus',
@@ -167,19 +183,19 @@ export const allSubTypes: SubTypeConfig[] = [
     slug: 'fha-approved',
     label: 'FHA Approved',
     filterType: 'condo',
-    search: 'fha',
+    params: { 'raw.ListingTerms': 'contains:FHA' },
   },
   {
     slug: 'va-approved',
     label: 'VA Approved',
     filterType: 'residential',
-    search: 'va approved',
+    params: { 'raw.ListingTerms': 'contains:VaLoan' },
   },
   {
     slug: 'pet-friendly-condos',
     label: 'Pet Friendly Condos',
     filterType: 'condo',
-    search: 'pet',
+    params: { 'raw.PetsAllowedYN': 'true' },
   },
   { slug: 'rentals', label: 'Rentals', filterType: 'rental' },
   { slug: 'land', label: 'Lots & Land', filterType: 'land' },

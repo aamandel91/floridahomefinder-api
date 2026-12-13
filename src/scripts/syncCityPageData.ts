@@ -23,7 +23,8 @@ import { XFFProvider } from '../lib/xffprovider.js'
 import RepliersListings from '../services/repliers/listings.js'
 import { MlsCityModel } from '../models/City.js'
 import { activeCities, activeCounties, slugify } from '../config/activeMarkets.js'
-import { allSubTypes, buildSubTypeFilters } from '../config/subTypes.js'
+import { buildSubTypeFilters, type SubTypeConfig } from '../config/subTypes.js'
+import { getNiches } from '../services/niches.js'
 import { RplStandardStatus, RplStatus, RplType } from '../types/repliers.js'
 
 /** Exact city names, comma-separated. "Port St. Lucie,Fort Pierce" syncs those two. */
@@ -98,6 +99,8 @@ async function syncCity(
   boardIds: number[],
   /** Pre-fetched neighborhood map: lowercased city name → neighborhood names */
   neighborhoodsByCity: Map<string, string[]>,
+  /** Enabled niches (built-in + admin-saved) to count. */
+  niches: SubTypeConfig[],
 ) {
   const slug = slugify(entry.name)
 
@@ -156,7 +159,7 @@ async function syncCity(
   const subTypeCounts: Record<string, number> = {}
   const subTypeErrors: string[] = []
 
-  for (const subType of allSubTypes) {
+  for (const subType of niches) {
     try {
       const filters = buildSubTypeFilters(subType)
       // buildSubTypeFilters supplies type (sale/lease) + style — spread last.
@@ -234,10 +237,10 @@ async function main() {
   console.log(`   Boards:   ${boardIds.join(', ')}`)
   console.log(`   Cities:   ${citiesToProcess.length}`)
   if (CITY_FILTERS.length) console.log(`   Filter:   ${CITY_FILTERS.join(', ')}`)
-  console.log(`   Subtypes: ${allSubTypes.length}\n`)
-
   await mongoose.connect(config.db.uri)
   console.log('✅  MongoDB connected\n')
+  const niches = (await getNiches()).filter((n) => n.enabled)
+  console.log(`   Niches: ${niches.length}\n`)
 
   const xff = new XFFProvider()
   const repliersClient = new RepliersListings(config, xff)
@@ -283,6 +286,7 @@ async function main() {
         repliersClient,
         boardIds,
         neighborhoodsByCity,
+        niches,
       )
       const activeSubTypes = Object.keys(result.subTypeCounts).length
       console.log(
