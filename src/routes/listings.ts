@@ -38,6 +38,7 @@ import {
   getInquiryMaxResults,
   isSoldSearchQuery,
 } from '../services/scrubber/soldGate.js'
+import { hidePhotos, loadHiddenPhotos } from '../services/hiddenListingPhotos.js'
 import { AssumableLoanDataService } from '../services/assumableLoanData.js'
 import { coViewRateLimit, requireSiteOrigin } from '../middleware/rateLimit.js'
 import { recordListingBrowse, type ListingSnapshotInput } from '../services/autoSearch.js'
@@ -299,6 +300,8 @@ router.get('/by-slug', optionalAuth, async (req: Request, res: Response, next: N
       })
     }
 
+    await loadHiddenPhotos()
+    if (Array.isArray(listings)) listings.forEach((l: any) => hidePhotos(l))
     const gated = gateSoldPayload({ listings }, req.user)
     res.json(gated)
   } catch (err) {
@@ -1520,6 +1523,9 @@ router.get('/:mlsNumber', optionalAuth, async (req, res, next) => {
     if (guest) {
       const cached = await getListingSingleFromRedis<Record<string, unknown>>(cacheKey)
       if (cached) {
+        // Cached before an admin hid its photos? Apply the current list.
+        await loadHiddenPhotos()
+        hidePhotos(cached)
         res.set(
           'Cache-Control',
           'public, max-age=120, stale-while-revalidate=300'

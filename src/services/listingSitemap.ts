@@ -55,6 +55,7 @@ import {
   type RankedSitemapRow,
 } from './listingSitemapRows.js'
 import { applySellerFlagsToListing, isIdxWithheld } from './scrubber/sellerFlags.js'
+import { isPhotoHidden } from './hiddenListingPhotos.js'
 
 export type { ListingSitemapRow } from './listingSitemapRows.js'
 
@@ -290,7 +291,7 @@ function toRow(listing: Record<string, unknown>): ListingSitemapRow | null {
   if (permissions?.['displayPublic'] === RplYesNo.N) return null
   if (permissions?.['displayInternetEntireListing'] === RplYesNo.N) return null
 
-  const images = Array.isArray(listing['images'])
+  const images = Array.isArray(listing['images']) && !(listing['status'] !== 'A' && isPhotoHidden(mlsNumber))
     ? listing['images'].filter((image): image is string => typeof image === 'string' && image.length > 0).slice(0, 5)
     : []
   const address = (listing['address'] ?? {}) as Record<string, unknown>

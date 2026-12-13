@@ -40,6 +40,7 @@ import { logAlertEmail } from './alertEmailLog.js'
 import { emailEnabled } from './emailSwitches.js'
 import { signEngagementToken } from '../lib/emailEngagementToken.js'
 import { findPersonStageByEmail } from './suresend.js'
+import { alertCopyRecipients, displayFirstName } from './coBuyers.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
 
 const GOLD = '#7d6824'
@@ -675,7 +676,7 @@ export class SiteSavedSearchDigestService {
 
     // Slow down instead of stopping: pace by time since the lead engaged.
     const user = await SiteUserModel.findById(doc.userId)
-      .select({ lastActivityAt: 1, lastReturnVisitAt: 1 })
+      .select({ lastActivityAt: 1, lastReturnVisitAt: 1, name: 1, coBuyerIds: 1 })
       .lean()
     const engagedAt = latestDate(
       doc.lastEngagedAt,
@@ -719,6 +720,11 @@ export class SiteSavedSearchDigestService {
       listings,
       remainingCount: pending.length,
     })
+    await this.sendCoBuyerCopies(doc, email, user, {
+      criteria: describeCriteria(doc.filters || {}),
+      tier: pace.tier,
+      listings,
+    })
 
     doc.pendingMlsNumbers = pending
     doc.sentMlsNumbers = [...(doc.sentMlsNumbers || []), ...batch]
@@ -730,6 +736,46 @@ export class SiteSavedSearchDigestService {
     await doc.save()
 
     return { sent: true }
+  }
+
+  /**
+   * Linked co-buyers (spouse, partner) get a copy of the lead's alert, each
+   * with their own "Stop these copies" link. Not for the auto-search, which
+   * follows the lead's own browsing. A failed copy never fails the lead's.
+   */
+  private async sendCoBuyerCopies(
+    doc: ISavedSearch,
+    leadEmail: string,
+    user: { name?: string; coBuyerIds?: unknown[] } | null,
+    content: { criteria: string; tier: string; listings: CrmListingPreview[] },
+  ): Promise<void> {
+    if (doc.autoManaged || !user?.coBuyerIds?.length) return
+    if (!(await emailEnabled('coBuyerAlertCopies'))) return
+    const coBuyers = await SiteUserModel.find({ _id: { $in: user.coBuyerIds } })
+      .select({ email: 1, name: 1 })
+      .lean()
+    const recipients = alertCopyRecipients({
+      leadEmail,
+      coBuyers,
+      stoppedEmails: doc.copyStoppedEmails,
+    })
+    for (const r of recipients) {
+      try {
+        await this.sendDigestEmail({
+          email: r.email,
+          userId: String(doc.userId),
+          searchId: String(doc._id),
+          searchName: doc.name,
+          criteria: content.criteria,
+          tier: content.tier,
+          listings: content.listings,
+          remainingCount: 0,
+          copyFrom: displayFirstName(user.name),
+        })
+      } catch (err) {
+        this.logger.warn({ err, data: { searchId: String(doc._id) } }, '[SiteDigest] co-buyer copy failed')
+      }
+    }
   }
 
   private async discoverAndEnqueue(doc: ISavedSearch): Promise<number> {
@@ -865,22 +911,33 @@ export class SiteSavedSearchDigestService {
     tier: string
     listings: CrmListingPreview[]
     remainingCount: number
+    /** Set for a co-buyer's copy: the lead's first name. No sign-in links go in a copy. */
+    copyFrom?: string
   }): Promise<void> {
-    const { url: editUrl } = await this.magicLink.generate({
-      userId: opts.userId,
-      purpose: 'site_saved_search_digest',
-      destinationPath: `/account/saved-searches/${opts.searchId}?edit=1`,
-      ttlDays: MAGIC_TTL_DAYS,
-    })
-    const { url: viewUrl } = await this.magicLink.generate({
-      userId: opts.userId,
-      purpose: 'site_saved_search_digest',
-      destinationPath: `/account/saved-searches/${opts.searchId}`,
-      ttlDays: MAGIC_TTL_DAYS,
-    })
-
     const team = backendTenant.brand.teamName
     const baseUrl = backendTenant.brand.siteUrl.replace(/\/$/, '')
+    const copy = opts.copyFrom !== undefined
+    // A copy must not carry the lead's sign-in links.
+    const editUrl = copy
+      ? ''
+      : (
+          await this.magicLink.generate({
+            userId: opts.userId,
+            purpose: 'site_saved_search_digest',
+            destinationPath: `/account/saved-searches/${opts.searchId}?edit=1`,
+            ttlDays: MAGIC_TTL_DAYS,
+          })
+        ).url
+    const viewUrl = copy
+      ? `${baseUrl}/search`
+      : (
+          await this.magicLink.generate({
+            userId: opts.userId,
+            purpose: 'site_saved_search_digest',
+            destinationPath: `/account/saved-searches/${opts.searchId}`,
+            ttlDays: MAGIC_TTL_DAYS,
+          })
+        ).url
     const engagement = { email: opts.email, campaign: `digest:${opts.searchId}` }
     const stopUrl = stopAlertUrl(baseUrl, opts.email, opts.searchId)
     const n = opts.listings.length
@@ -930,20 +987,24 @@ export class SiteSavedSearchDigestService {
           <div style="font-size:22px;font-weight:700;margin-top:6px;">New matches</div>
         </div>
         <div style="padding:24px;">
-          <p style="margin:0 0 6px;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#777;">Your search</p>
+          <p style="margin:0 0 6px;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#777;">${copy ? `${escapeHtml(opts.copyFrom)}’s search` : 'Your search'}</p>
           <p style="margin:0 0 14px;font-size:15px;line-height:1.5;color:#333;">${escapeHtml(opts.criteria)}</p>
           <p style="margin:0 0 18px;">
-            <a href="${escapeHtml(editUrl)}" style="display:inline-block;border:1px solid ${GOLD};color:${GOLD};text-decoration:none;font-weight:700;font-size:13px;padding:8px 12px;border-radius:6px;margin:0 8px 6px 0;">Change my criteria</a>
-            <a href="${escapeHtml(stopUrl)}" style="display:inline-block;border:1px solid #bbb;color:#555;text-decoration:none;font-weight:700;font-size:13px;padding:8px 12px;border-radius:6px;margin:0 0 6px;">Stop this alert</a>
+            ${copy ? '' : `<a href="${escapeHtml(editUrl)}" style="display:inline-block;border:1px solid ${GOLD};color:${GOLD};text-decoration:none;font-weight:700;font-size:13px;padding:8px 12px;border-radius:6px;margin:0 8px 6px 0;">Change my criteria</a>`}
+            <a href="${escapeHtml(stopUrl)}" style="display:inline-block;border:1px solid #bbb;color:#555;text-decoration:none;font-weight:700;font-size:13px;padding:8px 12px;border-radius:6px;margin:0 0 6px;">${copy ? 'Stop these copies' : 'Stop this alert'}</a>
           </p>
           <p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#333;">
-            <strong>${n}</strong> new listing${n === 1 ? '' : 's'} match your saved search
-            <strong>${escapeHtml(opts.searchName)}</strong>.
+            ${
+              copy
+                ? `You’re shopping with ${escapeHtml(opts.copyFrom)}, so you get a copy of their alert. <strong>${n}</strong> new listing${n === 1 ? '' : 's'} match <strong>${escapeHtml(opts.searchName)}</strong>.`
+                : `<strong>${n}</strong> new listing${n === 1 ? '' : 's'} match your saved search
+            <strong>${escapeHtml(opts.searchName)}</strong>.`
+            }
           </p>
           ${cards}
           ${remainingNote}
           <p style="margin:20px 0 0;">
-            <a href="${escapeHtml(viewUrl)}" style="display:inline-block;background:${GOLD};color:#fff;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:8px;">View updates</a>
+            <a href="${escapeHtml(viewUrl)}" style="display:inline-block;background:${GOLD};color:#fff;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:8px;">${copy ? 'Search homes' : 'View updates'}</a>
           </p>
         </div>
       </div>
@@ -951,14 +1012,17 @@ export class SiteSavedSearchDigestService {
     </body></html>`
 
     const text = [
-      `Your search: ${opts.criteria}`,
+      copy
+        ? `You're shopping with ${opts.copyFrom}, so you get a copy of their alert.`
+        : '',
+      `${copy ? `${opts.copyFrom}'s` : 'Your'} search: ${opts.criteria}`,
       `${n} new listing${n === 1 ? '' : 's'} match “${opts.searchName}”.`,
       opts.remainingCount > 0
         ? `${opts.remainingCount} more will be emailed tomorrow.`
         : '',
-      `View: ${viewUrl}`,
-      `Change my criteria: ${editUrl}`,
-      `Stop this alert: ${stopUrl}`,
+      `${copy ? 'Search homes' : 'View'}: ${viewUrl}`,
+      copy ? '' : `Change my criteria: ${editUrl}`,
+      `${copy ? 'Stop these copies' : 'Stop this alert'}: ${stopUrl}`,
     ]
       .filter(Boolean)
       .join('\n\n')
@@ -973,7 +1037,11 @@ export class SiteSavedSearchDigestService {
         'List-Unsubscribe': `<${stopUrl}>`,
         'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
       },
-      customArgs: { savedSearchId: opts.searchId, alertTier: opts.tier },
+      customArgs: {
+        savedSearchId: opts.searchId,
+        alertTier: opts.tier,
+        ...(copy ? { coBuyerCopy: 'true' } : {}),
+      },
     })
     if (result.skipped) return
     try {
@@ -1056,9 +1124,22 @@ export class SiteSavedSearchDigestService {
     }
   }
 
-  /** "Stop this alert": pause just this search (not a global unsubscribe). */
-  async stopFromEmail(searchId: string, email: string): Promise<ISavedSearch | null> {
+  /**
+   * "Stop this alert": pause just this search (not a global unsubscribe).
+   * From a co-buyer's copy, only their copies of this search stop.
+   */
+  async stopFromEmail(
+    searchId: string,
+    email: string,
+  ): Promise<(ISavedSearch & { stoppedCopy?: boolean }) | null> {
     if (!isMongoObjectId(searchId)) return null
+    const lower = email.toLowerCase()
+    const copyDoc = await SavedSearchModel.findOneAndUpdate(
+      { _id: searchId, deliveryMode: 'site_digest', email: { $ne: lower } },
+      { $addToSet: { copyStoppedEmails: lower } },
+      { new: true },
+    )
+    if (copyDoc) return Object.assign(copyDoc, { stoppedCopy: true })
     const doc = await SavedSearchModel.findOneAndUpdate(
       { _id: searchId, email: email.toLowerCase(), deliveryMode: 'site_digest' },
       { $set: { deliveryStatus: 'paused', pausedReason: 'lead_stopped' } },

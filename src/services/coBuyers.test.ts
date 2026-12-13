@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 
 import {
   MAX_NOTE_LENGTH,
+  alertCopyRecipients,
   buildCoBuyerLinkedActivity,
   displayFirstName,
   isInviteToken,
@@ -41,5 +42,22 @@ describe('co-buyer helpers', () => {
     assert.equal(a.email, 'a@x.com')
     assert.deepEqual(a.tags, ['Co-Buyer Linked'])
     assert.match(a.note!.body, /Sam Lee \(s@x\.com\)/)
+  })
+})
+
+describe('alertCopyRecipients', () => {
+  it('skips the lead, blanks, duplicates and stopped emails', () => {
+    const out = alertCopyRecipients({
+      leadEmail: 'Lead@x.com',
+      coBuyers: [
+        { email: 'lead@x.com' },
+        { email: '' },
+        { email: 'Pat@x.com', name: ' Pat ' },
+        { email: 'pat@x.com' },
+        { email: 'gone@x.com' },
+      ],
+      stoppedEmails: ['GONE@x.com'],
+    })
+    assert.deepEqual(out, [{ email: 'pat@x.com', name: 'Pat' }])
   })
 })
