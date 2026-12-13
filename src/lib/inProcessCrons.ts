@@ -8,6 +8,7 @@ import type { AppConfig } from '../config.js'
 import { siteSavedSearchDigestService } from '../services/instances.js'
 import { removeExpiredLeadTags } from '../services/leadTags.js'
 import { processDueHomeValueUpdates } from '../services/homeValueSubscription.js'
+import { processSearchInsights } from '../services/searchInsightJob.js'
 import { warmClubListings } from './warmClubListings.js'
 import { trackScheduledJob } from './cronRuns.js'
 
@@ -15,6 +16,25 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
   const tagSweep = config.cron.leadTagSweep
   const homeValue = config.cron.homeValueUpdates
+  const insights = config.cron.searchInsights
+
+  if (insights.enabled && cron.validate(insights.schedule)) {
+    cron.schedule(
+      insights.schedule,
+      async () => {
+        try {
+          const result = await trackScheduledJob('search-insights', () => processSearchInsights(insights.limit))
+          logger.info({ data: result }, '[cron] search-insights done')
+        } catch (err) {
+          logger.error({ err }, '[cron] search-insights failed')
+        }
+      },
+      { name: 'search-insights', timezone: insights.timezone, noOverlap: true },
+    )
+    logger.info({ data: { schedule: insights.schedule } }, '[cron] search-insights scheduled')
+  } else {
+    logger.info('[cron] search-insights disabled')
+  }
 
   if (tagSweep.enabled) {
     if (cron.validate(tagSweep.schedule)) {
