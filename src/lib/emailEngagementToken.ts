@@ -19,7 +19,7 @@ import config from '../config.js'
  * a click token (and vice versa).
  */
 
-export type EngagementPurpose = 'click' | 'open'
+export type EngagementPurpose = 'click' | 'open' | 'stop'
 
 export interface EngagementTokenPayload {
   email: string

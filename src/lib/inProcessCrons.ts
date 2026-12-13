@@ -8,6 +8,8 @@ import type { AppConfig } from '../config.js'
 import { siteSavedSearchDigestService } from '../services/instances.js'
 import { removeExpiredLeadTags } from '../services/leadTags.js'
 import { processDueHomeValueUpdates } from '../services/homeValueSubscription.js'
+import { processSearchInsights } from '../services/searchInsightJob.js'
+import { processPushAlerts } from '../services/pushAlerts.js'
 import { warmClubListings } from './warmClubListings.js'
 import { trackScheduledJob } from './cronRuns.js'
 import { refreshRecentAutoSearches } from '../services/autoSearch.js'
@@ -16,6 +18,43 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
   const tagSweep = config.cron.leadTagSweep
   const homeValue = config.cron.homeValueUpdates
+  const insights = config.cron.searchInsights
+
+  // Push alerts: every 5 minutes; the job itself sends only 7 AM to 10 PM ET
+  // and only once VAPID keys are set on the service.
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_PUSH_ALERTS_ENABLED'] !== 'false') {
+    cron.schedule(
+      '*/5 * * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('push-alerts', () => processPushAlerts())
+          logger.info({ data: result }, '[cron] push-alerts done')
+        } catch (err) {
+          logger.error({ err }, '[cron] push-alerts failed')
+        }
+      },
+      { name: 'push-alerts', noOverlap: true },
+    )
+    logger.info('[cron] push-alerts scheduled every 5 minutes')
+  }
+
+  if (insights.enabled && cron.validate(insights.schedule)) {
+    cron.schedule(
+      insights.schedule,
+      async () => {
+        try {
+          const result = await trackScheduledJob('search-insights', () => processSearchInsights(insights.limit))
+          logger.info({ data: result }, '[cron] search-insights done')
+        } catch (err) {
+          logger.error({ err }, '[cron] search-insights failed')
+        }
+      },
+      { name: 'search-insights', timezone: insights.timezone, noOverlap: true },
+    )
+    logger.info({ data: { schedule: insights.schedule } }, '[cron] search-insights scheduled')
+  } else {
+    logger.info('[cron] search-insights disabled')
+  }
 
   if (tagSweep.enabled) {
     if (cron.validate(tagSweep.schedule)) {

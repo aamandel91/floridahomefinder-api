@@ -51,6 +51,16 @@ export interface ISavedSearch extends Document {
   lastDigestMlsNumbers: string[]
   /** When the most recent digest email was sent. */
   lastDigestAt?: Date
+  /** Last click on one of this search's emails, or criteria edit by the lead. */
+  lastEngagedAt?: Date
+  /** Send pace picked on the last digest run (daily … quarterly). */
+  sendTier?: string
+  /**
+   * Why emails are held. `lead_stopped` = the lead clicked "Stop this alert"
+   * (deliveryStatus is paused). Otherwise the SureSend stage name that holds
+   * alerts (Under Contract, Closed…); cleared automatically when it changes.
+   */
+  pausedReason?: string
   /**
    * true = FHF built this search from the lead's browsing ("Homes picked for
    * you") and keeps updating it. Turns false for good once the lead edits it.
@@ -110,6 +120,9 @@ const SavedSearchSchema = new Schema<ISavedSearch>(
     sentMlsNumbers: { type: [String], default: [] },
     lastDigestMlsNumbers: { type: [String], default: [] },
     lastDigestAt: { type: Date },
+    lastEngagedAt: { type: Date },
+    sendTier: { type: String },
+    pausedReason: { type: String },
     autoManaged: { type: Boolean },
     autoReasons: { type: [String], default: undefined },
     autoBasis: { type: String },

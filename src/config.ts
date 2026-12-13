@@ -259,6 +259,14 @@ export interface AppConfig {
       /** Max expired tags removed per run. */
       limit: number
     }
+    searchInsights: {
+      /** When true, daily "What they're looking for" SureSend notes run in-process. */
+      enabled: boolean
+      schedule: string
+      timezone: string
+      /** Max buyers processed per run. */
+      limit: number
+    }
     homeValueUpdates: {
       /** When true, biweekly home-value emails run in-process. */
       enabled: boolean
@@ -648,6 +656,20 @@ const config: AppConfig = {
         schedule: process.env['CRON_LEAD_TAG_SWEEP_SCHEDULE'] || '15 3 * * *',
         timezone: process.env['CRON_LEAD_TAG_SWEEP_TZ'] || 'America/New_York',
         limit: Math.min(1000, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 200)),
+      }
+    })(),
+    searchInsights: (() => {
+      const envEnabled = process.env['CRON_SEARCH_INSIGHTS_ENABLED']
+      const enabled =
+        envEnabled === 'true' ||
+        (envEnabled !== 'false' && process.env['NODE_ENV'] === 'production')
+      const rawLimit = Number(process.env['CRON_SEARCH_INSIGHTS_LIMIT'] || 300)
+      return {
+        enabled,
+        // 8:30 AM Eastern daily — covers buyers who viewed homes in the last 24h.
+        schedule: process.env['CRON_SEARCH_INSIGHTS_SCHEDULE'] || '30 8 * * *',
+        timezone: process.env['CRON_SEARCH_INSIGHTS_TZ'] || 'America/New_York',
+        limit: Math.min(1000, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 300)),
       }
     })(),
     homeValueUpdates: (() => {

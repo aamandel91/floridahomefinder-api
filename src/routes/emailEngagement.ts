@@ -8,6 +8,32 @@ import {
 import { trackLeadActivitySafe } from '../services/leadActivity.js'
 import { leadRateLimit } from '../middleware/rateLimit.js'
 import { logger } from '../services/instances.js'
+import { recordAlertEngagement } from '../services/alertEmailLog.js'
+import { SavedSearchModel } from '../models/SavedSearch.js'
+
+/** Per-email open/click counts and the search's engagement clock (alert pacing). */
+async function recordAlertEngagementSafe(input: {
+  kind: 'open' | 'click'
+  email: string
+  campaign?: unknown
+  mlsNumber?: string
+}): Promise<void> {
+  try {
+    const searchId = await recordAlertEngagement({
+      kind: input.kind,
+      email: input.email,
+      campaign: typeof input.campaign === 'string' ? input.campaign : undefined,
+      mlsNumber: input.mlsNumber,
+    })
+    // Only clicks count as engagement for pacing: opens are inflated by
+    // Apple Mail Privacy and link scanners.
+    if (searchId && input.kind === 'click') {
+      await SavedSearchModel.updateOne({ _id: searchId }, { $set: { lastEngagedAt: new Date() } })
+    }
+  } catch (err) {
+    logger.warn({ err }, '[emailEngagement] alert log update failed')
+  }
+}
 
 /**
  * Lead-engagement endpoints for email opens and clicks.
@@ -43,6 +69,11 @@ router.get('/open/:token', async (req: Request, res: Response) => {
     if (!result) return
     if (!result.fresh) return // already recorded for this recipient/campaign/day
     await trackLeadActivitySafe(result.activity)
+    await recordAlertEngagementSafe({
+      kind: 'open',
+      email: result.activity.email,
+      campaign: result.activity.metadata?.['campaign'],
+    })
     logger.info(
       {
         data: {
@@ -74,6 +105,12 @@ router.post('/click', leadRateLimit, async (req: Request, res: Response) => {
   }
 
   await trackLeadActivitySafe(activity)
+  await recordAlertEngagementSafe({
+    kind: 'click',
+    email: activity.email,
+    campaign: activity.metadata?.['campaign'],
+    mlsNumber: activity.property?.mlsNumber,
+  })
   logger.info(
     {
       data: {
