@@ -4,6 +4,7 @@ import { requireSiteOrigin } from '../middleware/rateLimit.js'
 import authRouter from './auth.js'
 import blogsRouter from './blogs.js'
 import adminRouter from './admin.js'
+import adminToolsRouter from './adminTools.js'
 import listingsRouter from './listings.js'
 import favoritesRouter from './favorites.js'
 import searchesRouter from './searches.js'
@@ -60,6 +61,7 @@ router.use('/auth/site-favorites/co-buyers', siteCoBuyersRouter)
 router.use('/auth', authRouter)
 router.use('/blogs', blogsRouter)
 router.use('/admin', requireAdminApi, adminRouter)
+router.use('/admin', requireAdminApi, adminToolsRouter)
 router.use('/admin/home-value', requireAdminApi, homeValueAdminRouter)
 router.use('/admin/cma', requireAdminApi, cmaAdminRouter)
 router.use('/admin/market-reports', requireAdminApi, marketReportsAdminRouter)

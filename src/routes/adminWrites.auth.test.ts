@@ -24,6 +24,9 @@ import ppcFeedsRouter from './ppcFeeds.js'
 import organizationRouter from './organization.js'
 import agentRouter from './agent.js'
 import analyticsRouter from './analytics.js'
+import adminRouter from './admin.js'
+import adminToolsRouter from './adminTools.js'
+import { requireAdminApi } from '../middleware/auth.js'
 
 const WRITES: Array<[string, string]> = [
   ['PATCH', '/public-settings/ctas'],
@@ -57,6 +60,17 @@ const WRITES: Array<[string, string]> = [
   ['DELETE', '/organization/abc/members/a@b.com'],
   ['POST', '/organization/abc/invitations'],
   ['GET', '/analytics/dashboard'],
+  ['PUT', '/public-settings/site-navigation'],
+  ['GET', '/admin/users'],
+  ['POST', '/admin/users'],
+  ['PATCH', '/admin/users/abc'],
+  ['DELETE', '/admin/users/abc'],
+  ['GET', '/admin/jobs'],
+  ['GET', '/admin/jobs/listings-sync/runs'],
+  ['POST', '/admin/jobs/listings-sync/run'],
+  ['GET', '/admin/lead-activity'],
+  ['GET', '/admin/lead-activity/abc'],
+  ['GET', '/admin/reverse-prospecting'],
 ]
 
 /** Need a signed-in agent (or a signed client link): 401 otherwise, never a 500. */
@@ -86,6 +100,8 @@ before(async () => {
   app.use('/organization', organizationRouter)
   app.use('/agent', agentRouter)
   app.use('/analytics', analyticsRouter)
+  app.use('/admin', requireAdminApi, adminRouter)
+  app.use('/admin', requireAdminApi, adminToolsRouter)
   server = createServer(app)
   await new Promise<void>((resolve) => server.listen(0, resolve))
   const addr = server.address()
@@ -159,5 +175,34 @@ describe('organization invitation accept', () => {
   it('POST /organization/invitations/tok/accept → 401 without a token', async () => {
     const res = await fetch(base + '/organization/invitations/tok/accept', { method: 'POST' })
     assert.equal(res.status, 401)
+  })
+})
+
+describe('site navigation validation', async () => {
+  const { validateSiteNavigation } = await import('./publicSettings.js')
+  it('accepts menus with links and headings', () => {
+    const r = validateSiteNavigation({
+      menus: [{ label: ' Search ', items: [{ label: 'Homes', href: '/search' }, { label: 'By city', href: '', heading: true }, { label: 'Broward', href: '/broward-county', heading: true }] }],
+    })
+    assert.deepEqual(r, {
+      menus: [{ label: 'Search', items: [{ label: 'Homes', href: '/search' }, { label: 'By city', href: '', heading: true }, { label: 'Broward', href: '/broward-county', heading: true }] }],
+    })
+  })
+  it('refuses unsafe or empty input', () => {
+    assert.ok('error' in validateSiteNavigation({ menus: [] }))
+    assert.ok('error' in validateSiteNavigation({ menus: [{ label: 'A', items: [{ label: 'x', href: 'javascript:alert(1)' }] }] }))
+    assert.ok('error' in validateSiteNavigation({ menus: [{ label: 'A', items: [{ label: 'x', href: '//evil.com' }] }] }))
+    assert.ok('error' in validateSiteNavigation({ menus: [{ label: '', items: [] }] }))
+  })
+})
+
+describe('admin user input', async () => {
+  const { adminUserInputProblem } = await import('./admin.js')
+  it('needs 12+ character passwords and a known role', () => {
+    assert.equal(adminUserInputProblem({ email: 'a@b.co', password: 'x'.repeat(12), role: 'admin' }), null)
+    assert.ok(adminUserInputProblem({ password: 'short' }))
+    assert.ok(adminUserInputProblem({ role: 'superuser' }))
+    assert.ok(adminUserInputProblem({ email: 'nope' }))
+    assert.equal(adminUserInputProblem({ password: '' }), null)
   })
 })

@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express'
 import dayjs from 'dayjs'
 import config from '../config.js'
+import { trackCronRequests, recordCronRun } from '../lib/cronRuns.js'
 import { repliersListings, listingAlertsService, adminSettingsService, crmSavedSearchEmailService, crmSavedSearchBatchService, siteSavedSearchDigestService, mlsSubdivisionCurationService } from '../services/instances.js'
 import { elasticsearchListingsService, elasticsearchSeoPagesService } from '../services/instances.js'
 import { syncSeoPages } from '../services/seoPagesSync.js'
@@ -134,6 +135,9 @@ async function fetchCountyNeighborhoodMap(
 
 const router = Router()
 
+// Jobs page: log every authorized run.
+router.use(trackCronRequests)
+
 /**
  * Middleware: require CRON_SECRET header to protect this route.
  */
@@ -160,6 +164,33 @@ function requireCronSecret(req: Request, res: Response, next: () => void) {
  *
  * Auth: x-cron-secret: <CRON_SECRET>
  */
+/**
+ * POST /cron/runs — the website's Vercel crons report their runs here.
+ * Body: { job, status: 'ok'|'failed', startedAt, finishedAt?, httpStatus?, error?, trigger? }
+ */
+router.post('/runs', requireCronSecret, async (req: Request, res: Response) => {
+  const b = (req.body ?? {}) as Record<string, unknown>
+  const job = typeof b['job'] === 'string' ? b['job'].trim() : ''
+  const startedAt = new Date(String(b['startedAt'] ?? ''))
+  if (!/^[a-z0-9-]{1,64}$/.test(job) || Number.isNaN(startedAt.getTime())) {
+    res.status(400).json({ error: 'job and startedAt are required' })
+    return
+  }
+  const finishedAt = b['finishedAt'] ? new Date(String(b['finishedAt'])) : undefined
+  await recordCronRun({
+    job,
+    source: 'website',
+    status: b['status'] === 'failed' ? 'failed' : 'ok',
+    httpStatus: typeof b['httpStatus'] === 'number' ? b['httpStatus'] : undefined,
+    trigger: b['trigger'] === 'manual' ? 'manual' : 'schedule',
+    error: typeof b['error'] === 'string' ? b['error'].slice(0, 500) : undefined,
+    startedAt,
+    finishedAt: finishedAt && !Number.isNaN(finishedAt.getTime()) ? finishedAt : undefined,
+    durationMs: finishedAt ? finishedAt.getTime() - startedAt.getTime() : undefined,
+  })
+  res.status(204).end()
+})
+
 router.post('/listings-sync', requireCronSecret, async (req: Request, res: Response) => {
   const startedAt = Date.now()
   const full =
