@@ -1502,6 +1502,7 @@ router.get('/:mlsNumber', optionalAuth, async (req, res, next) => {
           mls: value.mlsNumber,
           boardId: value.boardId,
           fields: value.fields,
+          lean: value.lean,
           locations: value.locations,
           locationsSource: value.locationsSource,
           locationsType: value.locationsType,
