@@ -27,6 +27,7 @@ process.env['SITE_INTERNAL_TOKEN'] = 'site-secret'
 
 test('browser call forwards the Cloudflare client IP on the visitor key', () => {
   const h = headersFor('/api/listings/search', {
+    origin: 'https://www.floridahomefinder.com',
     'cf-connecting-ip': '203.0.113.9',
     'x-forwarded-for': '1.1.1.1, 203.0.113.9, 10.0.0.1',
   })
@@ -40,6 +41,11 @@ test('website server proxy with the SSR token forwards the leftmost XFF entry', 
     'cf-connecting-ip': '44.1.2.3',
   })
   assert.equal(h['x-repliers-forwarded-for'], '198.51.100.7')
+})
+
+test('server-side fetches with no Origin (Vercel functions) are not a visitor', () => {
+  const h = headersFor('/api/listings/search', { 'cf-connecting-ip': '44.203.229.176' })
+  assert.deepEqual(h, { 'REPLIERS-API-KEY': 'jobs-key' })
 })
 
 test('page builds (site token, no SSR token) use the jobs key with no IP', () => {
