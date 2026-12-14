@@ -1234,7 +1234,8 @@ router.post('/search', optionalAuth, async (req, res, next) => {
     }
 
     const tService = Date.now()
-    const result = await listingsService.search(value)
+    // The response is projected to the caller's fields below, so fetch only those.
+    const result = await listingsService.search({ ...value, fieldsOnly: true })
     searchLog('POST', 'service_done', { requestId, serviceMs: Date.now() - tService, totalMs: Date.now() - t0 })
 
     // SEO-08: honor the *caller's* fields list (snapshot before search expands
@@ -1289,7 +1290,8 @@ router.get('/search', optionalAuth, async (req, res, next) => {
     }
 
     const tService = Date.now()
-    const result = await listingsService.search(value)
+    // The response is projected to the caller's fields below, so fetch only those.
+    const result = await listingsService.search({ ...value, fieldsOnly: true })
     searchLog('GET', 'service_done', { requestId, serviceMs: Date.now() - tService, totalMs: Date.now() - t0 })
 
     // Allow browsers and CDN edges to cache unauthenticated map searches.

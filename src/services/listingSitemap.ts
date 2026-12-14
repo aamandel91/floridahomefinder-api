@@ -335,37 +335,26 @@ function toRanked(listing: Record<string, unknown>): RankedSitemapRow | null {
   }
 }
 
-function isRateLimit(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && 'status' in err && (err as { status?: number }).status === 429
-}
-
 async function fetchSegmentPage(
   segment: ListingSitemapSegment,
   pageNum: number,
   listingType: RplType,
   status: StatusParams,
 ): Promise<Record<string, unknown>[]> {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try {
-      const result = await repliersSearch(
-        segment,
-        {
-          listings: true,
-          pageNum,
-          resultsPerPage: REPLIERS_PAGE_SIZE,
-          sortBy: RplSortBy.createdOnAsc,
-          fields: LISTING_FIELDS,
-        },
-        listingType,
-        status,
-      )
-      return Array.isArray(result['listings']) ? (result['listings'] as Record<string, unknown>[]) : []
-    } catch (err) {
-      if (!isRateLimit(err) || attempt === 4) throw err
-      await new Promise((resolve) => setTimeout(resolve, 1000 * 2 ** attempt))
-    }
-  }
-  return []
+  // No retry on 429: Repliers counts every resend against the limit.
+  const result = await repliersSearch(
+    segment,
+    {
+      listings: true,
+      pageNum,
+      resultsPerPage: REPLIERS_PAGE_SIZE,
+      sortBy: RplSortBy.createdOnAsc,
+      fields: LISTING_FIELDS,
+    },
+    listingType,
+    status,
+  )
+  return Array.isArray(result['listings']) ? (result['listings'] as Record<string, unknown>[]) : []
 }
 
 /**

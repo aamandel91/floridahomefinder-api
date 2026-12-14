@@ -201,7 +201,7 @@ export default class ListingsService {
     private config: AppConfig
   ) {}
 
-  private ensureRequiredFields(params: { fields?: string }, lean = false) {
+  private ensureRequiredFields(params: { fields?: string }, lean = false, fieldsOnly = false) {
     let { fields = '' } = params
     // Item 44 — never pass bare `raw` (or confidential raw.*) upstream.
     fields = sanitizeRepliersFieldsParam(fields) ?? ''
@@ -209,7 +209,9 @@ export default class ListingsService {
     // Fields the scrubber reads. Lean (search-bar typeahead) stops here so
     // Repliers does not send photos, history and details nobody shows.
     fieldsArr.push('status', 'lastStatus', 'permissions', 'address', 'duplicates', 'boardId', 'mlsNumber', 'map', 'class', 'type', 'listPrice', 'soldPrice', 'soldDate')
-    if (!lean) {
+    // fieldsOnly: the caller's own field list is all it will receive, so do
+    // not ask Repliers for photos, history and details it would drop.
+    if (!lean && !(fieldsOnly && fields.trim())) {
       fieldsArr.push('images', 'imagesScore', 'photoCount', 'details', 'listDate', 'timestamps', 'history', 'office')
     }
     // Item 45 — seller-controlled RESO flags (Delayed Marketing / internet opt-out / AVM).
@@ -262,8 +264,10 @@ export default class ListingsService {
   @scrubbed('listings')
   async search(params: RplListingsSearchDto) {
     const t0 = Date.now()
-    const { app_state: _state, lean, ...rplParams } = params
+    const { app_state: _state, lean, fieldsOnly, ...rplParams } = params
     rplParams.displayInternetEntireListing = RplYesNo.Y
+    const trimToCallerFields =
+      fieldsOnly === true && Boolean(sanitizeRepliersFieldsParam(rplParams.fields ?? '')?.trim())
 
     // ── Club-communities-only tenant scope ────────────────────────────────────
     // For the `countryclub` tenant (`siteScope.listingFilter ===
@@ -280,7 +284,7 @@ export default class ListingsService {
     if (!hasNonMapGeoConstraint(rplParams)) {
       ;(rplParams as any).map = clampMapToSouthFl(rplParams.map as any)
     }
-    this.ensureRequiredFields(rplParams, lean === true)
+    this.ensureRequiredFields(rplParams, lean === true, trimToCallerFields)
     // Full baths, not total. Rewrite before the cache key so a stored
     // minBaths=3 response (which included 2 full + 1 half) is not reused.
     const fullBathParams = rewriteZeroResultRawFilters(
@@ -298,7 +302,12 @@ export default class ListingsService {
     // but `fields` variance doesn't fragment the cache unnecessarily.
     const { fields: _cacheFields, displayInternetEntireListing: _diel, ...cacheParams } = rplParams as any
     // Lean results lack photos/history, so they never share a full result's key.
-    const cacheKey = JSON.stringify(lean === true ? { ...cacheParams, lean: true } : cacheParams)
+    // A caller-trimmed result holds only its own fields, so its key includes them.
+    const cacheKey = JSON.stringify(
+      trimToCallerFields
+        ? { ...cacheParams, fields: _cacheFields }
+        : lean === true ? { ...cacheParams, lean: true } : cacheParams,
+    )
 
     // ── 1a. Redis L1 cache (sub-ms lookup, 1-hour TTL) ────────────────────────
     const tRedis = Date.now()

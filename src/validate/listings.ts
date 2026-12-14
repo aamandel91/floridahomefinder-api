@@ -146,6 +146,8 @@ export interface RplListingsSearchDto {
   searchFields?: string
   /** Site search-bar typeahead: fetch only the fields the scrubber needs. Not sent to Repliers. */
   lean?: boolean
+  /** Set by the /listings/search routes: fetch only the caller's `fields` (plus scrubber fields). Not a query param. */
+  fieldsOnly?: boolean
   sortBy?: RplSortBy
   sqft?: string[]
   statistics?: string
