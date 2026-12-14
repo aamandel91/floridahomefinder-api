@@ -18,19 +18,6 @@ export interface ApiBody extends Record<string, unknown> {}
 const MAX_QUEUE_DEPTH = parseInt(process.env['REPLIERS_MAX_QUEUE_DEPTH'] || '48')
 const MAX_QUEUE_WAIT_MS = parseInt(process.env['REPLIERS_MAX_QUEUE_WAIT_MS'] || '8000')
 const QUEUE_POLL_MS = 100
-/** Bounded wait when Repliers returns 429 with Retry-After (idempotent GET only). */
-const MAX_429_RETRY_MS = 5000
-
-function retryAfterMs(header: string | string[] | undefined): number {
-  if (header == null) return 0
-  const raw = Array.isArray(header) ? header[0] : header
-  if (!raw) return 0
-  const asSec = Number.parseInt(String(raw).trim(), 10)
-  if (Number.isFinite(asSec) && asSec > 0) return asSec * 1000
-  const asDate = Date.parse(String(raw))
-  if (Number.isFinite(asDate)) return Math.max(0, asDate - Date.now())
-  return 0
-}
 
 export default class RepliersBase {
   private throttledRequest
@@ -142,7 +129,7 @@ export default class RepliersBase {
     const fullUrl = `${this.config.repliers.base_url}${url}`
     const tEnqueue = Date.now()
 
-    const dispatch = async (attempt: number): Promise<Response> => {
+    const dispatch = async (): Promise<Response> => {
       try {
         const axiosResponse = await this.throttledRequest(options)
         const totalMs = Date.now() - tEnqueue
@@ -150,23 +137,6 @@ export default class RepliersBase {
         return axiosResponse.data
       } catch (e: any) {
         const status = e.response?.status
-        if (
-          attempt === 0 &&
-          method === 'GET' &&
-          status === 429
-        ) {
-          const waitMs = Math.min(retryAfterMs(e.response?.headers?.['retry-after']), MAX_429_RETRY_MS)
-          if (waitMs > 0) {
-            console.warn(
-              '[repliers:http] 429 on %s %s — retrying once after %dms',
-              method,
-              url,
-              waitMs,
-            )
-            await new Promise<void>((resolve) => setTimeout(resolve, waitMs))
-            return dispatch(1)
-          }
-        }
         const totalMs = Date.now() - tEnqueue
         const body = e.response?.data
         const bodyText = body == null ? null : typeof body === 'string' ? body : JSON.stringify(body)
@@ -180,7 +150,6 @@ export default class RepliersBase {
           body: bodyText ? bodyText.slice(0, 400) : null,
           totalMs,
           queueDepth: this.queueDepth,
-          attempt,
         }))
         debug(e.response)
         throw new ApiError('Repliers API error', status, e.response?.data)
@@ -188,7 +157,7 @@ export default class RepliersBase {
     }
 
     try {
-      return await dispatch(0)
+      return await dispatch()
     } finally {
       this.queueDepth--
     }
