@@ -17,6 +17,7 @@ import { refreshRecentAutoSearches } from '../services/autoSearch.js'
 import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
 import { sendAdminStatsReport, type ReportKind } from '../services/adminStatsReport.js'
 import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
+import { syncTeamFromSureSend } from '../services/teamSureSendSync.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
@@ -180,6 +181,21 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'sold-listing-index', noOverlap: true },
     )
     logger.info('[cron] sold-listing-index scheduled hourly at :50')
+
+    // /team roster follows the SureSend user list.
+    cron.schedule(
+      '35 * * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('team-suresend-sync', () => syncTeamFromSureSend())
+          logger.info({ data: { users: result.users, changes: result.changes.length } }, '[cron] team-suresend-sync done')
+        } catch (err) {
+          logger.error({ err }, '[cron] team-suresend-sync failed')
+        }
+      },
+      { name: 'team-suresend-sync', noOverlap: true },
+    )
+    logger.info('[cron] team-suresend-sync scheduled hourly at :35')
 
     // Neighborhood pages: new MLS spellings become suggestions, stats refresh.
     cron.schedule(

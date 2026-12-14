@@ -8,6 +8,7 @@ import {
   teamSlugSchema,
   updateTeamMemberSchema,
 } from '../validate/team.js'
+import { syncTeamFromSureSend } from '../services/teamSureSendSync.js'
 
 const router = Router()
 
@@ -97,6 +98,15 @@ router.get('/slug/:slug', async (req: Request, res: Response, next: NextFunction
     const member = await TeamMemberModel.findOne({ slug: value.slug })
     if (!member) throw new ApiError('Team member not found', 404)
     res.json(formatTeamMember(member))
+  } catch (err) {
+    next(err)
+  }
+})
+
+/** Admin: pull the roster from SureSend now. { dryRun: true } lists changes only. */
+router.post('/sync-suresend', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await syncTeamFromSureSend({ dryRun: req.body?.dryRun === true }))
   } catch (err) {
     next(err)
   }
