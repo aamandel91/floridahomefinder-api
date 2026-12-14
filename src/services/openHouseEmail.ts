@@ -28,6 +28,8 @@ import { stageHold } from './alertPacing.js'
 import config from '../config.js'
 import { doNotContactPondIds, findPersonStageAndPondByEmail } from './suresend.js'
 import { listingsService, logger, sendgridService } from './instances.js'
+import { unsubscribeAllUrl } from './emailUnsubscribe.js'
+import { agentForRecipient } from './emailAgent.js'
 import { buildOpenHouseEmail, type Home } from './openHouseEmailTemplate.js'
 import {
   pickHomes,
@@ -204,15 +206,17 @@ export async function processOpenHouseEmails(opts: { dryRun?: boolean; onlyEmail
         continue
       }
       const stopUrl = openHousesStopUrl(user.email)
-      const email = buildOpenHouseEmail({ firstName: user.name?.split(' ')[0], stopUrl, ...picked })
+      const agent = await agentForRecipient(user.email)
+      const email = buildOpenHouseEmail({ firstName: user.name?.split(' ')[0], stopUrl, ...picked, agent, unsubscribeAll: unsubscribeAllUrl(user.email) })
       const sent = await sendgridService.send({
         to: { email: user.email, name: user.name },
-        fromName: backendTenant.brand.teamName,
+        fromName: agent.name,
+        marketing: true,
         ...email,
         customHeaders: { 'List-Unsubscribe': `<${stopUrl}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
         customArgs: { alertType: OPEN_HOUSES_CAMPAIGN },
       })
-      if (sent.skipped) skip('sendgrid_disabled')
+      if (sent.skipped) skip(sent.skipped === 'opted-out' ? 'opted_out' : 'sendgrid_disabled')
       else result.sent++
     } catch (err) {
       // A failed CRM check skips the buyer rather than risk emailing a do-not-contact lead.

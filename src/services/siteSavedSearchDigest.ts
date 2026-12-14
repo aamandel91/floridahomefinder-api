@@ -45,6 +45,8 @@ import { alertCopyRecipients, displayFirstName } from './coBuyers.js'
 import { extraCopyRecipients, type CopyRole } from './alertCopies.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
 import { siteAlertFrequency } from './siteAlertFrequency.js'
+import { unsubscribeAllUrl } from './emailUnsubscribe.js'
+import { agentForRecipient } from './emailAgent.js'
 import { brandEmail, button, esc, GOLD, GOLD_TEXT, homeCard, paragraph, SANS } from './emailLayout.js'
 
 const MAGIC_TTL_DAYS = 30
@@ -1053,7 +1055,6 @@ export class SiteSavedSearchDigestService {
     /** First email of a new search: today's matches, not "new" listings. */
     first?: boolean
   }): Promise<void> {
-    const team = backendTenant.brand.teamName
     const baseUrl = backendTenant.brand.siteUrl.replace(/\/$/, '')
     const copy = opts.copyFrom !== undefined
     // A copy must not carry the lead's sign-in links.
@@ -1135,8 +1136,11 @@ export class SiteSavedSearchDigestService {
         : '',
       button(copy ? 'Search homes' : 'See all my updates', viewUrl),
     ].join('')
+    const agent = await agentForRecipient(opts.email)
     const html = brandEmail({
       headline,
+      agent,
+      unsubscribeAll: unsubscribeAllUrl(opts.email),
       body: body + openPixelTag(baseUrl, engagement),
       why: copy
         ? `You get these copies because ${opts.copyFrom} added you to their home search on ${backendTenant.brand.domainDisplay}.`
@@ -1162,7 +1166,8 @@ export class SiteSavedSearchDigestService {
 
     const result = await this.sendgrid.send({
       to: { email: opts.email },
-      fromName: team,
+      fromName: agent.name,
+      marketing: true,
       subject,
       html,
       text,

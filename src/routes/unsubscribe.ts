@@ -4,6 +4,7 @@ import config from '../config.js'
 import { verifyUnsubscribeToken, generateUnsubscribeToken } from '../lib/unsubscribeToken.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
 import { tagUnsubscribed } from '../services/alertTags.js'
+import { SiteUserModel } from '../models/SiteUser.js'
 import { noteEmail } from '../services/emailLayout.js'
 
 const router = Router()
@@ -36,6 +37,8 @@ async function handleUnsubscribe(
 
   try {
     void tagUnsubscribed(email)
+    // Stops FHF's own emails too, not just the Repliers client record.
+    await SiteUserModel.updateOne({ email: email.toLowerCase() }, { $set: { emailOptOut: true } })
     const result = await repliersService.clients.filter({ email, condition: 'EXACT' })
     const client = result.clients.at(0)
     if (!client) {

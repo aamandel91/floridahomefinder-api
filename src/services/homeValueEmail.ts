@@ -8,6 +8,8 @@ import type { CmaComparable } from './cma.js'
 import { sendgridService } from './instances.js'
 import { openPixelTag } from './emailEngagement.js'
 import { logEmailSend, sendCampaign } from './emailSendLog.js'
+import { unsubscribeAllUrl } from './emailUnsubscribe.js'
+import { agentForRecipient, type EmailAgent } from './emailAgent.js'
 import { BLACK, brandEmail, button, esc, GOLD_TEXT, homeCard, LINE, paragraph, SANS, sectionTitle, SERIF } from './emailLayout.js'
 
 export interface HomeValueEmailComp {
@@ -38,6 +40,8 @@ export interface HomeValueEmailPayload {
   isUpdate?: boolean
   /** Subscription id: logs the send and adds an open pixel (admin Emails page). */
   subscriptionId?: string
+  /** Footer and From name; sendHomeValueEmail looks it up when missing. */
+  agent?: EmailAgent
 }
 
 function money(n: number | undefined | null): string {
@@ -162,6 +166,8 @@ export function buildHomeValueEmailHtml(payload: HomeValueEmailPayload): {
       : '',
   ].join('')
   const html = brandEmail({
+    agent: payload.agent,
+    unsubscribeAll: payload.isUpdate ? unsubscribeAllUrl(payload.toEmail) : undefined,
     headline: payload.isUpdate ? 'Your updated home value' : 'Your home value estimate',
     body,
     why: 'This estimate is informational and not an appraisal.',
@@ -203,10 +209,13 @@ export function buildHomeValueEmailHtml(payload: HomeValueEmailPayload): {
 export async function sendHomeValueEmail(
   payload: HomeValueEmailPayload,
 ): Promise<{ messageId: string | null; skipped?: string }> {
-  const { subject, html, text } = buildHomeValueEmailHtml(payload)
+  const agent = payload.agent || (await agentForRecipient(payload.toEmail))
+  const { subject, html, text } = buildHomeValueEmailHtml({ ...payload, agent })
   const result = await sendgridService.send({
     to: { email: payload.toEmail, name: payload.toName },
-    fromName: backendTenant.brand.teamName,
+    fromName: agent.name,
+    // The first report was asked for; the every-14-days updates are marketing.
+    marketing: payload.isUpdate === true,
     subject,
     html,
     text,

@@ -5,6 +5,7 @@ import type { AppConfig } from '../config.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
 import { signInEmailLinks } from './emailSignInLinks.js'
 import { brandEmail, paragraph, SANS } from './emailLayout.js'
+import { SiteUserModel } from '../models/SiteUser.js'
 
 export interface SendGridSendOpts {
   to: { email: string; name?: string }
@@ -34,11 +35,13 @@ export interface SendGridSendOpts {
    * and auth emails.
    */
   signInLinks?: boolean
+  /** Marketing email (alerts, open houses, home value): skipped for anyone who unsubscribed from all. */
+  marketing?: boolean
 }
 
 export interface SendGridSendResult {
   messageId: string | null
-  skipped?: 'sendgrid-disabled'
+  skipped?: 'sendgrid-disabled' | 'opted-out'
 }
 
 const ASSIGNMENT_HEADER = 'X-Mandel-Assignment-ID'
@@ -104,6 +107,11 @@ export default class SendGridService {
         '[SendGridService.send]: SENDGRID_API_KEY unset; skipping send.'
       )
       return { messageId: null, skipped: 'sendgrid-disabled' }
+    }
+
+    if (opts.marketing) {
+      const optedOut = await SiteUserModel.exists({ email: opts.to.email.toLowerCase(), emailOptOut: true }).catch(() => null)
+      if (optedOut) return { messageId: null, skipped: 'opted-out' }
     }
 
     if (opts.signInLinks !== false && !opts.templateId) {

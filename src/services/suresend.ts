@@ -721,17 +721,26 @@ export async function findHouseholdContactsByEmail(
  * Email and name of the SureSend user assigned to the person with this exact
  * email, or null (no match, no agent, agent has no email, not configured).
  */
+let usersCache: { at: number; users: SureSendUser[] } | null = null
+
+/**
+ * Email, name and phone of the SureSend user assigned to the person with this
+ * exact email, or null (no match, no agent, agent has no email, not configured).
+ */
 export async function findAssignedAgentByEmail(
   email: string,
-): Promise<{ email: string; name?: string } | null> {
+): Promise<{ email: string; name?: string; phone?: string } | null> {
   const normalized = email.trim().toLowerCase()
   if (!normalized || !config.suresend.apiToken) return null
   const userId = (await searchByEmail(normalized))[0]?.assignedUserId
   if (!userId) return null
-  const user = (await listUsers()).find((u) => u.id === String(userId))
+  if (!usersCache || Date.now() - usersCache.at > 10 * 60_000) {
+    usersCache = { at: Date.now(), users: await listUsers() }
+  }
+  const user = usersCache.users.find((u) => u.id === String(userId))
   if (!user?.email) return null
   const name = `${user.firstName} ${user.lastName}`.trim()
-  return { email: user.email, ...(name ? { name } : {}) }
+  return { email: user.email, ...(name ? { name } : {}), ...(user.phone ? { phone: user.phone } : {}) }
 }
 
 /** The person's SureSend stage by exact email, or undefined (no match / not configured). */

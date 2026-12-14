@@ -43,6 +43,8 @@ export interface BackendTenantContact {
   notificationsEmail: string
   inboundReplyDomain: string
   fallbackAgentEmail: string
+  /** Postal address in every marketing email footer (CAN-SPAM). */
+  postalAddress?: string
 }
 
 export interface BackendTenantRepliers {

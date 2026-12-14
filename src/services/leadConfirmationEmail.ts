@@ -3,6 +3,7 @@ import { formatLeadConfirmationSummary } from './leadConfirmationEmailCopy.js'
 import { sendgridService } from './instances.js'
 import type { SureSendLeadInput } from './suresend.js'
 import { emailEnabled } from './emailSwitches.js'
+import { agentForRecipient } from './emailAgent.js'
 import { esc, GOLD, GOLD_TEXT, noteEmail, siteUrl } from './emailLayout.js'
 
 const SITE_PHONE = '(954) 280-5673'
@@ -68,7 +69,9 @@ export async function sendLeadConfirmationEmail(
   ].join('\n')
 
   const site = siteUrl()
+  const agent = await agentForRecipient(input.email)
   const html = noteEmail({
+    agent,
     headline: headlineFor(input),
     paragraphs: [
       `${esc(hi)} thank you for reaching out.`,
@@ -85,7 +88,7 @@ export async function sendLeadConfirmationEmail(
 
   await sendgridService.send({
     to: { email: input.email, name: input.name },
-    fromName: team,
+    fromName: agent.name,
     subject: subjectFor(input),
     html,
     text,

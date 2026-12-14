@@ -17,6 +17,8 @@ import { RplStatus } from '../types/repliers.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
 import { signEngagementToken } from '../lib/emailEngagementToken.js'
 import { emailEnabled } from './emailSwitches.js'
+import { unsubscribeAllUrl } from './emailUnsubscribe.js'
+import { agentForRecipient } from './emailAgent.js'
 import { brandEmail, button, esc, homeCard, paragraph } from './emailLayout.js'
 import { listingsService, logger, sendgridService } from './instances.js'
 import {
@@ -91,7 +93,6 @@ async function sendEmail(
   items: { change: SavedHomeChange; home: CurrentListing }[],
 ): Promise<boolean> {
   const site = backendTenant.brand.siteUrl.replace(/\/$/, '')
-  const team = backendTenant.brand.teamName
   const stopUrl = savedHomesStopUrl(email)
   const cards = items
     .map(({ change, home }) =>
@@ -106,7 +107,10 @@ async function sendEmail(
     )
     .join('')
   const hi = firstName ? `Hi ${esc(firstName)},` : 'Hi,'
+  const agent = await agentForRecipient(email)
   const html = brandEmail({
+    agent,
+    unsubscribeAll: unsubscribeAllUrl(email),
     headline: items.length > 1 ? `${items.length} of your saved homes changed` : 'A home you saved changed',
     body: paragraph(`${hi} here’s what changed.`) + cards + button('See my saved homes', `${site}/favorites`),
     why: `You get these because you saved these homes on ${backendTenant.brand.domainDisplay}.`,
@@ -120,7 +124,8 @@ async function sendEmail(
   ].join('\n\n')
   const sent = await sendgridService.send({
     to: { email, name: firstName },
-    fromName: team,
+    fromName: agent.name,
+    marketing: true,
     subject: savedHomesSubject(items),
     html,
     text,
