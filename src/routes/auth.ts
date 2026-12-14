@@ -119,8 +119,13 @@ async function registerSiteUser(req: Request, res: Response, next: NextFunction)
       name?: string
       phone?: string
     }
-    if (!email || !password) {
-      return res.status(400).json({ message: 'Email and password are required' })
+    // Sierra-style sign-up (Andy 2026-12-14): email, name and phone, no
+    // password. A password is still accepted when a caller sends one.
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ message: 'Enter a valid email address' })
+    }
+    if (password !== undefined && password !== '' && password.length < 6) {
+      return res.status(400).json({ message: 'Password must be at least 6 characters' })
     }
 
     const existing = await SiteUserModel.findOne({ email: email.toLowerCase() })
@@ -128,16 +133,11 @@ async function registerSiteUser(req: Request, res: Response, next: NextFunction)
       return res.status(409).json({ message: 'Email already registered' })
     }
 
-    const salt = crypto.randomBytes(16).toString('hex')
-    const derived = (await scryptAsync(password, salt, 64)) as Buffer
-    const passwordHash = `${salt}:${derived.toString('hex')}`
-
     const user = await SiteUserModel.create({
       email: email.toLowerCase(),
       name: name || undefined,
       phone: phone || undefined,
-      passwordHash,
-      passwordChangedAt: new Date(),
+      ...(password ? { passwordHash: await hashSitePassword(password), passwordChangedAt: new Date() } : {}),
     })
 
     try {
@@ -276,8 +276,10 @@ router.post('/check-email', loginRateLimit, async (req, res, next) => {
     if (!email || !email.includes('@')) {
       return res.status(400).json({ message: 'Enter a valid email address' })
     }
-    const user = await SiteUserModel.findOne({ email }).select('_id').lean()
-    res.json({ exists: Boolean(user) })
+    const user = await SiteUserModel.findOne({ email }).select('_id passwordHash').lean()
+    // hasPassword: a returning account made without one (Google or the
+    // no-password sign-up) gets an emailed link instead of a password box.
+    res.json({ exists: Boolean(user), hasPassword: Boolean(user?.passwordHash) })
   } catch (err) {
     next(err)
   }

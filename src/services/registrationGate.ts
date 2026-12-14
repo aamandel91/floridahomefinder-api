@@ -5,9 +5,12 @@ import { AdminSettingModel } from '../models/AdminSetting.js'
  * When the site asks a visitor to register on listing pages.
  * Two groups: visitors from paid ads, and everyone else.
  *
- * freeViews: listings a visitor can open before the sign-up form shows
- *   (0 = the form shows on the first listing).
- * mode: 'forced' = no way to close the form; 'optional' = a close button.
+ * mode 'forced' (Sierra "Require on All Listings"): freeViews listings are
+ *   free (0 = the form shows on the first listing), then the form shows on
+ *   every listing with no way to close it.
+ * mode 'optional' (Sierra "Suggest Registration"): a closable prompt shows on
+ *   the 2nd listing and again after freeViews listings (freeViews + 1), then
+ *   never again.
  */
 export const REGISTRATION_GATE_KEY = 'registration_gate'
 
@@ -15,9 +18,10 @@ export type GateMode = 'forced' | 'optional'
 export type GateRule = { enabled: boolean; freeViews: number; mode: GateMode }
 export type RegistrationGate = { organic: GateRule; ppc: GateRule }
 
-// Matches what the site did before this setting existed.
+// Andy's Sierra settings (2026-12-14): PPC "Require on All Listings / 0",
+// everyone else "Suggest Registration / 3".
 export const DEFAULT_REGISTRATION_GATE: RegistrationGate = {
-  organic: { enabled: true, freeViews: 4, mode: 'forced' },
+  organic: { enabled: true, freeViews: 3, mode: 'optional' },
   ppc: { enabled: true, freeViews: 0, mode: 'forced' },
 }
 
