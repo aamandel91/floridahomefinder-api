@@ -71,12 +71,25 @@ test('rewrites waterfront=Y/N onto the partitioning RESO flag (SR-08)', () => {
   assert.equal(explicit['raw.WaterfrontYN'], 'false')
 })
 
-test('rewrites No Leasing contains:/notContains: shapes to exact NoLease (SR-02)', () => {
+test('rewrites every No Leasing shape to contains:NoLease minus 1st/2nd year, ANDed (SR-02)', () => {
+  const expected = {
+    'raw.CustomProperty_Restrictions': [
+      'contains:NoLease',
+      'notContains:NoLease1stYearOwned',
+      'notContains:NoLease2ndYearOwned',
+    ],
+    operator: 'and:raw.CustomProperty_Restrictions',
+  }
   const once = rewriteZeroResultRawFilters({
-    'raw.CustomProperty_Restrictions': 'contains:NoLease',
+    'raw.CustomProperty_Restrictions': 'NoLease',
   })
-  assert.equal(once['raw.CustomProperty_Restrictions'], 'NoLease')
-  assert.equal((once as Record<string, unknown>).operator, undefined)
+  assert.deepEqual(once, expected)
+  assert.deepEqual(
+    rewriteZeroResultRawFilters({
+      'raw.CustomProperty_Restrictions': 'contains:NoLease',
+    }),
+    expected,
+  )
   assert.deepEqual(
     rewriteZeroResultRawFilters({
       'raw.CustomProperty_Restrictions': [
@@ -84,8 +97,8 @@ test('rewrites No Leasing contains:/notContains: shapes to exact NoLease (SR-02)
         'notContains:NoLease1stYearOwned',
       ],
       operator: 'and:raw.CustomProperty_Restrictions',
-    })['raw.CustomProperty_Restrictions'],
-    'NoLease',
+    }),
+    expected,
   )
   assert.deepEqual(rewriteZeroResultRawFilters(once), once)
 
