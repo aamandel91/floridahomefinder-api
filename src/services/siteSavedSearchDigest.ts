@@ -48,6 +48,8 @@ import { siteAlertFrequency } from './siteAlertFrequency.js'
 import { brandEmail, button, esc, GOLD, GOLD_TEXT, homeCard, paragraph, SANS } from './emailLayout.js'
 
 const MAGIC_TTL_DAYS = 30
+/** Homes in the first email of a new saved search (newest first). Andy 2026-12-14. */
+const FIRST_EMAIL_HOMES = 12
 
 function isDuplicateKeyError(err: unknown): boolean {
   return Boolean(
@@ -119,6 +121,8 @@ export type SiteDigestCreateInput = {
   filters: Record<string, unknown>
   polygons?: IPolygonZone[]
   mapBounds?: IMapBounds
+  /** Send the newest current matches right away (default true). Agent searches decide this themselves. */
+  firstEmail?: boolean
   /** Optional display name / phone when creating a SiteUser for a client. */
   fullName?: string
   phone?: string
@@ -239,6 +243,7 @@ export class SiteSavedSearchDigestService {
     }
 
     const { mlsNumbers, totalCount } = await this.snapshotMatches(input.filters)
+    const firstEmail = input.firstEmail !== false
 
     let doc: ISavedSearch
     try {
@@ -256,9 +261,10 @@ export class SiteSavedSearchDigestService {
         email,
         // Intentionally not writing repliersClientId — digests do not use Repliers alerts.
         totalMatchCount: totalCount,
-        // Silent baseline — already-known inventory, never emailed as "new".
-        pendingMlsNumbers: [],
-        sentMlsNumbers: mlsNumbers,
+        // Andy 2026-12-14: no welcome email; the first email is the newest
+        // current matches, sent right away. The rest is a silent baseline.
+        pendingMlsNumbers: firstEmail ? mlsNumbers.slice(0, FIRST_EMAIL_HOMES) : [],
+        sentMlsNumbers: firstEmail ? mlsNumbers.slice(FIRST_EMAIL_HOMES) : mlsNumbers,
         lastAlertedAt: new Date(),
         newCount: 0,
       })
@@ -288,6 +294,11 @@ export class SiteSavedSearchDigestService {
       },
       '[SiteDigest] created with silent baseline',
     )
+    if (doc.pendingMlsNumbers?.length) {
+      void this.sendNow(String(doc._id)).catch((err) =>
+        this.logger.warn({ err, data: { searchId: String(doc._id) } }, '[SiteDigest] first email failed'),
+      )
+    }
 
     return this.toApiShape(doc)
   }
@@ -814,6 +825,7 @@ export class SiteSavedSearchDigestService {
       listings,
       remainingCount: pending.length,
       picked: doc.autoManaged === true,
+      first: !doc.lastDigestAt,
     })
     if (!doc.autoManaged) {
       void sendSmsAlert({
@@ -1038,6 +1050,8 @@ export class SiteSavedSearchDigestService {
     copyRole?: CopyRole
     /** "Homes picked for you" (auto search): own headline and intro. */
     picked?: boolean
+    /** First email of a new search: today's matches, not "new" listings. */
+    first?: boolean
   }): Promise<void> {
     const team = backendTenant.brand.teamName
     const baseUrl = backendTenant.brand.siteUrl.replace(/\/$/, '')
@@ -1066,8 +1080,9 @@ export class SiteSavedSearchDigestService {
     const engagement = { email: opts.email, campaign: `digest:${opts.searchId}` }
     const stopUrl = stopAlertUrl(baseUrl, opts.email, opts.searchId)
     const n = opts.listings.length
-    const subject =
-      n === 1
+    const subject = opts.first
+      ? `${n} home${n === 1 ? '' : 's'} that match “${opts.searchName}”`
+      : n === 1
         ? `1 new listing matches “${opts.searchName}”`
         : `${n} new listings match “${opts.searchName}”`
 
@@ -1087,7 +1102,7 @@ export class SiteSavedSearchDigestService {
         return homeCard({
           url: href,
           imageUrl: l.imageUrl,
-          badges: ['New'],
+          badges: opts.first ? [] : ['New'],
           headline: formatPrice(l.listPrice) || 'Price on request',
           details,
           addressLine: l.addressLine,
@@ -1100,13 +1115,17 @@ export class SiteSavedSearchDigestService {
     const headline = copy
       ? `${n} new home${n === 1 ? '' : 's'} for ${opts.copyFrom}’s search`
       : picked
-        ? `${n} new home${n === 1 ? '' : 's'} picked for you`
-        : `${n} new home${n === 1 ? '' : 's'} for “${opts.searchName}”`
+        ? `${n} ${opts.first ? '' : 'new '}home${n === 1 ? '' : 's'} picked for you`
+        : opts.first
+          ? `${n} home${n === 1 ? '' : 's'} for “${opts.searchName}”`
+          : `${n} new home${n === 1 ? '' : 's'} for “${opts.searchName}”`
     const intro = copy
       ? `${esc(copyIntro(opts.copyRole, opts.copyFrom))} <strong>${n}</strong> new listing${n === 1 ? '' : 's'} match <strong>${esc(opts.searchName)}</strong>.`
       : picked
         ? `Based on the homes you’ve been looking at, these new listings look like a fit.`
-        : `<strong>${n}</strong> new listing${n === 1 ? '' : 's'} match your saved search.`
+        : opts.first
+          ? `Here are the newest homes on the market that match your search. We’ll email you when new ones come up.`
+          : `<strong>${n}</strong> new listing${n === 1 ? '' : 's'} match your saved search.`
     const body = [
       paragraph(intro),
       `<p style="font-family:${SANS};margin:0 0 22px;font-size:14px;line-height:1.55;color:#555555;border-left:2px solid ${GOLD};padding:2px 0 2px 12px;">${copy ? `${esc(opts.copyFrom)}’s search` : 'Your search'}: ${esc(opts.criteria)}${copy ? '' : `<br /><a href="${esc(editUrl)}" style="color:${GOLD_TEXT};">Change my criteria</a>`}</p>`,

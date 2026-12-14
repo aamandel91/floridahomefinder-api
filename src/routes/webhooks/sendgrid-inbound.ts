@@ -2,6 +2,7 @@ import { Router } from 'express'
 import config from '../../config.js'
 import SendGridService, { decodeAssignment } from '../../services/sendgrid.js'
 import { sendgridService, repliersClientsService, logger } from '../../services/instances.js'
+import { findAssignedAgentByEmail } from '../../services/suresend.js'
 
 const router = Router()
 
@@ -55,6 +56,21 @@ router.post('/', async (req, res, next) => {
       }
     }
 
+    // Andy 2026-12-14: replies go to the buyer's assigned agent in SureSend.
+    let agentName: string | undefined
+    if (!routedToAssigned && fromParsed.email) {
+      try {
+        const agent = await findAssignedAgentByEmail(fromParsed.email)
+        if (agent) {
+          agentEmail = agent.email
+          agentName = agent.name
+          routedToAssigned = true
+        }
+      } catch (err) {
+        logger.error({ err }, '[webhook:sendgrid-inbound] SureSend agent lookup failed')
+      }
+    }
+
     logger.info(
       {
         data: {
@@ -72,6 +88,7 @@ router.post('/', async (req, res, next) => {
     try {
       await sendgridService.forwardReplyToAgent({
         agentEmail,
+        ...(agentName ? { agentName } : {}),
         fromClient: {
           email: fromParsed.email,
           ...(fromParsed.name ? { name: fromParsed.name } : {}),
