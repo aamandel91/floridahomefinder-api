@@ -439,6 +439,18 @@ router.post('/auto-search', requireCronSecret, async (_req: Request, res: Respon
   res.json({ ok: true, ...result })
 })
 
+/**
+ * POST /cron/admin-stats  body: { kind?: 'weekly' | 'monthly', send?: true }
+ * Returns the admin stats email for the last full week or month. Sends it to
+ * every admin user only with send: true.
+ */
+router.post('/admin-stats', requireCronSecret, async (req: Request, res: Response) => {
+  const { sendAdminStatsReport } = await import('../services/adminStatsReport.js')
+  const kind = req.body?.kind === 'monthly' ? 'monthly' : 'weekly'
+  const result = await sendAdminStatsReport(kind, { dryRun: req.body?.send !== true })
+  res.json({ ok: true, kind, ...result })
+})
+
 router.post('/club-listings-warm', requireCronSecret, async (_req: Request, res: Response) => {
   const { warmClubListings } = await import('../lib/warmClubListings.js')
   const result = await warmClubListings()

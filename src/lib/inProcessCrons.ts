@@ -14,6 +14,7 @@ import { warmClubListings } from './warmClubListings.js'
 import { trackScheduledJob } from './cronRuns.js'
 import { refreshRecentAutoSearches } from '../services/autoSearch.js'
 import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
+import { sendAdminStatsReport, type ReportKind } from '../services/adminStatsReport.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
@@ -37,6 +38,29 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'push-alerts', noOverlap: true },
     )
     logger.info('[cron] push-alerts scheduled every 5 minutes')
+  }
+
+  // Admin stats email: weekly on Monday and monthly on the 1st, 8 AM ET.
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_ADMIN_STATS_ENABLED'] !== 'false') {
+    const reports: [ReportKind, string][] = [
+      ['weekly', '0 8 * * 1'],
+      ['monthly', '0 8 1 * *'],
+    ]
+    for (const [kind, schedule] of reports) {
+      cron.schedule(
+        schedule,
+        async () => {
+          try {
+            const result = await trackScheduledJob(`admin-stats-${kind}`, () => sendAdminStatsReport(kind))
+            logger.info({ data: result }, `[cron] admin-stats-${kind} done`)
+          } catch (err) {
+            logger.error({ err }, `[cron] admin-stats-${kind} failed`)
+          }
+        },
+        { name: `admin-stats-${kind}`, timezone: 'America/New_York', noOverlap: true },
+      )
+    }
+    logger.info('[cron] admin stats emails scheduled (Mon 8 AM, 1st 8 AM ET)')
   }
 
   if (insights.enabled && cron.validate(insights.schedule)) {
