@@ -12,6 +12,7 @@ export const EMAIL_SWITCH_KEYS = [
   'autoSearchAlerts',
   'homeValueUpdates',
   'coBuyerAlertCopies',
+  'adminStatsReport',
 ] as const
 
 export type EmailSwitchKey = (typeof EMAIL_SWITCH_KEYS)[number]
@@ -23,6 +24,7 @@ export const DEFAULT_EMAIL_SWITCHES: EmailSwitches = {
   autoSearchAlerts: true,
   homeValueUpdates: true,
   coBuyerAlertCopies: true,
+  adminStatsReport: true,
 }
 
 export function normalizeEmailSwitches(raw: unknown): EmailSwitches {
