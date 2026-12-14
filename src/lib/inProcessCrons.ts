@@ -20,12 +20,24 @@ import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
 import { syncTeamFromSureSend } from '../services/teamSureSendSync.js'
 import { processSavedHomeAlerts } from '../services/savedHomeAlerts.js'
 import { processOpenHouseEmails } from '../services/openHouseEmail.js'
+import { getListingSitemapPage } from '../services/listingSitemap.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
   const tagSweep = config.cron.leadTagSweep
   const homeValue = config.cron.homeValueUpdates
   const insights = config.cron.searchInsights
+
+  // Start the listing sitemap walk a minute after boot, so /all-listings and
+  // the sitemap have an inventory before visitors ask (the first read only
+  // starts the walk and answers 503 until it finishes).
+  if (process.env.NODE_ENV === 'production') {
+    setTimeout(() => {
+      getListingSitemapPage(1, 500, config.settings.defaults.boardId).catch(() => {
+        logger.info('[cron] listing sitemap walk started')
+      })
+    }, 60_000)
+  }
 
   // Push alerts: every 5 minutes; the job itself sends only 7 AM to 10 PM ET
   // and only once VAPID keys are set on the service.

@@ -10,7 +10,7 @@ export function errorHandler(
   const nodeEnv = process.env['NODE_ENV']
 
   if (err instanceof ApiError) {
-    if (err.status === 429 && err.opts?.['Retry-After']) {
+    if ((err.status === 429 || err.status === 503) && err.opts?.['Retry-After']) {
       res.set('Retry-After', err.opts['Retry-After'] as string)
     }
     res.status(err.status ?? 500).json({

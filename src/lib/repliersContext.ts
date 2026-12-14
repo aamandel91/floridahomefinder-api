@@ -44,3 +44,13 @@ export function repliersHeaders(): Record<string, string> {
   if (ip) headers['x-repliers-forwarded-for'] = ip
   return headers
 }
+
+/**
+ * Run work as a background job even inside a visitor's request: no visitor
+ * IP is forwarded and the jobs key is used. For bulk walks (the ~545-call
+ * listing sitemap inventory) that one visitor's request happens to start;
+ * under the visitor's IP they hit Repliers' per-visitor limit and 429.
+ */
+export function runAsBackground<T>(fn: () => Promise<T>): Promise<T> {
+  return storage.run({ xff: null }, fn)
+}
