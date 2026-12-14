@@ -1,6 +1,7 @@
 import { BlogModel } from '../models/Blog.js'
 import { BlogTagModel } from '../models/BlogTag.js'
 import { BlogCategoryModel } from '../models/BlogCategory.js'
+import { ApiError } from '../lib/errors.js'
 import type {
   Blog,
   BlogSuggestedTags,
@@ -31,9 +32,26 @@ if (!bigIntProto.toJSON) {
   })
 }
 
+/**
+ * Blog ids sent to the site are the last 8 hex digits of the Mongo _id read as a
+ * number (blogDocumentId), so findById(String(id)) never matched and every
+ * admin edit, publish and delete by id failed. Map the number back to its _id.
+ */
+async function blogObjectId(id: bigint): Promise<string | null> {
+  const raw = String(id)
+  if (/^[0-9a-f]{24}$/i.test(raw)) return raw
+  const tail = Number(id).toString(16).padStart(8, '0')
+  const doc = await BlogModel.findOne({
+    $expr: { $eq: [{ $substrCP: [{ $toString: '$_id' }, 16, 8] }, tail] },
+  })
+    .select('_id')
+    .lean()
+  return doc ? String(doc._id) : null
+}
+
 export class BlogRepository {
   async createBlog(input: CreateBlogInput): Promise<Blog> {
-    const slug = this.generateSlug(input.title)
+    const slug = this.generateSlug(input.slug || input.title)
     const blog = await BlogModel.create({
       slug,
       title: input.title,
@@ -42,6 +60,7 @@ export class BlogRepository {
       featuredImageUrl: input.featured_image_url || undefined,
       featuredImageCloudinaryId: input.featured_image_cloudinary_id || undefined,
       authorEmail: input.author_email,
+      authorName: input.author_name || undefined,
       status: input.status,
       tags: input.tags || [],
       categories: input.categories || [],
@@ -56,14 +75,15 @@ export class BlogRepository {
   async updateBlog(id: bigint, input: Partial<CreateBlogInput>): Promise<Blog> {
     const updateData: Record<string, unknown> = {}
 
-    if (input.title) {
-      updateData.title = input.title
-      updateData.slug = this.generateSlug(input.title)
-    }
+    if (input.title) updateData.title = input.title
+    // An explicit slug wins, so editing a title no longer moves a post's URL.
+    if (input.slug) updateData.slug = this.generateSlug(input.slug)
+    else if (input.title) updateData.slug = this.generateSlug(input.title)
+    if (input.author_name !== undefined) updateData.authorName = input.author_name || null
     if (input.description) updateData.description = input.description
     if (input.content) updateData.content = input.content
     if (input.featured_image_url !== undefined)
-      updateData.featuredImageUrl = input.featured_image_url
+      updateData.featuredImageUrl = input.featured_image_url || null
     if (input.featured_image_cloudinary_id !== undefined)
       updateData.featuredImageCloudinaryId = input.featured_image_cloudinary_id
     if (input.status) updateData.status = input.status
@@ -75,15 +95,18 @@ export class BlogRepository {
     if (input.meta_keywords !== undefined) updateData.metaKeywords = input.meta_keywords
     if (input.published_at !== undefined) updateData.publishedAt = input.published_at
 
-    const blog = await BlogModel.findByIdAndUpdate(String(id), updateData, {
-      new: true,
-    }).lean()
+    const _id = await blogObjectId(id)
+    const blog = _id
+      ? await BlogModel.findByIdAndUpdate(_id, updateData, { new: true }).lean()
+      : null
+    if (!blog) throw new ApiError('Blog not found', { status: 404 })
 
-    return this.formatBlog(blog!)
+    return this.formatBlog(blog)
   }
 
   async getBlogById(id: bigint): Promise<Blog | null> {
-    const blog = await BlogModel.findById(String(id)).lean()
+    const _id = await blogObjectId(id)
+    const blog = _id ? await BlogModel.findById(_id).lean() : null
     return blog ? this.formatBlog(blog) : null
   }
 
@@ -141,7 +164,9 @@ export class BlogRepository {
   }
 
   async deleteBlog(id: bigint): Promise<boolean> {
-    const result = await BlogModel.deleteOne({ _id: String(id) })
+    const _id = await blogObjectId(id)
+    if (!_id) return false
+    const result = await BlogModel.deleteOne({ _id })
     return result.deletedCount > 0
   }
 
@@ -209,7 +234,8 @@ export class BlogRepository {
       updateData.aiSuggestedTags = fields.ai_suggested_tags
     }
 
-    await BlogModel.findByIdAndUpdate(String(id), updateData)
+    const _id = await blogObjectId(id)
+    if (_id) await BlogModel.findByIdAndUpdate(_id, updateData)
   }
 
   async getBlogsMissingAutoTags(limit = 500): Promise<Blog[]> {
@@ -232,6 +258,7 @@ export class BlogRepository {
       featured_image_cloudinary_id:
         (blog.featuredImageCloudinaryId as string) ?? null,
       author_email: blog.authorEmail as string,
+      author_name: (blog.authorName as string) ?? null,
       status: blog.status as Blog['status'],
       tags: (blog.tags as string[]) ?? [],
       categories: (blog.categories as string[]) ?? [],

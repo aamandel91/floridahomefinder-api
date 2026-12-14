@@ -9,6 +9,7 @@ export interface Blog {
   featured_image_url: string | null
   featured_image_cloudinary_id: string | null
   author_email: string
+  author_name: string | null
   status: BlogStatus
   tags: string[]
   categories: string[]
@@ -77,6 +78,8 @@ export interface CreateBlogInput {
   content: string
   featured_image_url?: string
   featured_image_cloudinary_id?: string
+  slug?: string | null
+  author_name?: string | null
   author_email: string
   status: BlogStatus
   tags?: string[]
