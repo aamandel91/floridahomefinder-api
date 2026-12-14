@@ -13,6 +13,7 @@ import { applyClickTag, listUsers, syncLead, type SureSendLeadInput } from '../s
 import { applyHomeownerTagIfMatched } from '../services/homeownerLookup.js'
 import { addSellerSignalsNote } from '../services/sellerSignals.js'
 import { sendLeadConfirmationEmail } from '../services/leadConfirmationEmail.js'
+import { textAgentAboutTour } from '../services/tourRequestText.js'
 
 const router = Router()
 
@@ -244,7 +245,14 @@ router.post(
       void sendLeadConfirmationEmail(input).catch((err) =>
         console.error('[LeadConfirmationEmail] failed:', err),
       )
-      res.json({ success: true, ...result })
+      // Ruuster parity: text the agent right away. Never blocks the lead.
+      if (input.formType === 'tour_request' && input.intent !== 'identify') {
+        void textAgentAboutTour(input, result.assignedUserId).catch((err) =>
+          console.error('[TourText] failed:', err),
+        )
+      }
+      const { assignedUserId: _assignee, ...publicResult } = result
+      res.json({ success: true, ...publicResult })
     } catch (err) {
       next(err)
     }

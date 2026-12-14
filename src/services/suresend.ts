@@ -804,7 +804,7 @@ export async function createTaskForPerson(
 
 export async function syncLead(
   raw: SureSendLeadInput,
-): Promise<{ personId: string; submissionId: string }> {
+): Promise<{ personId: string; submissionId: string; assignedUserId?: string }> {
   const input =
     raw.formType === 'financing_request' ? await withLenderFollowUp(raw) : raw
   const email = String(input.email || '').trim()
@@ -1072,5 +1072,10 @@ export async function syncLead(
     }
   }
 
-  return { personId, submissionId: submissionIdForLead(submissionEvent, personId) }
+  return {
+    personId,
+    submissionId: submissionIdForLead(submissionEvent, personId),
+    // The lead's agent: a new assignee, else the one they already had.
+    assignedUserId: routing.assignedUserId || existingRouting?.assignedUserId?.trim() || undefined,
+  }
 }

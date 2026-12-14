@@ -23,6 +23,8 @@ import {
 import { autoSearchTag, describeAutoSearch, type AutoSearchFilters } from './autoSearchProfile.js'
 import { applyTagsToPerson, findPersonIdByEmail } from './suresend.js'
 import { RplSortBy } from '../types/repliers.js'
+import { cleanCcEmails, hasInvalidCc } from './alertCopies.js'
+import { ApiError } from '../lib/errors.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
 
 export const AGENT_FREQUENCIES = ['daily', 'weekly', 'biweekly', 'monthly'] as const
@@ -50,6 +52,10 @@ export type AgentSearchRow = {
   totalMatchCount?: number
   lastDigestAt?: Date
   createdAt?: Date
+  /** Extra addresses that get a copy of each alert. */
+  ccEmails: string[]
+  /** Who gets the agent's copy, if anyone. */
+  agentCopyEmail?: string
 }
 
 export type LeadAutoState = {
@@ -99,6 +105,8 @@ function toRow(doc: ISavedSearch): AgentSearchRow {
     totalMatchCount: doc.totalMatchCount,
     lastDigestAt: doc.lastDigestAt,
     createdAt: doc.createdAt,
+    ccEmails: doc.ccEmails || [],
+    agentCopyEmail: doc.agentCopyEmail || undefined,
   }
 }
 
@@ -208,6 +216,53 @@ export type AgentContext = {
   fullName?: string
   phone?: string
   agentName?: string
+  /** Signed-in agent's email (from the verified SureSend widget context). */
+  agentEmail?: string
+}
+
+type CopyOptions = { cc?: unknown; agentCopy?: unknown }
+
+/**
+ * CC list and agent copy from the form. Throws 400 on a typo'd address so the
+ * agent isn't left thinking someone is copied when they aren't.
+ */
+function applyCopyOptions(doc: ISavedSearch, ctx: AgentContext, body: CopyOptions): void {
+  if (body.cc !== undefined) {
+    if (hasInvalidCc(body.cc)) {
+      throw new ApiError('One of the CC addresses is not a valid email', { status: 400 })
+    }
+    const cc = cleanCcEmails(body.cc)
+    doc.set('ccEmails', cc.length ? cc : undefined)
+    // Re-adding someone who clicked "Stop these copies" turns their copies back on.
+    if (cc.length && doc.copyStoppedEmails?.length) {
+      doc.copyStoppedEmails = doc.copyStoppedEmails.filter((e) => !cc.includes(e))
+    }
+  }
+  if (body.agentCopy === true) {
+    const agentEmail = normEmail(ctx.agentEmail)
+    if (!agentEmail) throw new ApiError('Could not tell which agent is signed in', { status: 400 })
+    doc.agentCopyEmail = agentEmail
+    if (doc.copyStoppedEmails?.includes(agentEmail)) {
+      doc.copyStoppedEmails = doc.copyStoppedEmails.filter((e) => e !== agentEmail)
+    }
+  } else if (body.agentCopy === false) {
+    doc.set('agentCopyEmail', undefined)
+  }
+}
+
+/** Move the newest current matches into the queue so the next email has them. */
+function queueCurrentMatches(doc: ISavedSearch): void {
+  if (!doc.sentMlsNumbers?.length) return
+  const now = doc.sentMlsNumbers.slice(0, SEND_NOW_LIMIT)
+  doc.pendingMlsNumbers = [...new Set([...(doc.pendingMlsNumbers || []), ...now])]
+  doc.sentMlsNumbers = doc.sentMlsNumbers.slice(SEND_NOW_LIMIT)
+}
+
+/** Email the queued matches in the background, not at the next daily run. */
+function sendSoon(searchId: string): void {
+  void siteSavedSearchDigestService
+    .sendNow(searchId)
+    .catch((err) => logger.warn({ err, data: { searchId } }, '[AgentSearches] send-now failed'))
 }
 
 function cleanFrequency(value: unknown): AgentFrequency | undefined {
@@ -220,10 +275,20 @@ function cleanName(value: unknown): string | undefined {
 
 export async function createAgentSearch(
   ctx: AgentContext,
-  body: { name?: unknown; criteria?: unknown; frequency?: unknown; sendCurrentNow?: unknown; notes?: unknown },
+  body: {
+    name?: unknown
+    criteria?: unknown
+    frequency?: unknown
+    sendCurrentNow?: unknown
+    notes?: unknown
+  } & CopyOptions,
 ): Promise<AgentSearchRow> {
   const email = normEmail(ctx.email)
   if (!email) throw new Error('Lead has no email')
+  // Validate CC before anything is saved.
+  if (hasInvalidCc(body.cc)) {
+    throw new ApiError('One of the CC addresses is not a valid email', { status: 400 })
+  }
   const criteria = sanitizeMlsCriteria(body.criteria)
   const name = cleanName(body.name) || 'Saved search'
   const frequency = cleanFrequency(body.frequency) || 'daily'
@@ -244,15 +309,13 @@ export async function createAgentSearch(
   doc.alertFrequency = frequency
   const notes = cleanName(body.notes)
   if (notes) doc.notes = notes
-  // Optionally email the newest current matches in the next alert run,
-  // instead of only listings that come on the market from now on.
-  if (body.sendCurrentNow === true && doc.sentMlsNumbers?.length) {
-    const now = doc.sentMlsNumbers.slice(0, SEND_NOW_LIMIT)
-    doc.pendingMlsNumbers = [...new Set([...(doc.pendingMlsNumbers || []), ...now])]
-    doc.sentMlsNumbers = doc.sentMlsNumbers.slice(SEND_NOW_LIMIT)
-    doc.lastAlertedAt = new Date(0)
-  }
+  applyCopyOptions(doc, ctx, body)
+  // Optionally email the newest current matches right away, instead of only
+  // listings that come on the market from now on.
+  const sendNow = body.sendCurrentNow === true && Boolean(doc.sentMlsNumbers?.length)
+  if (sendNow) queueCurrentMatches(doc)
   await doc.save()
+  if (sendNow) sendSoon(String(doc._id))
 
   const summary = describeMlsCriteria(criteria).join(' · ')
   await trackLeadActivitySafe({
@@ -274,7 +337,13 @@ export async function createAgentSearch(
 export async function updateAgentSearch(
   ctx: AgentContext,
   id: string,
-  body: { name?: unknown; criteria?: unknown; frequency?: unknown; status?: unknown },
+  body: {
+    name?: unknown
+    criteria?: unknown
+    frequency?: unknown
+    status?: unknown
+    sendCurrentNow?: unknown
+  } & CopyOptions,
 ): Promise<AgentSearchRow | null> {
   const email = normEmail(ctx.email)
   const doc = await findLeadSearch(id, email)
@@ -315,12 +384,19 @@ export async function updateAgentSearch(
   // update() may reset the frequency to daily; keep the agent's choice.
   fresh.alertFrequency = frequency || previousFrequency
   if (ctx.agentName && (name || criteria || frequency)) fresh.agentName = ctx.agentName
+  applyCopyOptions(fresh, ctx, body)
+  const sendNow =
+    body.sendCurrentNow === true &&
+    fresh.deliveryStatus === 'active' &&
+    Boolean(fresh.sentMlsNumbers?.length)
+  if (sendNow) queueCurrentMatches(fresh)
   if (body.status === 'paused') {
     // Like a lead stopping their own search: keep the auto-search from
     // stepping in with emails the agent did not expect.
     await SiteUserModel.updateOne({ _id: fresh.userId }, { $set: { autoSearchHeld: true } })
   }
   await fresh.save()
+  if (sendNow) sendSoon(String(fresh._id))
   refreshAutoSearchSoon(String(fresh.userId))
   return toRow(fresh)
 }

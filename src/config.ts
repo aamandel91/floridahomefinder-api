@@ -298,6 +298,12 @@ export interface AppConfig {
     /** Optional buyer-drip automation UUID — enroll after tags when set. */
     leadAutomationId: string
   }
+  /** Texts to agents (tour requests). Off until all three are set. */
+  twilio: {
+    accountSid: string
+    authToken: string
+    fromNumber: string
+  }
 }
 const proximitySearchConfig = {
   lat: process.env['PROXIMITY_SEARCH_LAT'] || '45.420779',
@@ -706,6 +712,11 @@ const config: AppConfig = {
     defaultLeadStage: process.env['SURESEND_DEFAULT_LEAD_STAGE'] || 'New Lead',
     defaultAssignedUserId: process.env['SURESEND_DEFAULT_ASSIGNED_USER_ID'] || '',
     leadAutomationId: process.env['SURESEND_LEAD_AUTOMATION_ID'] || '',
+  },
+  twilio: {
+    accountSid: process.env['TWILIO_ACCOUNT_SID'] || '',
+    authToken: process.env['TWILIO_AUTH_TOKEN'] || '',
+    fromNumber: process.env['TWILIO_FROM_NUMBER'] || '',
   },
 }
 
