@@ -6,6 +6,7 @@ import { repliersListings, listingAlertsService, adminSettingsService, crmSavedS
 import { elasticsearchListingsService, elasticsearchSeoPagesService } from '../services/instances.js'
 import { syncSeoPages } from '../services/seoPagesSync.js'
 import { removeExpiredLeadTags } from '../services/leadTags.js'
+import { queueAllSiteUsers, syncLeadFields } from '../services/suresendLeadFields.js'
 import { RplStandardStatus, RplStatus, RplType } from '../types/repliers.js'
 import type { RplListingsSingle } from '../services/repliers/listings.js'
 import { MlsCityModel } from '../models/City.js'
@@ -2133,6 +2134,40 @@ router.post('/listings-bulk-cache', requireCronSecret, (req: Request, res: Respo
       ` ${grandCached.toLocaleString()} total cached, ${grandErrors} total errors, ${grandElapsed}s`,
     )
   })()
+})
+
+/**
+ * POST /cron/lead-field-sync
+ *
+ * "FHF | ..." SureSend custom fields. DRY RUN by default: returns the field
+ * values it would write (first 25 leads) plus any field labels missing in
+ * SureSend, and changes nothing.
+ * Body: { emails?: string[], limit?: number, backfill?: boolean, live?: boolean }
+ *   backfill — queue every site user (state only, no SureSend writes)
+ *   live     — write to SureSend; also requires LEAD_FIELD_SYNC_LIVE=1
+ * Auth: x-cron-secret
+ */
+router.post('/lead-field-sync', requireCronSecret, async (req: Request, res: Response) => {
+  try {
+    const body = (req.body || {}) as {
+      emails?: unknown
+      limit?: number
+      backfill?: boolean
+      live?: boolean
+    }
+    const queued = body.backfill === true ? await queueAllSiteUsers() : undefined
+    const emails = Array.isArray(body.emails) ? body.emails.map(String).filter(Boolean) : undefined
+    const live = body.live === true && config.cron.leadFieldSync.live
+    const result = await syncLeadFields({
+      live,
+      ...(emails ? { emails } : {}),
+      ...(body.limit ? { limit: Number(body.limit) } : {}),
+    })
+    res.json({ ok: true, ...(queued !== undefined ? { queued } : {}), ...result })
+  } catch (err) {
+    console.error('[cron/lead-field-sync]', err)
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) })
+  }
 })
 
 export default router

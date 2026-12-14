@@ -13,6 +13,7 @@ import { applyClickTag, listUsers, syncLead, type SureSendLeadInput } from '../s
 import { applyHomeownerTagIfMatched } from '../services/homeownerLookup.js'
 import { addSellerSignalsNote } from '../services/sellerSignals.js'
 import { sendLeadConfirmationEmail } from '../services/leadConfirmationEmail.js'
+import { markLeadActivity } from '../services/suresendLeadFields.js'
 import { logLeadForm } from '../services/adminStatsReport.js'
 import { textAgentAboutTour } from '../services/tourRequestText.js'
 
@@ -233,6 +234,13 @@ router.post(
 
       const result = await syncLead(input)
       if (input.intent !== 'identify') {
+        const tour = input.formType === 'tour_request'
+          ? input.propertyAddress || (input.mlsNumber ? `MLS# ${input.mlsNumber}` : 'A home')
+          : undefined
+        void markLeadActivity(email, {
+          type: tour ? 'Requested a tour' : 'Submitted a form',
+          ...(tour ? { tourRequest: tour } : {}),
+        })
         void logLeadForm(input.formType).catch((err) => console.error('[LeadFormLog] failed:', err))
       }
       // Home value estimate → check county property appraiser records and

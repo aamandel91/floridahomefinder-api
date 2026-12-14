@@ -1079,3 +1079,38 @@ export async function syncLead(
     assignedUserId: routing.assignedUserId || existingRouting?.assignedUserId?.trim() || undefined,
   }
 }
+
+// ─── "FHF | ..." lead-activity fields (services/suresendLeadFields.ts) ────
+
+export type SureSendCustomFieldDef = { key: string; label: string; type?: string }
+
+/** Account custom-field definitions (GET /customFields). */
+export async function listCustomFields(): Promise<SureSendCustomFieldDef[]> {
+  const raw = await request<unknown>('/customFields')
+  const obj = raw as Record<string, unknown> | unknown[]
+  const rows = (Array.isArray(obj)
+    ? obj
+    : (obj.customFields ?? obj.data ?? obj.fields ?? [])) as Array<Record<string, unknown>>
+  return rows
+    .map((row) => ({
+      key: String(row['name'] ?? row['key'] ?? ''),
+      label: String(row['label'] ?? row['name'] ?? ''),
+      ...(typeof row['type'] === 'string' ? { type: row['type'] } : {}),
+    }))
+    .filter((f) => f.key && f.label)
+}
+
+/**
+ * Update only custom fields on a person. The PUT carries nothing else, so
+ * phones, emails, source and assignee are left untouched (PUT phones/emails
+ * would replace all values).
+ */
+export async function updatePersonCustomFields(
+  personId: string,
+  customFields: Record<string, string | number>,
+): Promise<void> {
+  await request(`/people/${personId}`, {
+    method: 'PUT',
+    body: JSON.stringify({ customFields }),
+  })
+}

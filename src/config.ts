@@ -276,6 +276,16 @@ export interface AppConfig {
       /** Max subscriptions processed per run. */
       limit: number
     }
+    leadFieldSync: {
+      /**
+       * When true (LEAD_FIELD_SYNC_LIVE=1), the "FHF | ..." SureSend field
+       * sync runs in-process and WRITES to live contacts. Off by default.
+       */
+      live: boolean
+      schedule: string
+      /** Max dirty leads per run. */
+      limit: number
+    }
   }
   unsubscribe: {
     hmac_secret: string
@@ -692,6 +702,14 @@ const config: AppConfig = {
         schedule: process.env['CRON_HOME_VALUE_UPDATES_SCHEDULE'] || '0 9 * * *',
         timezone: process.env['CRON_HOME_VALUE_UPDATES_TZ'] || 'America/New_York',
         limit: Math.min(100, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 50)),
+      }
+    })(),
+    leadFieldSync: (() => {
+      const rawLimit = Number(process.env['LEAD_FIELD_SYNC_LIMIT'] || 100)
+      return {
+        live: ['1', 'true'].includes(process.env['LEAD_FIELD_SYNC_LIVE'] || ''),
+        schedule: process.env['LEAD_FIELD_SYNC_SCHEDULE'] || '*/15 * * * *',
+        limit: Math.min(500, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 100)),
       }
     })(),
   },
