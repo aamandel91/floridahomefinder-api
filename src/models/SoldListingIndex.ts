@@ -26,6 +26,9 @@ export interface ISoldListingIndex {
     zip?: string
   }
   image?: string
+  /** MLS neighborhood name as listed; feeds neighborhood sold stats. */
+  neighborhood?: string
+  soldPrice?: number
 }
 
 const SoldListingIndexSchema = new Schema<ISoldListingIndex>(
@@ -35,9 +38,14 @@ const SoldListingIndexSchema = new Schema<ISoldListingIndex>(
     soldDate: { type: String, required: true },
     address: { type: Schema.Types.Mixed, required: true },
     image: { type: String },
+    neighborhood: { type: String },
+    soldPrice: { type: Number },
   },
   { collection: 'sold_listing_index', versionKey: false },
 )
+
+// Neighborhood sold stats: sales per city + neighborhood in a date window.
+SoldListingIndexSchema.index({ 'address.city': 1, neighborhood: 1, soldDate: -1 })
 
 export const SoldListingIndexModel: Model<ISoldListingIndex> =
   mongoose.models['SoldListingIndex'] ||
