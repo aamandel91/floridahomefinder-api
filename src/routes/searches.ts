@@ -3,6 +3,7 @@ import { requireAuth, optionalAuth } from '../middleware/auth.js'
 import { siteSavedSearchDigestService } from '../services/instances.js'
 import { SiteUserModel } from '../models/SiteUser.js'
 import { isSiteDigestSearchId } from '../services/siteSavedSearchDigest.js'
+import { siteAlertFrequency } from '../services/siteAlertFrequency.js'
 import type { IPolygonZone } from '../models/SavedSearch.js'
 import { tagSavedSearch } from '../services/alertTags.js'
 
@@ -148,6 +149,7 @@ router.post('/', requireAuth, async (req: Request, res: Response, next: NextFunc
         userId,
         email,
         name,
+        alertFrequency: siteAlertFrequency(body['notificationFrequency']),
         fullName,
         phone: recipientPhone,
         filters: filtersFromCreateBody(body),
@@ -192,6 +194,7 @@ router.patch(
           userId,
           {
             name: typeof body['name'] === 'string' ? body['name'] : undefined,
+            alertFrequency: siteAlertFrequency(body['notificationFrequency']),
             deliveryStatus:
               body['status'] === false
                 ? 'paused'

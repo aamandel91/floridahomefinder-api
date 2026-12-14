@@ -44,6 +44,7 @@ import { findHouseholdContactsByEmail, findPersonStageByEmail } from './suresend
 import { alertCopyRecipients, displayFirstName } from './coBuyers.js'
 import { extraCopyRecipients, type CopyRole } from './alertCopies.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
+import { siteAlertFrequency } from './siteAlertFrequency.js'
 
 const GOLD = '#7d6824'
 const NAVY = '#0F1621'
@@ -123,6 +124,8 @@ export type SiteDigestCreateInput = {
   /** Recipient email for digests (self or client). */
   email: string
   name: string
+  /** daily (default) | weekly | monthly. */
+  alertFrequency?: string
   filters: Record<string, unknown>
   polygons?: IPolygonZone[]
   mapBounds?: IMapBounds
@@ -256,7 +259,7 @@ export class SiteSavedSearchDigestService {
         filters: input.filters,
         polygons: input.polygons || [],
         mapBounds: input.mapBounds,
-        alertFrequency: 'daily',
+        alertFrequency: siteAlertFrequency(input.alertFrequency) || 'daily',
         source: 'site',
         deliveryMode: 'site_digest',
         deliveryStatus: 'active',
@@ -383,6 +386,7 @@ export class SiteSavedSearchDigestService {
     patch: {
       name?: string
       deliveryStatus?: 'active' | 'paused'
+      alertFrequency?: string
       criteria?: {
         filters: Record<string, unknown>
         polygons?: IPolygonZone[]
@@ -419,6 +423,8 @@ export class SiteSavedSearchDigestService {
       )
     }
     if (patch.name?.trim()) doc.name = patch.name.trim()
+    const frequency = siteAlertFrequency(patch.alertFrequency)
+    if (frequency) doc.alertFrequency = frequency
     if (patch.deliveryStatus) {
       doc.deliveryStatus = patch.deliveryStatus
       // Turning a search back on undoes "Stop this alert".
@@ -504,8 +510,6 @@ export class SiteSavedSearchDigestService {
       }
     }
 
-    // Digests are always daily.
-    doc.alertFrequency = 'daily'
     await doc.save()
     return this.toApiShape(doc)
   }
@@ -596,6 +600,7 @@ export class SiteSavedSearchDigestService {
       deliveryMode: 'site_digest',
       deliveryStatus: 'active',
       source: 'site',
+      alertFrequency: { $ne: 'instant' },
       $or: [
         { lastAlertedAt: { $exists: false } },
         { lastAlertedAt: { $lt: startOfToday } },
@@ -604,6 +609,86 @@ export class SiteSavedSearchDigestService {
       .sort({ lastAlertedAt: 1 })
       .limit(limit)
 
+    return this.processDocs(due)
+  }
+
+  /**
+   * The scheduled daily run: every due search, `batchSize` at a time, so the
+   * run doesn't stop at the first batch. A search that errors is not retried
+   * in the same run.
+   */
+  async processAllDueDigests(batchSize = 100): Promise<{
+    processed: number
+    emailed: number
+    skippedEmpty: number
+    errors: number
+  }> {
+    const startOfToday = new Date()
+    startOfToday.setHours(0, 0, 0, 0)
+    return this.processAllInBatches(
+      {
+        deliveryMode: 'site_digest',
+        deliveryStatus: 'active',
+        source: 'site',
+        alertFrequency: { $ne: 'instant' },
+        $or: [
+          { lastAlertedAt: { $exists: false } },
+          { lastAlertedAt: { $lt: startOfToday } },
+        ],
+      },
+      batchSize,
+    )
+  }
+
+  private async processAllInBatches(
+    query: Record<string, unknown>,
+    batchSize: number,
+    opts: { snapshotPages?: number } = {},
+  ): Promise<{ processed: number; emailed: number; skippedEmpty: number; errors: number }> {
+    const total = { processed: 0, emailed: 0, skippedEmpty: 0, errors: 0 }
+    const seen: unknown[] = []
+    for (;;) {
+      const due = await SavedSearchModel.find({ ...query, _id: { $nin: seen } })
+        .sort({ lastAlertedAt: 1 })
+        .limit(batchSize)
+      if (!due.length) break
+      seen.push(...due.map((d) => d._id))
+      const r = await this.processDocs(due, opts)
+      total.processed += r.processed
+      total.emailed += r.emailed
+      total.skippedEmpty += r.skippedEmpty
+      total.errors += r.errors
+      if (due.length < batchSize) break
+    }
+    return total
+  }
+
+  /**
+   * Instant searches (every 10 minutes): only the newest page of matches is
+   * checked, since anything listed since the last run is on it.
+   */
+  async processInstantDigests(batchSize = 100): Promise<{
+    processed: number
+    emailed: number
+    skippedEmpty: number
+    errors: number
+  }> {
+    return this.processAllInBatches(
+      {
+        deliveryMode: 'site_digest',
+        deliveryStatus: 'active',
+        source: 'site',
+        alertFrequency: 'instant',
+      },
+      batchSize,
+      { snapshotPages: 1 },
+    )
+  }
+
+  private async processDocs(
+    due: ISavedSearch[],
+    opts: { snapshotPages?: number } = {},
+  ): Promise<{ processed: number; emailed: number; skippedEmpty: number; errors: number }> {
     let emailed = 0
     let skippedEmpty = 0
     let errors = 0
@@ -623,7 +708,7 @@ export class SiteSavedSearchDigestService {
 
     for (const doc of due) {
       try {
-        const result = await this.processOne(doc, stageFor)
+        const result = await this.processOne(doc, stageFor, opts)
         if (result.sent) emailed += 1
         else skippedEmpty += 1
       } catch (err) {
@@ -662,9 +747,9 @@ export class SiteSavedSearchDigestService {
   private async processOne(
     doc: ISavedSearch,
     stageFor: (email: string) => Promise<string | undefined> = async () => undefined,
-    opts: { force?: boolean } = {},
+    opts: { force?: boolean; snapshotPages?: number } = {},
   ): Promise<{ sent: boolean }> {
-    await this.discoverAndEnqueue(doc)
+    await this.discoverAndEnqueue(doc, opts.snapshotPages)
     const now = new Date()
     const email = (doc.email || '').toLowerCase()
 
@@ -823,8 +908,8 @@ export class SiteSavedSearchDigestService {
     }
   }
 
-  private async discoverAndEnqueue(doc: ISavedSearch): Promise<number> {
-    const { mlsNumbers, totalCount } = await this.snapshotMatches(doc.filters || {})
+  private async discoverAndEnqueue(doc: ISavedSearch, maxPages?: number): Promise<number> {
+    const { mlsNumbers, totalCount } = await this.snapshotMatches(doc.filters || {}, maxPages)
     doc.totalMatchCount = totalCount
 
     const known = new Set([
@@ -853,7 +938,7 @@ export class SiteSavedSearchDigestService {
     return result.count ?? 0
   }
 
-  private async snapshotMatches(filters: Record<string, unknown>): Promise<{
+  private async snapshotMatches(filters: Record<string, unknown>, maxPages = Infinity): Promise<{
     mlsNumbers: string[]
     totalCount: number
   }> {
@@ -891,7 +976,7 @@ export class SiteSavedSearchDigestService {
       }
 
       const numPages = result.numPages ?? pageNum
-      if (pageNum >= numPages) break
+      if (pageNum >= numPages || pageNum >= maxPages) break
       pageNum += 1
     }
 
@@ -1123,7 +1208,7 @@ export class SiteSavedSearchDigestService {
       searchId: String(doc._id),
       clientId: doc.repliersClientId || 0,
       name: doc.name,
-      notificationFrequency: 'daily',
+      notificationFrequency: doc.alertFrequency || 'daily',
       deliveryMode: 'site_digest',
       deliveryStatus: doc.deliveryStatus,
       status: doc.deliveryStatus === 'active',
