@@ -966,9 +966,12 @@ export class SiteSavedSearchDigestService {
     mlsNumbers: string[]
     totalCount: number
   }> {
-    if (map === null) return { mlsNumbers: [], totalCount: 0 }
+    // Agent MLS criteria carry their own map areas and define the whole
+    // search; an area left on the doc from before an agent edit must not override it.
+    const agentCriteria = Boolean(filters['mls'] && typeof filters['mls'] === 'object')
+    if (map === null && !agentCriteria) return { mlsNumbers: [], totalCount: 0 }
     const base = filtersToListingsSearchParams(filters)
-    if (map) base.map = map
+    if (map && !agentCriteria) base.map = map
     await applyClubCommunityScope(base as { neighborhood?: string[] })
 
     const mlsNumbers: string[] = []

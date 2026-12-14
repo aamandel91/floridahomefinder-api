@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { parseRepliersMap } from '../lib/polygonSearch.js'
-import { savedSearchMap } from './savedSearchMap.js'
+import { savedSearchAreas, savedSearchMap } from './savedSearchMap.js'
 
 const box = (w: number, s: number, e: number, n: number): number[][] => [
   [w, n], [e, n], [e, s], [w, s], [w, n],
@@ -64,3 +64,10 @@ assert.ok(inside(view, -80.1, 26.1))
 assert.ok(!inside(view, -80.3, 26.5))
 
 console.log('savedSearchMap tests passed')
+
+// A lead search saved with only a map view: the agent editor gets it as one named area.
+const viewZones = savedSearchAreas([], { ne: [-80.0, 26.5], sw: [-80.2, 26.3] })
+assert.equal(viewZones.length, 1)
+assert.equal(viewZones[0]?.name, 'Map view when saved')
+const drawnZones = [{ type: 'include' as const, coords: [[0, 0], [1, 0], [1, 1], [0, 0]] }]
+assert.deepEqual(savedSearchAreas(drawnZones, { ne: [1, 1], sw: [0, 0] }), drawnZones)

@@ -15,6 +15,8 @@
  *   exclusions (the listings service rewrites single gte: values).
  */
 
+import { buildAllowedMap, SOUTH_FL_MAP, type Ring } from '../lib/polygonSearch.js'
+
 export type MatchMode = 'and' | 'or' | 'not'
 export type YesNo = 'Y' | 'N'
 
@@ -477,6 +479,9 @@ export type Range = { min?: number; max?: number }
 
 export type FeatureSelection = { values: string[]; mode: MatchMode }
 
+/** A map area drawn on the agent screen (same shape as site saved search zones). */
+export type MapArea = { type: 'include' | 'exclude'; coords: [number, number][]; name?: string }
+
 export type MlsCriteria = {
   statuses?: MlsStatus[]
   propertyType?: string
@@ -491,6 +496,8 @@ export type MlsCriteria = {
   excludeZips?: string[]
   mlsAreas?: string[]
   subdivisions?: string[]
+  /** Drawn, radius, travel-time or place-outline areas: includes minus excludes. */
+  areas?: MapArea[]
   streetNumber?: string
   streetName?: string
   parcelNumber?: string
@@ -558,6 +565,34 @@ function cleanRange(value: unknown): Range | undefined {
   return { ...(min != null ? { min } : {}), ...(max != null ? { max } : {}) }
 }
 
+const MAX_MAP_AREAS = 20
+const MAX_AREA_POINTS = 500
+
+function cleanMapAreas(value: unknown): MapArea[] {
+  if (!Array.isArray(value)) return []
+  const out: MapArea[] = []
+  for (const item of value.slice(0, MAX_MAP_AREAS)) {
+    if (!item || typeof item !== 'object') continue
+    const v = item as Record<string, unknown>
+    const coords = (Array.isArray(v['coords']) ? v['coords'] : [])
+      .slice(0, MAX_AREA_POINTS)
+      .filter(
+        (pt): pt is [number, number] =>
+          Array.isArray(pt) &&
+          pt.length >= 2 &&
+          Number.isFinite(pt[0]) &&
+          Number.isFinite(pt[1]) &&
+          Math.abs(pt[0] as number) <= 180 &&
+          Math.abs(pt[1] as number) <= 90,
+      )
+      .map((pt) => [Number(pt[0]), Number(pt[1])] as [number, number])
+    if (coords.length < 3) continue
+    const name = cleanText(v['name'], 60)
+    out.push({ type: v['type'] === 'exclude' ? 'exclude' : 'include', coords, ...(name ? { name } : {}) })
+  }
+  return out
+}
+
 function pick<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
   return allowed.find((a) => a === value)
 }
@@ -592,6 +627,8 @@ export function sanitizeMlsCriteria(input: unknown): MlsCriteria {
   if (zips?.length) c.zips = zips
   const excludeZips = cleanList(src['excludeZips'], 40, 10)?.filter((z) => /^\d{5}$/.test(z))
   if (excludeZips?.length) c.excludeZips = excludeZips
+  const mapAreas = cleanMapAreas(src['areas'])
+  if (mapAreas.length) c.areas = mapAreas
   const areas = cleanList(src['mlsAreas'], 60, 10)?.filter((a) => /^\d{4}$/.test(a))
   if (areas?.length) c.mlsAreas = areas
   const mlsNumbers = cleanList(src['mlsNumbers'], 100, 20)?.filter((m) => /^[A-Za-z0-9]{5,20}$/.test(m))
@@ -717,12 +754,20 @@ export function mlsCriteriaToParams(input: MlsCriteria): Record<string, unknown>
   if (c.counties) p['area'] = c.counties
   const zip = geo(c.zips, c.excludeZips)
   if (zip) p['zip'] = zip
+  if (c.areas) {
+    const includes = c.areas.filter((a) => a.type === 'include').map((a) => a.coords as Ring)
+    const excludes = c.areas.filter((a) => a.type === 'exclude').map((a) => a.coords as Ring)
+    const map = buildAllowedMap(includes.length ? JSON.stringify(includes) : null, excludes, SOUTH_FL_MAP)
+    // Exclusions cover every include area: no MLS number looks like this, so nothing matches.
+    if (map) p['map'] = map
+    else p['mlsNumber'] = ['NO-AREA-LEFT']
+  }
   if (c.mlsAreas) p['raw.MLSAreaMajor'] = c.mlsAreas
   if (c.subdivisions) p['raw.SubdivisionName'] = c.subdivisions.map((s) => `contains:${s}`)
   if (c.streetNumber) p['streetNumber'] = c.streetNumber
   if (c.streetName) p['streetName'] = c.streetName
   if (c.parcelNumber) p['raw.ParcelNumber'] = `contains:${c.parcelNumber.replace(/[^0-9A-Za-z]/g, '')}`
-  if (c.mlsNumbers) p['mlsNumber'] = c.mlsNumbers
+  if (c.mlsNumbers && !p['mlsNumber']) p['mlsNumber'] = c.mlsNumbers
   if (c.listOfficeId) p['raw.ListOfficeMlsId'] = c.listOfficeId
   if (c.listOfficeName) p['raw.ListOfficeName'] = `contains:${c.listOfficeName}`
 
@@ -796,6 +841,15 @@ function rangeText(r: Range | undefined, unit: string, fmt: (n: number) => strin
 
 const labelOf = (options: readonly Option[], value: string) => options.find((o) => o.value === value)?.label || value
 
+function areaNames(areas: MapArea[] | undefined, type: MapArea['type']): string[] {
+  const list = (areas || []).filter((a) => a.type === type)
+  if (!list.length) return []
+  const named = list.map((a) => a.name).filter((n): n is string => Boolean(n))
+  const unnamed = list.length - named.length
+  if (unnamed) named.push(type === 'include' ? `${unnamed} map area${unnamed > 1 ? 's' : ''}` : `${unnamed} drawn area${unnamed > 1 ? 's' : ''}`)
+  return named
+}
+
 export function describeMlsCriteria(input: MlsCriteria): string[] {
   const c = sanitizeMlsCriteria(input)
   const parts: string[] = []
@@ -813,6 +867,8 @@ export function describeMlsCriteria(input: MlsCriteria): string[] {
     c.zips?.length ? `ZIP ${c.zips.join(', ')}` : null,
     c.excludeCities?.length && !c.cities?.length ? `not ${c.excludeCities.join(', ')}` : null,
     c.excludeZips?.length && !c.zips?.length ? `not ZIP ${c.excludeZips.join(', ')}` : null,
+    ...areaNames(c.areas, 'include'),
+    ...areaNames(c.areas, 'exclude').map((n) => (/^not /i.test(n) ? n : `not ${n}`)),
     c.mlsAreas?.length ? `MLS area ${c.mlsAreas.join(', ')}` : null,
     c.subdivisions?.length ? `Subdivision: ${c.subdivisions.join(', ')}` : null,
     c.streetName ? `${c.streetNumber ? `${c.streetNumber} ` : ''}${c.streetName}` : null,
