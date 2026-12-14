@@ -9,7 +9,7 @@
  */
 
 import mongoose from 'mongoose'
-import { SavedSearchModel, type ISavedSearch } from '../models/SavedSearch.js'
+import { SavedSearchModel, type IPolygonZone, type ISavedSearch } from '../models/SavedSearch.js'
 import { SiteUserModel } from '../models/SiteUser.js'
 import { listingsService, logger, siteSavedSearchDigestService } from './instances.js'
 import { trackLeadActivitySafe } from './leadActivity.js'
@@ -25,6 +25,7 @@ import { applyTagsToPerson, findPersonIdByEmail } from './suresend.js'
 import { RplSortBy } from '../types/repliers.js'
 import { cleanCcEmails, hasInvalidCc } from './alertCopies.js'
 import { ApiError } from '../lib/errors.js'
+import { savedSearchAreas } from './savedSearchMap.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
 
 export const AGENT_FREQUENCIES = ['daily', 'weekly', 'biweekly', 'monthly'] as const
@@ -46,6 +47,8 @@ export type AgentSearchRow = {
   summary: string[]
   criteria: MlsCriteria | null
   filters: Record<string, unknown>
+  /** A lead's own search: its drawn areas or saved map view, for the agent editor. */
+  areas?: IPolygonZone[]
   reasons?: string[]
   basis?: string
   agentName?: string
@@ -84,9 +87,15 @@ function toRow(doc: ISavedSearch): AgentSearchRow {
   const filters = (doc.filters || {}) as Record<string, unknown>
   const criteria = filters['mls'] && typeof filters['mls'] === 'object' ? (filters['mls'] as MlsCriteria) : null
   const kind: AgentSearchRow['kind'] = doc.autoManaged ? 'auto' : doc.createdBy === 'agent' ? 'agent' : 'lead'
+  const areas = criteria ? undefined : savedSearchAreas(doc.polygons || [], doc.mapBounds)
   const summary = criteria
     ? describeMlsCriteria(criteria)
-    : [describeAutoSearch(filters as AutoSearchFilters)].filter(Boolean)
+    : [
+        describeAutoSearch(filters as AutoSearchFilters),
+        ...(areas || []).map((a, i) =>
+          a.type === 'exclude' ? (/^not /i.test(a.name || '') ? a.name : `not ${a.name || `area ${i + 1}`}`) : a.name || `map area ${i + 1}`,
+        ),
+      ].filter((x): x is string => Boolean(x))
   return {
     searchId: `site_${String(doc._id)}`,
     id: String(doc._id),
@@ -99,6 +108,7 @@ function toRow(doc: ISavedSearch): AgentSearchRow {
     summary,
     criteria,
     filters,
+    ...(areas?.length ? { areas } : {}),
     reasons: doc.autoReasons?.length ? doc.autoReasons : undefined,
     basis: doc.autoBasis || undefined,
     agentName: doc.agentName || undefined,

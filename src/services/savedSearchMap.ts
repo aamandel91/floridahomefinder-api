@@ -36,3 +36,27 @@ export function savedSearchMap(
     SOUTH_FL_MAP,
   )
 }
+
+/**
+ * The search's area as zones an agent can edit: its drawn areas, or the map
+ * view it was saved with (as one include area) when none were drawn.
+ */
+export function savedSearchAreas(
+  polygons: IPolygonZone[] = [],
+  mapBounds?: IMapBounds,
+): IPolygonZone[] {
+  if (polygons.some((z) => z.type === 'include') || !mapBounds) return polygons
+  const { ne, sw } = mapBounds
+  const view: IPolygonZone = {
+    type: 'include',
+    name: 'Map view when saved',
+    coords: [
+      [sw[0], ne[1]],
+      [ne[0], ne[1]],
+      [ne[0], sw[1]],
+      [sw[0], sw[1]],
+      [sw[0], ne[1]],
+    ],
+  }
+  return [view, ...polygons]
+}
