@@ -24,6 +24,7 @@ import {
 } from '../services/urlRedirects.js'
 import { getRegistrationGate, saveRegistrationGate } from '../services/registrationGate.js'
 import { getEmailSwitches, saveEmailSwitches } from '../services/emailSwitches.js'
+import { gateStats, isGateEvent, isGateVariant, recordGateEvent } from '../services/gatePopupStats.js'
 import { getHiddenPhotoEntries } from '../services/hiddenListingPhotos.js'
 
 const upload = multer({
@@ -556,6 +557,28 @@ router.put('/registration-gate', requireAdminApi, async (req: Request, res: Resp
 })
 
 // ─── Automated email switches (admin only) ──────────────────────────────────
+
+/** Sign-up popup A/B counts. Public write (one counter bump), admin read. */
+router.post('/registration-gate/event', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { variant, event } = (req.body || {}) as { variant?: unknown; event?: unknown }
+    if (!isGateVariant(variant) || !isGateEvent(event)) {
+      return res.status(400).json({ message: 'Unknown variant or event' })
+    }
+    await recordGateEvent(variant, event)
+    res.json({ ok: true })
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.get('/registration-gate/stats', requireAdminApi, async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await gateStats())
+  } catch (err) {
+    next(err)
+  }
+})
 
 router.get('/email-switches', requireAdminApi, async (_req: Request, res: Response, next: NextFunction) => {
   try {
