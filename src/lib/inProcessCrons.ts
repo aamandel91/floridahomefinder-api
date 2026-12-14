@@ -17,6 +17,7 @@ import { refreshRecentAutoSearches } from '../services/autoSearch.js'
 import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
 import { sendAdminStatsReport, type ReportKind } from '../services/adminStatsReport.js'
 import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
+import { syncTeamFromSureSend } from '../services/teamSureSendSync.js'
 import { processSavedHomeAlerts } from '../services/savedHomeAlerts.js'
 import { processOpenHouseEmails } from '../services/openHouseEmail.js'
 
@@ -182,8 +183,11 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   // One club at a time, production only. A dev server warm stampedes Repliers
   // and the listings route then hangs. Local warming is the HTTP cron.
   if (process.env.NODE_ENV === 'production') {
+    // Hourly, not every 15 min: the 15-min club cache expired between runs,
+    // so every run re-fetched every club from Repliers whether or not anyone
+    // visited. Visitors still refresh a club on demand after 15 minutes.
     cron.schedule(
-      '*/15 * * * *',
+      '5 * * * *',
       async () => {
         try {
           logger.info('[cron] club-listings-warm starting')
@@ -198,7 +202,7 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       },
       { name: 'club-listings-warm', noOverlap: true },
     )
-    logger.info('[cron] club-listings-warm scheduled every 15 minutes')
+    logger.info('[cron] club-listings-warm scheduled hourly at :05')
 
     // Stored sold-homes index for the sold sitemap: recent sales once a day,
     // then a few older months each hour until it reaches 2016.
@@ -218,6 +222,21 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'sold-listing-index', noOverlap: true },
     )
     logger.info('[cron] sold-listing-index scheduled hourly at :50')
+
+    // /team roster follows the SureSend user list, nightly at midnight ET.
+    cron.schedule(
+      '0 0 * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('team-suresend-sync', () => syncTeamFromSureSend())
+          logger.info({ data: { users: result.users, changes: result.changes.length } }, '[cron] team-suresend-sync done')
+        } catch (err) {
+          logger.error({ err }, '[cron] team-suresend-sync failed')
+        }
+      },
+      { name: 'team-suresend-sync', timezone: 'America/New_York', noOverlap: true },
+    )
+    logger.info('[cron] team-suresend-sync scheduled nightly at midnight ET')
 
     // Neighborhood pages: new MLS spellings become suggestions, stats refresh.
     cron.schedule(

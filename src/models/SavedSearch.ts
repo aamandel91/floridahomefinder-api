@@ -4,6 +4,8 @@ import { defaultSchemaOptions } from './schemaOptions.js'
 export interface IPolygonZone {
   type: 'include' | 'exclude'
   coords: number[][]
+  /** Buyer/agent label shown on the map and in alert emails, e.g. "Near Mom". */
+  name?: string
 }
 
 export interface IMapBounds {

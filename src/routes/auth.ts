@@ -16,6 +16,7 @@ import config from '../config.js'
 import { verifyGoogleIdToken } from '../services/oauth/googleIdToken.js'
 import { requireAuth, requireAdminApi, jwtKeys } from '../middleware/auth.js'
 import { loginRateLimit, registerRateLimit, magicLinkRateLimit } from '../middleware/rateLimit.js'
+import { blockSpamCountries } from '../middleware/spamGuard.js'
 import { toSiteUserRecord } from '../services/repliersClients.js'
 import { AdminUserModel } from '../models/AdminUser.js'
 import { OrganizationModel } from '../models/Organization.js'
@@ -394,8 +395,8 @@ async function facebookSignIn(req: Request, res: Response, next: NextFunction) {
 }
 router.post('/social/facebook', loginRateLimit, (req, res, next) => void facebookSignIn(req, res, next))
 
-router.post('/register', registerRateLimit, registerSiteUser)
-router.post('/site-signup', registerRateLimit, registerSiteUser)
+router.post('/register', blockSpamCountries(), registerRateLimit, registerSiteUser)
+router.post('/site-signup', blockSpamCountries(), registerRateLimit, registerSiteUser)
 
 router.post('/site-login', loginRateLimit, async (req, res, next) => {
   try {

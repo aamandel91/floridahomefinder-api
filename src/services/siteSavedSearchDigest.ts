@@ -48,6 +48,7 @@ import { siteAlertFrequency } from './siteAlertFrequency.js'
 import { unsubscribeAllUrl } from './emailUnsubscribe.js'
 import { agentForRecipient } from './emailAgent.js'
 import { brandEmail, button, esc, GOLD, GOLD_TEXT, homeCard, paragraph, SANS } from './emailLayout.js'
+import { savedSearchMap } from './savedSearchMap.js'
 
 const MAGIC_TTL_DAYS = 30
 /** Homes in the first email of a new saved search (newest first). Andy 2026-12-14. */
@@ -159,6 +160,8 @@ export type SiteDigestApiShape = {
   maxMaintenanceFee?: number
   map?: unknown
   excludePolygons?: [number, number][][]
+  /** Full drawn-area list with names, so "View search" reopens the same areas. */
+  polygons?: IPolygonZone[]
   pendingCount: number
   sentCount: number
   /** Why alerts are held (lead_stopped, or the CRM stage name). */
@@ -244,7 +247,11 @@ export class SiteSavedSearchDigestService {
       return this.toApiShape(existing)
     }
 
-    const { mlsNumbers, totalCount } = await this.snapshotMatches(input.filters)
+    const { mlsNumbers, totalCount } = await this.snapshotMatches(
+      input.filters,
+      Infinity,
+      savedSearchMap(input.polygons, input.mapBounds),
+    )
     const firstEmail = input.firstEmail !== false
 
     let doc: ISavedSearch
@@ -459,6 +466,11 @@ export class SiteSavedSearchDigestService {
         const changes = diffCriteria(oldFilters, patch.criteria.filters)
         const { mlsNumbers, totalCount } = await this.snapshotMatches(
           patch.criteria.filters,
+          Infinity,
+          savedSearchMap(
+            patch.criteria.polygons || doc.polygons,
+            patch.criteria.mapBounds ?? doc.mapBounds,
+          ),
         )
 
         doc.filters = patch.criteria.filters
@@ -822,7 +834,7 @@ export class SiteSavedSearchDigestService {
       userId: String(doc.userId),
       searchId: String(doc._id),
       searchName: doc.name,
-      criteria: describeCriteria(doc.filters || {}),
+      criteria: describeCriteria(doc.filters || {}, doc.polygons || []),
       tier: pace.tier,
       listings,
       remainingCount: pending.length,
@@ -838,7 +850,7 @@ export class SiteSavedSearchDigestService {
       }).catch((err) => this.logger.warn({ err }, '[SiteDigest] text alert failed'))
     }
     await this.sendAlertCopies(doc, email, user, {
-      criteria: describeCriteria(doc.filters || {}),
+      criteria: describeCriteria(doc.filters || {}, doc.polygons || []),
       tier: pace.tier,
       listings,
     })
@@ -914,7 +926,11 @@ export class SiteSavedSearchDigestService {
   }
 
   private async discoverAndEnqueue(doc: ISavedSearch, maxPages?: number): Promise<number> {
-    const { mlsNumbers, totalCount } = await this.snapshotMatches(doc.filters || {}, maxPages)
+    const { mlsNumbers, totalCount } = await this.snapshotMatches(
+      doc.filters || {},
+      maxPages,
+      savedSearchMap(doc.polygons, doc.mapBounds),
+    )
     doc.totalMatchCount = totalCount
 
     const known = new Set([
@@ -943,11 +959,24 @@ export class SiteSavedSearchDigestService {
     return result.count ?? 0
   }
 
-  private async snapshotMatches(filters: Record<string, unknown>, maxPages = Infinity): Promise<{
+  /**
+   * `map` is the saved search's area (see savedSearchMap): undefined for no
+   * area, null when exclusions cover the whole area (nothing can match).
+   */
+  private async snapshotMatches(
+    filters: Record<string, unknown>,
+    maxPages = Infinity,
+    map?: string | null,
+  ): Promise<{
     mlsNumbers: string[]
     totalCount: number
   }> {
+    // Agent MLS criteria carry their own map areas and define the whole
+    // search; an area left on the doc from before an agent edit must not override it.
+    const agentCriteria = Boolean(filters['mls'] && typeof filters['mls'] === 'object')
+    if (map === null && !agentCriteria) return { mlsNumbers: [], totalCount: 0 }
     const base = filtersToListingsSearchParams(filters)
+    if (map && !agentCriteria) base.map = map
     await applyClubCommunityScope(base as { neighborhood?: string[] })
 
     const mlsNumbers: string[] = []
@@ -1248,6 +1277,7 @@ export class SiteSavedSearchDigestService {
           : undefined,
       map: includes.length ? includes : undefined,
       excludePolygons: excludes.length ? excludes : undefined,
+      polygons: polygons.length ? polygons : undefined,
       pendingCount: (doc.pendingMlsNumbers || []).length,
       sentCount: (doc.sentMlsNumbers || []).length,
       newCount: doc.newCount || 0,

@@ -121,3 +121,47 @@ test('mirror filters keep the account page readable', () => {
   const f = mirrorSiteFilters({ cities: ['Parkland'], price: { max: 900000 }, beds: { min: 3 }, flags: { privatePool: 'Y' } })
   assert.deepEqual(f, { listingStatus: 'active', city: ['Parkland'], maxPrice: 900000, minBeds: 3, pool: 'Y' })
 })
+
+test('exclude cities and zips', () => {
+  const c = sanitizeMlsCriteria({
+    counties: ['Palm Beach'],
+    excludeCities: ['Lake Worth Beach'],
+    excludeZips: ['33460', 'bad'],
+  })
+  assert.deepEqual(c.excludeZips, ['33460'])
+  const p = mlsCriteriaToParams(c)
+  assert.deepEqual(p['city'], ['not:Lake Worth Beach'])
+  assert.deepEqual(p['zip'], ['not:33460'])
+  assert.ok(describeMlsCriteria(c).some((l) => l.includes('not Lake Worth Beach')))
+  // With an include list, an excluded city is just dropped from it.
+  const q = mlsCriteriaToParams({ cities: ['Boca Raton', 'Delray Beach'], excludeCities: ['Delray Beach'] })
+  assert.deepEqual(q['city'], ['Boca Raton'])
+})
+
+test('map areas: include minus exclude becomes the Repliers map', () => {
+  const square = (x: number, y: number, d: number): [number, number][] => [
+    [x, y], [x + d, y], [x + d, y + d], [x, y + d], [x, y],
+  ]
+  const c = sanitizeMlsCriteria({
+    areas: [
+      { type: 'include', coords: square(-80.2, 26.3, 0.1), name: '  Near the office ' },
+      { type: 'exclude', coords: square(-80.17, 26.33, 0.02), name: 'Not Mizner' },
+      { type: 'include', coords: [[1, 2]] },
+      { type: 'other', coords: square(0, 0, 'x' as unknown as number) },
+    ],
+  })
+  assert.equal(c.areas?.length, 2)
+  assert.equal(c.areas?.[0]?.name, 'Near the office')
+  const p = mlsCriteriaToParams(c)
+  const map = JSON.parse(String(p['map']))
+  assert.ok(Array.isArray(map) && map.length > 1, 'hole is triangulated into a MultiPolygon')
+  assert.ok(describeMlsCriteria(c).includes('Near the office'))
+  assert.ok(describeMlsCriteria(c).includes('Not Mizner'))
+})
+
+test('map areas: everything excluded matches nothing', () => {
+  const sq: [number, number][] = [[-80.2, 26.3], [-80.1, 26.3], [-80.1, 26.4], [-80.2, 26.4], [-80.2, 26.3]]
+  const p = mlsCriteriaToParams({ areas: [{ type: 'include', coords: sq }, { type: 'exclude', coords: sq }] })
+  assert.equal(p['map'], undefined)
+  assert.deepEqual(p['mlsNumber'], ['NO-AREA-LEFT'])
+})

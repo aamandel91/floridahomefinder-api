@@ -29,6 +29,7 @@ async function loadVtour(req: Request, res: Response, next: NextFunction) {
 
 router.post(
   '/',
+  requireAuth,
   async (req, res, next) => {
     try {
       const { error, value } = vtourCreateSchema.validate({
@@ -48,6 +49,7 @@ router.post(
 
 router.delete(
   '/:slug',
+  requireAuth,
   loadVtour,
   async (req, res, next) => {
     try {
@@ -71,6 +73,7 @@ router.delete(
 
 router.put(
   '/:slug',
+  requireAuth,
   loadVtour,
   async (req, res, next) => {
     try {
