@@ -66,6 +66,12 @@ export interface ISavedSearch extends Document {
    * you") and keeps updating it. Turns false for good once the lead edits it.
    */
   autoManaged?: boolean
+  /** Co-buyers who clicked "Stop these copies" on this search's alerts. */
+  copyStoppedEmails?: string[]
+  /** Up to 10 extra addresses an agent CC'd on this search's alerts. */
+  ccEmails?: string[]
+  /** Agent who asked for a copy of this search's alerts. */
+  agentCopyEmail?: string
   /** Auto-search: why each criterion was picked, for agents. */
   autoReasons?: string[]
   /** Auto-search: registration_page | one_listing | activity */
@@ -124,6 +130,9 @@ const SavedSearchSchema = new Schema<ISavedSearch>(
     sendTier: { type: String },
     pausedReason: { type: String },
     autoManaged: { type: Boolean },
+    copyStoppedEmails: { type: [String], default: undefined },
+    ccEmails: { type: [String], default: undefined },
+    agentCopyEmail: { type: String },
     autoReasons: { type: [String], default: undefined },
     autoBasis: { type: String },
     autoPausedReason: { type: String },

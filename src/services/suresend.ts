@@ -21,10 +21,14 @@ import {
   shouldEnrollBuyerAutomation,
   type PersonLeadRoutingState,
 } from './suresendLeadDefaults.js'
+import { resolveReferralAgent } from './referralAgents.js'
 import {
   personHasEmail,
+  primaryEmail,
+  readRelationships,
   phonesForUpdate,
   readPersonPhones,
+  readTagNames,
   type PersonPhone,
 } from './suresendPersonMatch.js'
 
@@ -61,6 +65,8 @@ export type SureSendLeadInput = {
   source?: string
   tags?: string[]
   assignedUserId?: string
+  /** Team member slug from an agent referral link (?ref=). */
+  referralAgent?: string
   propertyAddress?: string
   mlsNumber?: string
   customFields?: Record<string, string | number | boolean>
@@ -468,6 +474,7 @@ type PersonSearchHit = PersonLeadRoutingState & {
   phones?: PersonPhone[]
   source?: string
   customFields?: Record<string, unknown>
+  tags?: string[]
 }
 
 let cachedDefaultAssignedUserId: string | null = null
@@ -549,6 +556,7 @@ async function searchByEmail(email: string): Promise<PersonSearchHit[]> {
       phones: Array.isArray(row?.phones) ? readPersonPhones(row) : undefined,
       source: typeof row?.source === 'string' ? row.source : undefined,
       customFields: readCustomFieldsRecord(row?.customFields),
+      tags: readTagNames(row?.tags),
     }))
     .filter((row) => row.id)
 }
@@ -671,12 +679,60 @@ export async function findPersonIdByEmail(email: string): Promise<string | null>
   return existing[0]?.id || null
 }
 
+let relationshipsLogged = false
+
+/**
+ * The lead's spouse / partner in SureSend (contact relationships), with
+ * emails. Empty when SureSend is not configured, the lead is not found, or
+ * the API returns no relationships. Logs once whether the field came back.
+ */
+export async function findHouseholdContactsByEmail(
+  email: string,
+): Promise<Array<{ email: string; name?: string }>> {
+  const normalized = email.trim().toLowerCase()
+  if (!normalized || !config.suresend.apiToken) return []
+  const hit = (await searchByEmail(normalized))[0]
+  if (!hit) return []
+  const raw = await request<Record<string, unknown>>(`/people/${hit.id}`)
+  const { present, list } = readRelationships(raw)
+  if (!relationshipsLogged) {
+    relationshipsLogged = true
+    console.info(`[SureSend] person record ${present ? 'includes' : 'has no'} relationships field`)
+  }
+  const out: Array<{ email: string; name?: string }> = []
+  for (const rel of list.slice(0, 3)) {
+    let relEmail = rel.emails[0]
+    if (!relEmail && rel.personId) {
+      try {
+        relEmail = primaryEmail(await request<Record<string, unknown>>(`/people/${rel.personId}`))
+      } catch (err) {
+        console.error('[SureSend] Failed to load related person:', err)
+      }
+    }
+    if (relEmail) out.push({ email: relEmail, ...(rel.name ? { name: rel.name } : {}) })
+  }
+  return out
+}
+
 /** The person's SureSend stage by exact email, or undefined (no match / not configured). */
 export async function findPersonStageByEmail(email: string): Promise<string | undefined> {
   const normalized = email.trim().toLowerCase()
   if (!normalized || !config.suresend.apiToken) return undefined
   const existing = await searchByEmail(normalized)
   return existing[0]?.stage || undefined
+}
+
+/**
+ * Whether the person with this exact email has the tag (case-insensitive).
+ * undefined = SureSend not configured or no person found.
+ */
+export async function personHasTag(email: string, tag: string): Promise<boolean | undefined> {
+  const normalized = email.trim().toLowerCase()
+  if (!normalized || !config.suresend.apiToken) return undefined
+  const existing = await searchByEmail(normalized)
+  if (!existing.length) return undefined
+  const want = tag.trim().toLowerCase()
+  return existing.some((p) => (p.tags || []).some((t) => t.trim().toLowerCase() === want))
 }
 
 export type SureSendActivityProperty = {
@@ -748,7 +804,7 @@ export async function createTaskForPerson(
 
 export async function syncLead(
   raw: SureSendLeadInput,
-): Promise<{ personId: string; submissionId: string }> {
+): Promise<{ personId: string; submissionId: string; assignedUserId?: string }> {
   const input =
     raw.formType === 'financing_request' ? await withLenderFollowUp(raw) : raw
   const email = String(input.email || '').trim()
@@ -820,7 +876,20 @@ export async function syncLead(
     }
   }
 
-  const defaultAssignedUserId = await resolveDefaultAssignedUserId()
+  // Agent referral link: that agent replaces the default assignee, so it
+  // never overrides an explicit assignee or an existing lead's agent.
+  const referral = input.referralAgent
+    ? await resolveReferralAgent(input.referralAgent).catch((err) => {
+        console.error('[SureSend] referral agent lookup failed:', err)
+        return null
+      })
+    : null
+  if (referral) {
+    const line = `Came through ${referral.name}'s referral link.`
+    sessionNote = sessionNote ? `${sessionNote}\n\n${line}` : line
+  }
+  const defaultAssignedUserId =
+    referral?.crmUserId ?? (await resolveDefaultAssignedUserId())
   const routing = mergeLeadRoutingFields({
     isNew: isNewPerson,
     inputAssignedUserId: input.assignedUserId,
@@ -1003,7 +1072,12 @@ export async function syncLead(
     }
   }
 
-  return { personId, submissionId: submissionIdForLead(submissionEvent, personId) }
+  return {
+    personId,
+    submissionId: submissionIdForLead(submissionEvent, personId),
+    // The lead's agent: a new assignee, else the one they already had.
+    assignedUserId: routing.assignedUserId || existingRouting?.assignedUserId?.trim() || undefined,
+  }
 }
 
 // ─── "FHF | ..." lead-activity fields (services/suresendLeadFields.ts) ────

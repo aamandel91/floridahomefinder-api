@@ -42,6 +42,7 @@ function agentContext(req: Request): AgentContext {
     fullName: text(src['fullName']),
     phone: text(src['phone']),
     agentName: text(src['agentName']),
+    agentEmail: text(src['agentEmail']),
   }
 }
 
@@ -78,7 +79,7 @@ router.get('/', async (req, res, next) => {
   }
 })
 
-/** POST /agent-searches { email, name, criteria, frequency, sendCurrentNow, notes } */
+/** POST /agent-searches { email, name, criteria, frequency, sendCurrentNow, notes, cc?, agentCopy? } */
 router.post('/', async (req, res, next) => {
   try {
     const ctx = agentContext(req)
@@ -100,7 +101,7 @@ router.put('/lead-auto', async (req, res, next) => {
   }
 })
 
-/** PATCH /agent-searches/:id { email, name?, criteria?, frequency?, status? } */
+/** PATCH /agent-searches/:id { email, name?, criteria?, frequency?, status?, sendCurrentNow?, cc?, agentCopy? } */
 router.patch('/:id', async (req, res, next) => {
   try {
     const ctx = agentContext(req)

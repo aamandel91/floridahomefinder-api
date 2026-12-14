@@ -18,6 +18,10 @@ import { maxSegmentCount } from './listingSitemapPlan.js'
 export type ListingSitemapRow = {
   mlsNumber: string
   updatedOn: string | null
+  /** MLS neighborhood (address.neighborhood); kept for the sold index's neighborhood stats. */
+  neighborhood?: string
+  /** Sold rows only. */
+  soldPrice?: number
   images: string[]
   hideAddress: boolean
   address: {

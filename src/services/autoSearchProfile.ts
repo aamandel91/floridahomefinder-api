@@ -49,7 +49,7 @@ export type HomeType = 'house' | 'condo' | 'townhouse' | 'villa'
 
 /** MLS `style` values per home type (mirrors the site's filter bar). */
 export const STYLES: Record<HomeType, string[]> = {
-  house: ['Single Family Residence', 'Residential', 'Manufactured Home', 'Mobile Home', 'Cabin'],
+  house: ['Single Family Residence'],
   condo: ['Condominium', 'Apartment', 'Stock Cooperative'],
   townhouse: ['Townhouse'],
   villa: ['Villa'],
@@ -485,4 +485,12 @@ export function describeAutoSearch(f: AutoSearchFilters): string {
   if (extras.length) s += `, with ${extras.join(', ')}`
   if (f.senior55 === 'Y') s += ', 55+ communities only'
   return s
+}
+
+/**
+ * The SureSend tag a lead needs before FHF makes or sends an auto-search
+ * (Andy 2026-12-14). Removing the tag pauses it.
+ */
+export function autoSearchTag(): string {
+  return process.env['AUTO_SEARCH_TAG']?.trim() || 'FHF Auto Search'
 }

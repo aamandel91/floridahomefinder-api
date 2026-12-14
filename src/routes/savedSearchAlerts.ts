@@ -4,6 +4,7 @@ import { verifyEngagementToken } from '../lib/emailEngagementToken.js'
 import { searchIdFromCampaign } from '../services/alertEmailLog.js'
 import { logger, siteSavedSearchDigestService } from '../services/instances.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
+import { tagUnsubscribed } from '../services/alertTags.js'
 
 /**
  * "Stop this alert" from a saved-search email. The signed token is the
@@ -17,14 +18,17 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
-async function stop(token: string): Promise<{ name: string; searchId: string } | null> {
+async function stop(
+  token: string,
+): Promise<{ name: string; searchId: string; copy: boolean } | null> {
   const payload = verifyEngagementToken(token, 'stop')
   const searchId = searchIdFromCampaign(payload?.campaign)
   if (!payload || !searchId) return null
   const doc = await siteSavedSearchDigestService.stopFromEmail(searchId, payload.email)
   if (!doc) return null
   logger.info({ data: { searchId, email: payload.email } }, '[savedSearchAlerts] stopped from email')
-  return { name: doc.name, searchId }
+  void tagUnsubscribed(payload.email, doc.name)
+  return { name: doc.name, searchId, copy: doc.stoppedCopy === true }
 }
 
 function page(title: string, body: string): string {
@@ -47,10 +51,15 @@ router.get('/stop/:token', async (req: Request, res: Response) => {
       return
     }
     res.type('html').send(
-      page(
-        'Alert stopped',
-        `We won't email you about <strong>${escapeHtml(done.name)}</strong> anymore. Your other searches keep running. You can turn this one back on any time.`,
-      ),
+      done.copy
+        ? page(
+            'Copies stopped',
+            `We won't send you copies of <strong>${escapeHtml(done.name)}</strong> anymore. The person you shop with still gets their alert.`,
+          )
+        : page(
+            'Alert stopped',
+            `We won't email you about <strong>${escapeHtml(done.name)}</strong> anymore. Your other searches keep running. You can turn this one back on any time.`,
+          ),
     )
   } catch (err) {
     logger.error({ err }, '[savedSearchAlerts] stop failed')

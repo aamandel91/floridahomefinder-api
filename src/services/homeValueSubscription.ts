@@ -21,6 +21,7 @@ import {
 } from './homeValueEmail.js'
 import { applyTagsToPerson } from './suresend.js'
 import { logger } from './instances.js'
+import { emailEnabled } from './emailSwitches.js'
 
 export const HOME_VALUE_UPDATES_TAG = 'Home Value Updates'
 export const BIWEEKLY_MS = 14 * 24 * 60 * 60 * 1000
@@ -114,6 +115,7 @@ function emailPayloadFromSub(
     viewUrl: opts.viewUrl,
     isTest: opts.isTest,
     isUpdate: opts.isUpdate,
+    subscriptionId: String(sub._id),
   }
 }
 
@@ -339,6 +341,8 @@ export async function processDueHomeValueUpdates(limit = 25): Promise<{
   sent: number
   failed: number
 }> {
+  // Admin switch: leave subscriptions due so they send once it's back on.
+  if (!(await emailEnabled('homeValueUpdates'))) return { processed: 0, sent: 0, failed: 0 }
   const now = new Date()
   const due = await HomeValueSubscriptionModel.find({
     status: 'active',

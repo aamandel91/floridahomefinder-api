@@ -17,6 +17,15 @@ import {
   type CtaSettingsValue,
 } from '../lib/ctaSettingsNormalize.js'
 
+import {
+  getRedirects,
+  saveRedirects,
+  validateRedirects,
+} from '../services/urlRedirects.js'
+import { getRegistrationGate, saveRegistrationGate } from '../services/registrationGate.js'
+import { getEmailSwitches, saveEmailSwitches } from '../services/emailSwitches.js'
+import { getHiddenPhotoEntries } from '../services/hiddenListingPhotos.js'
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 2 * 1024 * 1024 }, // 2 MB
@@ -482,6 +491,83 @@ router.put('/site-navigation', requireAdminApi, async (req: Request, res: Respon
     if ('error' in result) return res.status(400).json({ message: result.error })
     await adminSettingsService.updateSetting(SITE_NAVIGATION_KEY, result)
     res.json(result)
+  } catch (err) {
+    next(err)
+  }
+})
+
+// ─── Hidden listing photos ───────────────────────────────────────────────────
+
+// Public GET — MLS numbers whose photos are hidden (the website strips them
+// from its direct Repliers calls too). Edited under /admin/hidden-photos.
+router.get('/hidden-photos', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const entries = await getHiddenPhotoEntries()
+    res
+      .setHeader('Cache-Control', 'public, max-age=60, s-maxage=60')
+      .json({ mlsNumbers: entries.map((e) => e.mlsNumber) })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// ─── URL redirects ───────────────────────────────────────────────────────────
+
+// Public GET — read by the website middleware (cached there for a minute).
+router.get('/redirects', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res
+      .setHeader('Cache-Control', 'public, max-age=60, s-maxage=60')
+      .json({ redirects: await getRedirects() })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// Admin PUT — replace the full list.
+router.put('/redirects', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = validateRedirects(req.body?.redirects)
+    if ('error' in result) return res.status(400).json({ message: result.error })
+    res.json({ redirects: await saveRedirects(result.redirects, req.user?.email) })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// ─── Registration gate (sign-up prompt on listing pages) ────────────────────
+
+router.get('/registration-gate', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res
+      .setHeader('Cache-Control', 'public, max-age=60, s-maxage=60')
+      .json(await getRegistrationGate())
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.put('/registration-gate', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await saveRegistrationGate(req.body, req.user?.email))
+  } catch (err) {
+    next(err)
+  }
+})
+
+// ─── Automated email switches (admin only) ──────────────────────────────────
+
+router.get('/email-switches', requireAdminApi, async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await getEmailSwitches())
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.put('/email-switches', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await saveEmailSwitches(req.body, req.user?.email))
   } catch (err) {
     next(err)
   }

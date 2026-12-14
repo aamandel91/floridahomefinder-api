@@ -308,6 +308,12 @@ export interface AppConfig {
     /** Optional buyer-drip automation UUID — enroll after tags when set. */
     leadAutomationId: string
   }
+  /** Texts to agents (tour requests). Off until all three are set. */
+  twilio: {
+    accountSid: string
+    authToken: string
+    fromNumber: string
+  }
 }
 const proximitySearchConfig = {
   lat: process.env['PROXIMITY_SEARCH_LAT'] || '45.420779',
@@ -579,10 +585,10 @@ const config: AppConfig = {
     scrubbing_force_display_public_yes:
       process.env['SETTINGS_SCRUBBING_FORCE_DISPLAY_PUBLIC_YES'] === 'true',
     defaults: {
-      boardId: (process.env['APP_DEFAULTS_BOARDIDS'] || '110')
+      boardId: (process.env['APP_DEFAULTS_BOARDIDS'] || '175,177')
         .split(',')
         .map((v) => parseInt(v)),
-      locations_boardId: parseInt(process.env['APP_LOCATIONS_BOARDID'] || '110')
+      locations_boardId: parseInt(process.env['APP_LOCATIONS_BOARDID'] || '175')
     },
     locations: {
       drop_coordinates:
@@ -592,7 +598,7 @@ const config: AppConfig = {
       allowed_areas: (process.env['SETTINGS_LOCATIONS_ALLOWED_AREAS'] || '')
         .split(',')
         .map((v) => v.toLowerCase()),
-      boardId: parseInt(process.env['APP_LOCATIONS_BOARDID'] || '110'),
+      boardId: parseInt(process.env['APP_LOCATIONS_BOARDID'] || '175'),
       active_count_limit: parseInt(
         process.env['SETTINGS_LOCATIONS_ACTIVE_COUNT_LIMIT'] || '5'
       )
@@ -724,6 +730,11 @@ const config: AppConfig = {
     defaultLeadStage: process.env['SURESEND_DEFAULT_LEAD_STAGE'] || 'New Lead',
     defaultAssignedUserId: process.env['SURESEND_DEFAULT_ASSIGNED_USER_ID'] || '',
     leadAutomationId: process.env['SURESEND_LEAD_AUTOMATION_ID'] || '',
+  },
+  twilio: {
+    accountSid: process.env['TWILIO_ACCOUNT_SID'] || '',
+    authToken: process.env['TWILIO_AUTH_TOKEN'] || '',
+    fromNumber: process.env['TWILIO_FROM_NUMBER'] || '',
   },
 }
 

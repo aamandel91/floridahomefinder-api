@@ -49,3 +49,25 @@ export function buildCoBuyerLinkedActivity(input: {
     metadata: { source: 'website_co_buyer' },
   }
 }
+
+/**
+ * Who gets a copy of a lead's saved-search alert: linked co-buyers with an
+ * email, minus the lead and anyone who stopped copies of this search.
+ */
+export function alertCopyRecipients(input: {
+  leadEmail: string
+  coBuyers: Array<{ email?: string | null; name?: string | null }>
+  stoppedEmails?: string[] | null
+}): Array<{ email: string; name?: string }> {
+  const lead = input.leadEmail.trim().toLowerCase()
+  const stopped = new Set((input.stoppedEmails || []).map((e) => e.trim().toLowerCase()))
+  const seen = new Set<string>()
+  const out: Array<{ email: string; name?: string }> = []
+  for (const c of input.coBuyers) {
+    const email = (c.email || '').trim().toLowerCase()
+    if (!email || email === lead || stopped.has(email) || seen.has(email)) continue
+    seen.add(email)
+    out.push({ email, ...(c.name?.trim() ? { name: c.name.trim() } : {}) })
+  }
+  return out.slice(0, MAX_CO_BUYERS)
+}

@@ -37,8 +37,12 @@ import { RplStatus } from '../types/repliers.js'
 import { alertPace, isEmailDue, latestDate, stageHold } from './alertPacing.js'
 import { describeCriteria } from './savedSearchSummary.js'
 import { logAlertEmail } from './alertEmailLog.js'
+import { sendSmsAlert } from './smsAlerts.js'
+import { emailEnabled } from './emailSwitches.js'
 import { signEngagementToken } from '../lib/emailEngagementToken.js'
-import { findPersonStageByEmail } from './suresend.js'
+import { findHouseholdContactsByEmail, findPersonStageByEmail } from './suresend.js'
+import { alertCopyRecipients, displayFirstName } from './coBuyers.js'
+import { extraCopyRecipients, type CopyRole } from './alertCopies.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
 
 const GOLD = '#7d6824'
@@ -639,9 +643,26 @@ export class SiteSavedSearchDigestService {
     }
   }
 
+  /**
+   * Email a search's queued matches now instead of waiting for the daily run
+   * (agent ticked "Email current matches now"). Stage holds and the admin
+   * email switch still apply; the pace does not.
+   */
+  async sendNow(searchId: string): Promise<{ sent: boolean }> {
+    if (!isMongoObjectId(searchId)) return { sent: false }
+    const doc = await SavedSearchModel.findOne({
+      _id: searchId,
+      deliveryMode: 'site_digest',
+      deliveryStatus: 'active',
+    })
+    if (!doc) return { sent: false }
+    return this.processOne(doc, (email) => findPersonStageByEmail(email), { force: true })
+  }
+
   private async processOne(
     doc: ISavedSearch,
     stageFor: (email: string) => Promise<string | undefined> = async () => undefined,
+    opts: { force?: boolean } = {},
   ): Promise<{ sent: boolean }> {
     await this.discoverAndEnqueue(doc)
     const now = new Date()
@@ -660,11 +681,21 @@ export class SiteSavedSearchDigestService {
       await doc.save()
       return { sent: false }
     }
+    // Admin email switch off: absorb new matches like a hold, so turning it
+    // back on doesn't send a backlog.
+    if (!(await emailEnabled(doc.autoManaged ? 'autoSearchAlerts' : 'savedSearchAlerts'))) {
+      doc.sentMlsNumbers = [...(doc.sentMlsNumbers || []), ...(doc.pendingMlsNumbers || [])]
+      doc.pendingMlsNumbers = []
+      doc.lastAlertedAt = now
+      doc.newCount = 0
+      await doc.save()
+      return { sent: false }
+    }
     if (doc.pausedReason) doc.pausedReason = undefined
 
     // Slow down instead of stopping: pace by time since the lead engaged.
     const user = await SiteUserModel.findById(doc.userId)
-      .select({ lastActivityAt: 1, lastReturnVisitAt: 1 })
+      .select({ lastActivityAt: 1, lastReturnVisitAt: 1, name: 1, coBuyerIds: 1 })
       .lean()
     const engagedAt = latestDate(
       doc.lastEngagedAt,
@@ -676,7 +707,7 @@ export class SiteSavedSearchDigestService {
     doc.sendTier = pace.tier
 
     const pending = [...(doc.pendingMlsNumbers || [])]
-    if (!pending.length || !isEmailDue(doc.lastDigestAt, pace.intervalDays, now)) {
+    if (!pending.length || (!opts.force && !isEmailDue(doc.lastDigestAt, pace.intervalDays, now))) {
       // Not due yet: matches keep queueing for the next (slower) email.
       doc.lastAlertedAt = now
       if (!pending.length) doc.newCount = 0
@@ -686,7 +717,7 @@ export class SiteSavedSearchDigestService {
 
     // Slowed-down emails are a digest of the newest matches since the last
     // send, so each one is worth opening.
-    const slowed = pace.intervalDays > 1
+    const slowed = pace.intervalDays > 1 && !opts.force
     const batch = slowed
       ? pending.splice(Math.max(0, pending.length - CRM_BATCH_SIZE))
       : pending.splice(0, CRM_BATCH_SIZE)
@@ -708,6 +739,19 @@ export class SiteSavedSearchDigestService {
       listings,
       remainingCount: pending.length,
     })
+    if (!doc.autoManaged) {
+      void sendSmsAlert({
+        userId: String(doc.userId),
+        searchId: String(doc._id),
+        searchName: doc.name,
+        count: listings.length,
+      }).catch((err) => this.logger.warn({ err }, '[SiteDigest] text alert failed'))
+    }
+    await this.sendAlertCopies(doc, email, user, {
+      criteria: describeCriteria(doc.filters || {}),
+      tier: pace.tier,
+      listings,
+    })
 
     doc.pendingMlsNumbers = pending
     doc.sentMlsNumbers = [...(doc.sentMlsNumbers || []), ...batch]
@@ -719,6 +763,64 @@ export class SiteSavedSearchDigestService {
     await doc.save()
 
     return { sent: true }
+  }
+
+  /**
+   * Co-buyers linked on the site, and the lead's spouse / partner in
+   * SureSend, get a copy of the lead's alert, each with their own "Stop these
+   * copies" link. Not for the auto-search, which follows the lead's own
+   * browsing. A failed copy never fails the lead's.
+   */
+  private async sendAlertCopies(
+    doc: ISavedSearch,
+    leadEmail: string,
+    user: { name?: string; coBuyerIds?: unknown[] } | null,
+    content: { criteria: string; tier: string; listings: CrmListingPreview[] },
+  ): Promise<void> {
+    if (doc.autoManaged) return
+    let household: Array<{ email: string; role: CopyRole }> = []
+    if (await emailEnabled('coBuyerAlertCopies')) {
+      const coBuyers = user?.coBuyerIds?.length
+        ? await SiteUserModel.find({ _id: { $in: user.coBuyerIds } })
+            .select({ email: 1, name: 1 })
+            .lean()
+        : []
+      const fromCrm = await findHouseholdContactsByEmail(leadEmail).catch((err) => {
+        this.logger.warn({ err, data: { searchId: String(doc._id) } }, '[SiteDigest] SureSend relationships failed')
+        return []
+      })
+      household = alertCopyRecipients({
+        leadEmail,
+        coBuyers: [...coBuyers, ...fromCrm],
+        stoppedEmails: doc.copyStoppedEmails,
+      }).map((r) => ({ email: r.email, role: 'household' as const }))
+    }
+    // Agent-set CC addresses and the agent's own copy (Ruuster parity).
+    const extra = extraCopyRecipients({
+      leadEmail,
+      ccEmails: doc.ccEmails,
+      agentCopyEmail: doc.agentCopyEmail,
+      stoppedEmails: doc.copyStoppedEmails,
+      alreadyCopied: household.map((r) => r.email),
+    })
+    for (const r of [...household, ...extra]) {
+      try {
+        await this.sendDigestEmail({
+          email: r.email,
+          userId: String(doc.userId),
+          searchId: String(doc._id),
+          searchName: doc.name,
+          criteria: content.criteria,
+          tier: content.tier,
+          listings: content.listings,
+          remainingCount: 0,
+          copyFrom: displayFirstName(user?.name),
+          copyRole: r.role,
+        })
+      } catch (err) {
+        this.logger.warn({ err, data: { searchId: String(doc._id), role: r.role } }, '[SiteDigest] alert copy failed')
+      }
+    }
   }
 
   private async discoverAndEnqueue(doc: ISavedSearch): Promise<number> {
@@ -854,22 +956,35 @@ export class SiteSavedSearchDigestService {
     tier: string
     listings: CrmListingPreview[]
     remainingCount: number
+    /** Set for a copy: the lead's first name. No sign-in links go in a copy. */
+    copyFrom?: string
+    /** Who the copy is for; changes the intro line. Default household. */
+    copyRole?: CopyRole
   }): Promise<void> {
-    const { url: editUrl } = await this.magicLink.generate({
-      userId: opts.userId,
-      purpose: 'site_saved_search_digest',
-      destinationPath: `/account/saved-searches/${opts.searchId}?edit=1`,
-      ttlDays: MAGIC_TTL_DAYS,
-    })
-    const { url: viewUrl } = await this.magicLink.generate({
-      userId: opts.userId,
-      purpose: 'site_saved_search_digest',
-      destinationPath: `/account/saved-searches/${opts.searchId}`,
-      ttlDays: MAGIC_TTL_DAYS,
-    })
-
     const team = backendTenant.brand.teamName
     const baseUrl = backendTenant.brand.siteUrl.replace(/\/$/, '')
+    const copy = opts.copyFrom !== undefined
+    // A copy must not carry the lead's sign-in links.
+    const editUrl = copy
+      ? ''
+      : (
+          await this.magicLink.generate({
+            userId: opts.userId,
+            purpose: 'site_saved_search_digest',
+            destinationPath: `/account/saved-searches/${opts.searchId}?edit=1`,
+            ttlDays: MAGIC_TTL_DAYS,
+          })
+        ).url
+    const viewUrl = copy
+      ? `${baseUrl}/search`
+      : (
+          await this.magicLink.generate({
+            userId: opts.userId,
+            purpose: 'site_saved_search_digest',
+            destinationPath: `/account/saved-searches/${opts.searchId}`,
+            ttlDays: MAGIC_TTL_DAYS,
+          })
+        ).url
     const engagement = { email: opts.email, campaign: `digest:${opts.searchId}` }
     const stopUrl = stopAlertUrl(baseUrl, opts.email, opts.searchId)
     const n = opts.listings.length
@@ -919,20 +1034,24 @@ export class SiteSavedSearchDigestService {
           <div style="font-size:22px;font-weight:700;margin-top:6px;">New matches</div>
         </div>
         <div style="padding:24px;">
-          <p style="margin:0 0 6px;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#777;">Your search</p>
+          <p style="margin:0 0 6px;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#777;">${copy ? `${escapeHtml(opts.copyFrom)}’s search` : 'Your search'}</p>
           <p style="margin:0 0 14px;font-size:15px;line-height:1.5;color:#333;">${escapeHtml(opts.criteria)}</p>
           <p style="margin:0 0 18px;">
-            <a href="${escapeHtml(editUrl)}" style="display:inline-block;border:1px solid ${GOLD};color:${GOLD};text-decoration:none;font-weight:700;font-size:13px;padding:8px 12px;border-radius:6px;margin:0 8px 6px 0;">Change my criteria</a>
-            <a href="${escapeHtml(stopUrl)}" style="display:inline-block;border:1px solid #bbb;color:#555;text-decoration:none;font-weight:700;font-size:13px;padding:8px 12px;border-radius:6px;margin:0 0 6px;">Stop this alert</a>
+            ${copy ? '' : `<a href="${escapeHtml(editUrl)}" style="display:inline-block;border:1px solid ${GOLD};color:${GOLD};text-decoration:none;font-weight:700;font-size:13px;padding:8px 12px;border-radius:6px;margin:0 8px 6px 0;">Change my criteria</a>`}
+            <a href="${escapeHtml(stopUrl)}" style="display:inline-block;border:1px solid #bbb;color:#555;text-decoration:none;font-weight:700;font-size:13px;padding:8px 12px;border-radius:6px;margin:0 0 6px;">${copy ? 'Stop these copies' : 'Stop this alert'}</a>
           </p>
           <p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#333;">
-            <strong>${n}</strong> new listing${n === 1 ? '' : 's'} match your saved search
-            <strong>${escapeHtml(opts.searchName)}</strong>.
+            ${
+              copy
+                ? `${escapeHtml(copyIntro(opts.copyRole, opts.copyFrom))} <strong>${n}</strong> new listing${n === 1 ? '' : 's'} match <strong>${escapeHtml(opts.searchName)}</strong>.`
+                : `<strong>${n}</strong> new listing${n === 1 ? '' : 's'} match your saved search
+            <strong>${escapeHtml(opts.searchName)}</strong>.`
+            }
           </p>
           ${cards}
           ${remainingNote}
           <p style="margin:20px 0 0;">
-            <a href="${escapeHtml(viewUrl)}" style="display:inline-block;background:${GOLD};color:#fff;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:8px;">View updates</a>
+            <a href="${escapeHtml(viewUrl)}" style="display:inline-block;background:${GOLD};color:#fff;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:8px;">${copy ? 'Search homes' : 'View updates'}</a>
           </p>
         </div>
       </div>
@@ -940,14 +1059,17 @@ export class SiteSavedSearchDigestService {
     </body></html>`
 
     const text = [
-      `Your search: ${opts.criteria}`,
+      copy
+        ? copyIntro(opts.copyRole, opts.copyFrom)
+        : '',
+      `${copy ? `${opts.copyFrom}'s` : 'Your'} search: ${opts.criteria}`,
       `${n} new listing${n === 1 ? '' : 's'} match “${opts.searchName}”.`,
       opts.remainingCount > 0
         ? `${opts.remainingCount} more will be emailed tomorrow.`
         : '',
-      `View: ${viewUrl}`,
-      `Change my criteria: ${editUrl}`,
-      `Stop this alert: ${stopUrl}`,
+      `${copy ? 'Search homes' : 'View'}: ${viewUrl}`,
+      copy ? '' : `Change my criteria: ${editUrl}`,
+      `${copy ? 'Stop these copies' : 'Stop this alert'}: ${stopUrl}`,
     ]
       .filter(Boolean)
       .join('\n\n')
@@ -962,7 +1084,11 @@ export class SiteSavedSearchDigestService {
         'List-Unsubscribe': `<${stopUrl}>`,
         'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
       },
-      customArgs: { savedSearchId: opts.searchId, alertTier: opts.tier },
+      customArgs: {
+        savedSearchId: opts.searchId,
+        alertTier: opts.tier,
+        ...(copy ? { coBuyerCopy: 'true', copyRole: opts.copyRole || 'household' } : {}),
+      },
     })
     if (result.skipped) return
     try {
@@ -1045,9 +1171,22 @@ export class SiteSavedSearchDigestService {
     }
   }
 
-  /** "Stop this alert": pause just this search (not a global unsubscribe). */
-  async stopFromEmail(searchId: string, email: string): Promise<ISavedSearch | null> {
+  /**
+   * "Stop this alert": pause just this search (not a global unsubscribe).
+   * From a co-buyer's copy, only their copies of this search stop.
+   */
+  async stopFromEmail(
+    searchId: string,
+    email: string,
+  ): Promise<(ISavedSearch & { stoppedCopy?: boolean }) | null> {
     if (!isMongoObjectId(searchId)) return null
+    const lower = email.toLowerCase()
+    const copyDoc = await SavedSearchModel.findOneAndUpdate(
+      { _id: searchId, deliveryMode: 'site_digest', email: { $ne: lower } },
+      { $addToSet: { copyStoppedEmails: lower } },
+      { new: true },
+    )
+    if (copyDoc) return Object.assign(copyDoc, { stoppedCopy: true })
     const doc = await SavedSearchModel.findOneAndUpdate(
       { _id: searchId, email: email.toLowerCase(), deliveryMode: 'site_digest' },
       { $set: { deliveryStatus: 'paused', pausedReason: 'lead_stopped' } },
@@ -1066,6 +1205,13 @@ export class SiteSavedSearchDigestService {
 }
 
 /** Signed one-click link that pauses one search. Served through the site's /backend rewrite. */
+/** First line of a copied alert, by who the copy is for. */
+export function copyIntro(role: CopyRole | undefined, from = 'Your co-buyer'): string {
+  if (role === 'agent') return `Your copy of ${from}’s alert, as you asked.`
+  if (role === 'cc') return `${from}’s agent copied you on this alert.`
+  return `You’re shopping with ${from}, so you get a copy of their alert.`
+}
+
 export function stopAlertUrl(siteUrl: string, email: string, searchId: string): string {
   const token = signEngagementToken({
     email,

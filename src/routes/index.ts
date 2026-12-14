@@ -4,6 +4,7 @@ import { requireSiteOrigin } from '../middleware/rateLimit.js'
 import authRouter from './auth.js'
 import blogsRouter from './blogs.js'
 import adminRouter from './admin.js'
+import adminMediaRouter from './adminMedia.js'
 import adminToolsRouter from './adminTools.js'
 import listingsRouter from './listings.js'
 import favoritesRouter from './favorites.js'
@@ -20,6 +21,7 @@ import marketReportsRouter, {
 import statsRouter from './stats.js'
 import vtourRouter from './vtour.js'
 import agentRouter from './agent.js'
+import smsAlertsRouter from './smsAlerts.js'
 import webhooksRouter from './webhooks/index.js'
 import organizationRouter from './organization.js'
 import leadsRouter from './leads.js'
@@ -32,6 +34,7 @@ import autosuggestRouter from './autosuggest.js'
 import searchWithSchoolsRouter from './searchWithSchools.js'
 import seoMetaTemplatesRouter from './seoMetaTemplates.js'
 import nichesRouter from './niches.js'
+import neighborhoodPagesRouter from './neighborhoodPages.js'
 import relatedBlogPostsRouter from './relatedBlogPosts.js'
 import areasRouter from './areas.js'
 import citiesAdminRouter from './citiesAdmin.js'
@@ -66,6 +69,7 @@ router.use('/auth/site-favorites/co-buyers', siteCoBuyersRouter)
 router.use('/auth', authRouter)
 router.use('/blogs', blogsRouter)
 router.use('/admin', requireAdminApi, adminRouter)
+router.use('/admin', requireAdminApi, adminMediaRouter)
 router.use('/admin', requireAdminApi, adminToolsRouter)
 router.use('/admin/home-value', requireAdminApi, homeValueAdminRouter)
 router.use('/admin/cma', requireAdminApi, cmaAdminRouter)
@@ -101,6 +105,7 @@ router.use('/searches-with-schools', requireSiteOrigin, searchWithSchoolsRouter)
 router.use('/search', requireSiteOrigin, searchWithSchoolsRouter)
 router.use('/seo-meta-templates', seoMetaTemplatesRouter)
 router.use('/niches', nichesRouter)
+router.use('/neighborhood-pages', neighborhoodPagesRouter)
 router.use('/related-blog-posts', relatedBlogPostsRouter)
 router.use('/areas', areasRouter)
 // Admin-managed cities live under /cities-admin so they cannot shadow the
@@ -125,6 +130,7 @@ router.use('/suresend', suresendRouter)
 router.use('/email-engagement', emailEngagementRouter)
 router.use('/saved-search-alerts', savedSearchAlertsRouter)
 router.use('/push', pushRouter)
+router.use('/sms-alerts', smsAlertsRouter)
 router.use('/team', teamRouter)
 // MCP (Model Context Protocol) — API-key auth handled inside the router.
 router.use('/mcp', mcpRouter)

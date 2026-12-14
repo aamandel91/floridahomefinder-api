@@ -5,6 +5,7 @@ import { ApiError } from '../lib/errors.js'
 import {
   adminService,
   adminSettingsService,
+  listingsService,
   mlsSubdivisionCurationService,
   repliersLocationsService,
 } from '../services/instances.js'
@@ -17,6 +18,15 @@ import {
 } from '../services/mlsSubdivisionCuration.js'
 import type { MlsSubdivisionConfidence } from '../types/mlsSubdivisionCuration.js'
 import { AdminUserModel } from '../models/AdminUser.js'
+import { buildEmailReport } from '../services/emailReport.js'
+import { listReferralAgents } from '../services/referralAgents.js'
+import {
+  getHiddenPhotoEntries,
+  normalizeMls,
+  saveHiddenPhotoEntries,
+  MAX_HIDDEN_PHOTOS,
+} from '../services/hiddenListingPhotos.js'
+import { RplStatus } from '../types/repliers.js'
 import { ApiKeyModel, API_KEY_SCOPES, type ApiKeyScope } from '../models/ApiKey.js'
 import { createApiKey } from '../mcp/apiKeys.js'
 import {
@@ -918,5 +928,81 @@ router.delete(
     }
   },
 )
+
+// Emails page: sends, opens and clicks for the automated emails.
+router.get('/email-report', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await buildEmailReport(Number(req.query.days) || 7))
+  } catch (err) {
+    next(err)
+  }
+})
+
+// Referral links page: active team members and whether SureSend knows them.
+router.get('/referral-agents', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json({ agents: await listReferralAgents() })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// Hide photos: closed listings whose MLS photos the site must not show.
+router.get('/hidden-photos', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json({ listings: await getHiddenPhotoEntries() })
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.post('/hidden-photos', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const mls = normalizeMls(req.body?.mlsNumber)
+    if (!mls) return res.status(400).json({ message: 'Enter an MLS number.' })
+    const entries = await getHiddenPhotoEntries()
+    if (entries.some((e) => e.mlsNumber === mls)) return res.json({ listings: entries })
+    if (entries.length >= MAX_HIDDEN_PHOTOS) {
+      return res.status(400).json({ message: `The list is full (${MAX_HIDDEN_PHOTOS}).` })
+    }
+    const found = (await listingsService.search({
+      mlsNumber: [mls],
+      status: [RplStatus.A, RplStatus.U],
+      resultsPerPage: 1,
+      listings: true,
+    } as never)) as { listings?: Array<{ address?: Record<string, unknown>; status?: string }> }
+    const listing = found.listings?.[0]
+    if (!listing) return res.status(404).json({ message: `No listing found for MLS# ${mls}.` })
+    const a = listing.address || {}
+    const address = [
+      [a['streetNumber'], a['streetName'], a['streetSuffix']].filter(Boolean).join(' '),
+      a['unitNumber'] ? `#${a['unitNumber']}` : '',
+      a['city'],
+    ]
+      .filter(Boolean)
+      .join(', ')
+    const listings = await saveHiddenPhotoEntries(
+      [{ mlsNumber: mls, address, addedAt: new Date().toISOString() }, ...entries],
+      req.user?.email,
+    )
+    res.json({ listings, active: listing.status === RplStatus.A })
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.delete('/hidden-photos/:mls', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const mls = normalizeMls(req.params['mls'])
+    const entries = await getHiddenPhotoEntries()
+    const listings = await saveHiddenPhotoEntries(
+      entries.filter((e) => e.mlsNumber !== mls),
+      req.user?.email,
+    )
+    res.json({ listings })
+  } catch (err) {
+    next(err)
+  }
+})
 
 export default router

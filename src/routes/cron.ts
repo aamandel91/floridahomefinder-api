@@ -25,6 +25,7 @@ import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
 import { setInRedis, invalidatePattern, getFromRedis, setListingSingleInRedis } from '../lib/listingsRedisCache.js'
 import { refreshListingSitemapEsCache } from '../services/listingSitemapEs.js'
 import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
+import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
 import { listingsService, statsService } from '../services/instances.js'
 import { clubMarketStatsScope } from '../lib/clubMarketStatsScope.js'
 import { repliersHeaders } from '../lib/repliersContext.js'
@@ -438,6 +439,18 @@ router.post('/auto-search', requireCronSecret, async (_req: Request, res: Respon
   const { refreshRecentAutoSearches } = await import('../services/autoSearch.js')
   const result = await refreshRecentAutoSearches()
   res.json({ ok: true, ...result })
+})
+
+/**
+ * POST /cron/admin-stats  body: { kind?: 'weekly' | 'monthly', send?: true }
+ * Returns the admin stats email for the last full week or month. Sends it to
+ * every admin user only with send: true.
+ */
+router.post('/admin-stats', requireCronSecret, async (req: Request, res: Response) => {
+  const { sendAdminStatsReport } = await import('../services/adminStatsReport.js')
+  const kind = req.body?.kind === 'monthly' ? 'monthly' : 'weekly'
+  const result = await sendAdminStatsReport(kind, { dryRun: req.body?.send !== true })
+  res.json({ ok: true, kind, ...result })
 })
 
 router.post('/club-listings-warm', requireCronSecret, async (_req: Request, res: Response) => {
@@ -903,6 +916,19 @@ router.post('/sold-listing-index', requireCronSecret, (req: Request, res: Respon
   runSoldListingIndexSync({ months })
     .then((result) => console.log('[cron] sold-listing-index done', JSON.stringify(result)))
     .catch((err) => console.error('[cron] sold-listing-index failed', err))
+})
+
+/**
+ * POST /cron/neighborhood-pages-sync
+ *
+ * Groups new MLS neighborhood spellings into suggested pages and refreshes
+ * homes-for-sale and 12-month sold stats. Also runs nightly in-process.
+ */
+router.post('/neighborhood-pages-sync', requireCronSecret, (_req: Request, res: Response) => {
+  res.status(202).json({ ok: true, started: true, job: 'neighborhood-pages-sync' })
+  syncAllNeighborhoodPages()
+    .then((result) => console.log('[cron] neighborhood-pages-sync done', JSON.stringify(result)))
+    .catch((err) => console.error('[cron] neighborhood-pages-sync failed', err))
 })
 
 // Long-running syncs run detached: handler replies 202 immediately and the

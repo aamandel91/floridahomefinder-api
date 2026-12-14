@@ -1,0 +1,37 @@
+import { Router, type Request, type Response } from 'express'
+import { logger } from '../../services/instances.js'
+import { stopAlertsForBounce } from '../../services/alertTags.js'
+import { bounceReason, verifySendgridSignature, type SgEvent } from '../../lib/alertTagRules.js'
+
+/**
+ * SendGrid Event Webhook (signed). Turn on in SendGrid > Mail Settings >
+ * Event Webhook with "Bounced" and "Dropped" events and Signed Event Webhook
+ * on; put the verification key in SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY.
+ * URL: <api>/api/webhooks/sendgrid-events
+ */
+const router = Router()
+
+router.post('/', async (req: Request, res: Response) => {
+  const key = process.env['SENDGRID_EVENT_WEBHOOK_PUBLIC_KEY']?.trim()
+  if (!key) return res.status(503).json({ message: 'Event webhook not configured' })
+  const raw = (req as Request & { rawBody?: Buffer }).rawBody
+  const sig = req.get('X-Twilio-Email-Event-Webhook-Signature') || ''
+  const ts = req.get('X-Twilio-Email-Event-Webhook-Timestamp') || ''
+  if (!raw || !sig || !ts || !verifySendgridSignature(key, raw, sig, ts)) {
+    return res.status(403).json({ message: 'Bad signature' })
+  }
+  const events = Array.isArray(req.body) ? (req.body as SgEvent[]) : []
+  let stopped = 0
+  for (const e of events) {
+    const reason = bounceReason(e)
+    if (!reason || !e.email) continue
+    try {
+      stopped += await stopAlertsForBounce(e.email, reason)
+    } catch (err) {
+      logger.warn({ err }, '[sendgrid-events] bounce handling failed')
+    }
+  }
+  res.json({ ok: true, stopped })
+})
+
+export default router

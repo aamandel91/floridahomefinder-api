@@ -4,6 +4,7 @@ import { siteSavedSearchDigestService } from '../services/instances.js'
 import { SiteUserModel } from '../models/SiteUser.js'
 import { isSiteDigestSearchId } from '../services/siteSavedSearchDigest.js'
 import type { IPolygonZone } from '../models/SavedSearch.js'
+import { tagSavedSearch } from '../services/alertTags.js'
 
 const router = Router()
 
@@ -153,6 +154,8 @@ router.post('/', requireAuth, async (req: Request, res: Response, next: NextFunc
         polygons: polygonsFromCreateBody(body),
       })
       refreshAutoSearchSoon(siteUserMongoId(req))
+      // The lead saved it themselves (Ruuster appSavedSearch parity).
+      if (!recipientEmailRaw) void tagSavedSearch(email, name)
       return res.status(201).json(result)
     }
 

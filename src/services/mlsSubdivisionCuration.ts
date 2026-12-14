@@ -1581,8 +1581,7 @@ export default class MlsSubdivisionCurationService {
 
   private async fetchNeighborhoodsForScope(
     geo: SearchAreaGeo,
-    city?: string,
-    attempt = 0
+    city?: string
   ): Promise<Record<string, number>> {
     const params = new URLSearchParams({
       aggregates: 'address.neighborhood',
@@ -1594,12 +1593,6 @@ export default class MlsSubdivisionCurationService {
 
     const url = `${this.config.repliers.base_url}/listings?${params.toString()}`
     const res = await fetch(url, { headers: this.repliersHeaders() })
-    if (res.status === 429 && attempt < 5) {
-      const wait = 1000 * (attempt + 1) ** 2
-      this.logger.warn({ city, attempt, wait }, 'Repliers 429 — backing off')
-      await this.sleep(wait)
-      return this.fetchNeighborhoodsForScope(geo, city, attempt + 1)
-    }
     if (!res.ok) {
       const text = await res.text()
       throw new Error(
