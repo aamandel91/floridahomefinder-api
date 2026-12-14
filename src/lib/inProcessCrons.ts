@@ -272,7 +272,7 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       try {
         logger.info('[cron] saved-search-digest starting')
         const result = await trackScheduledJob('saved-search-digest', () =>
-          siteSavedSearchDigestService.processDueDigests(digest.limit),
+          siteSavedSearchDigestService.processAllDueDigests(digest.limit),
         )
         logger.info({ data: result }, '[cron] saved-search-digest done')
       } catch (err) {

@@ -613,24 +613,76 @@ export class SiteSavedSearchDigestService {
   }
 
   /**
-   * Instant searches (every 10 minutes): only the newest page of matches is
-   * checked, since anything listed since the last run is on it.
+   * The scheduled daily run: every due search, `batchSize` at a time, so the
+   * run doesn't stop at the first batch. A search that errors is not retried
+   * in the same run.
    */
-  async processInstantDigests(limit = 100): Promise<{
+  async processAllDueDigests(batchSize = 100): Promise<{
     processed: number
     emailed: number
     skippedEmpty: number
     errors: number
   }> {
-    const due = await SavedSearchModel.find({
-      deliveryMode: 'site_digest',
-      deliveryStatus: 'active',
-      source: 'site',
-      alertFrequency: 'instant',
-    })
-      .sort({ lastAlertedAt: 1 })
-      .limit(limit)
-    return this.processDocs(due, { snapshotPages: 1 })
+    const startOfToday = new Date()
+    startOfToday.setHours(0, 0, 0, 0)
+    return this.processAllInBatches(
+      {
+        deliveryMode: 'site_digest',
+        deliveryStatus: 'active',
+        source: 'site',
+        alertFrequency: { $ne: 'instant' },
+        $or: [
+          { lastAlertedAt: { $exists: false } },
+          { lastAlertedAt: { $lt: startOfToday } },
+        ],
+      },
+      batchSize,
+    )
+  }
+
+  private async processAllInBatches(
+    query: Record<string, unknown>,
+    batchSize: number,
+    opts: { snapshotPages?: number } = {},
+  ): Promise<{ processed: number; emailed: number; skippedEmpty: number; errors: number }> {
+    const total = { processed: 0, emailed: 0, skippedEmpty: 0, errors: 0 }
+    const seen: unknown[] = []
+    for (;;) {
+      const due = await SavedSearchModel.find({ ...query, _id: { $nin: seen } })
+        .sort({ lastAlertedAt: 1 })
+        .limit(batchSize)
+      if (!due.length) break
+      seen.push(...due.map((d) => d._id))
+      const r = await this.processDocs(due, opts)
+      total.processed += r.processed
+      total.emailed += r.emailed
+      total.skippedEmpty += r.skippedEmpty
+      total.errors += r.errors
+      if (due.length < batchSize) break
+    }
+    return total
+  }
+
+  /**
+   * Instant searches (every 10 minutes): only the newest page of matches is
+   * checked, since anything listed since the last run is on it.
+   */
+  async processInstantDigests(batchSize = 100): Promise<{
+    processed: number
+    emailed: number
+    skippedEmpty: number
+    errors: number
+  }> {
+    return this.processAllInBatches(
+      {
+        deliveryMode: 'site_digest',
+        deliveryStatus: 'active',
+        source: 'site',
+        alertFrequency: 'instant',
+      },
+      batchSize,
+      { snapshotPages: 1 },
+    )
   }
 
   private async processDocs(
