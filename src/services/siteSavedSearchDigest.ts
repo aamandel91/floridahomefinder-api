@@ -44,6 +44,7 @@ import { findHouseholdContactsByEmail, findPersonStageByEmail } from './suresend
 import { alertCopyRecipients, displayFirstName } from './coBuyers.js'
 import { extraCopyRecipients, type CopyRole } from './alertCopies.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
+import { siteAlertFrequency } from './siteAlertFrequency.js'
 
 const GOLD = '#7d6824'
 const NAVY = '#0F1621'
@@ -123,6 +124,8 @@ export type SiteDigestCreateInput = {
   /** Recipient email for digests (self or client). */
   email: string
   name: string
+  /** daily (default) | weekly | monthly. */
+  alertFrequency?: string
   filters: Record<string, unknown>
   polygons?: IPolygonZone[]
   mapBounds?: IMapBounds
@@ -256,7 +259,7 @@ export class SiteSavedSearchDigestService {
         filters: input.filters,
         polygons: input.polygons || [],
         mapBounds: input.mapBounds,
-        alertFrequency: 'daily',
+        alertFrequency: siteAlertFrequency(input.alertFrequency) || 'daily',
         source: 'site',
         deliveryMode: 'site_digest',
         deliveryStatus: 'active',
@@ -383,6 +386,7 @@ export class SiteSavedSearchDigestService {
     patch: {
       name?: string
       deliveryStatus?: 'active' | 'paused'
+      alertFrequency?: string
       criteria?: {
         filters: Record<string, unknown>
         polygons?: IPolygonZone[]
@@ -419,6 +423,8 @@ export class SiteSavedSearchDigestService {
       )
     }
     if (patch.name?.trim()) doc.name = patch.name.trim()
+    const frequency = siteAlertFrequency(patch.alertFrequency)
+    if (frequency) doc.alertFrequency = frequency
     if (patch.deliveryStatus) {
       doc.deliveryStatus = patch.deliveryStatus
       // Turning a search back on undoes "Stop this alert".
@@ -504,8 +510,6 @@ export class SiteSavedSearchDigestService {
       }
     }
 
-    // Digests are always daily.
-    doc.alertFrequency = 'daily'
     await doc.save()
     return this.toApiShape(doc)
   }
@@ -1123,7 +1127,7 @@ export class SiteSavedSearchDigestService {
       searchId: String(doc._id),
       clientId: doc.repliersClientId || 0,
       name: doc.name,
-      notificationFrequency: 'daily',
+      notificationFrequency: doc.alertFrequency || 'daily',
       deliveryMode: 'site_digest',
       deliveryStatus: doc.deliveryStatus,
       status: doc.deliveryStatus === 'active',
