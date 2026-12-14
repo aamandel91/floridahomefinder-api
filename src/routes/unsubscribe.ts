@@ -3,6 +3,7 @@ import { repliersService, sendgridService } from '../services/instances.js'
 import config from '../config.js'
 import { verifyUnsubscribeToken, generateUnsubscribeToken } from '../lib/unsubscribeToken.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
+import { tagUnsubscribed } from '../services/alertTags.js'
 
 const router = Router()
 
@@ -33,6 +34,7 @@ async function handleUnsubscribe(
   }
 
   try {
+    void tagUnsubscribed(email)
     const result = await repliersService.clients.filter({ email, condition: 'EXACT' })
     const client = result.clients.at(0)
     if (!client) {
