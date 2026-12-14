@@ -645,8 +645,8 @@ const config: AppConfig = {
       const rawLimit = Number(process.env['CRON_SAVED_SEARCH_DIGEST_LIMIT'] || 100)
       return {
         enabled,
-        // 8:00 AM Eastern by default
-        schedule: process.env['CRON_SAVED_SEARCH_DIGEST_SCHEDULE'] || '0 8 * * *',
+        // 6:30 AM Eastern by default (Andy 2026-12-14)
+        schedule: process.env['CRON_SAVED_SEARCH_DIGEST_SCHEDULE'] || '30 6 * * *',
         timezone:
           process.env['CRON_SAVED_SEARCH_DIGEST_TZ'] || 'America/New_York',
         limit: Math.min(100, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 100)),

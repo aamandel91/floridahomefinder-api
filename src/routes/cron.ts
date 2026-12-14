@@ -1748,7 +1748,8 @@ router.post(
  * Auth: x-cron-secret
  *
  * Production schedule: in-process via `startInProcessCrons` (same web service).
- * Default: 0 8 * * * America/New_York (8:00 AM Eastern).
+ * Default: 30 6 * * * America/New_York (6:30 AM Eastern). Instant searches
+ * run every 10 minutes instead (processInstantDigests).
  * Manual / HTTP: still available; `npm run cron:saved-search-digest` for one-shot.
  */
 router.post(

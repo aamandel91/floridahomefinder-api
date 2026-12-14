@@ -41,6 +41,25 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
     logger.info('[cron] push-alerts scheduled every 5 minutes')
   }
 
+  // Instant saved-search alerts: every 10 minutes.
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_INSTANT_SEARCH_ALERTS_ENABLED'] !== 'false') {
+    cron.schedule(
+      '*/10 * * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('instant-search-alerts', () =>
+            siteSavedSearchDigestService.processInstantDigests(),
+          )
+          logger.info({ data: result }, '[cron] instant-search-alerts done')
+        } catch (err) {
+          logger.error({ err }, '[cron] instant-search-alerts failed')
+        }
+      },
+      { name: 'instant-search-alerts', noOverlap: true },
+    )
+    logger.info('[cron] instant-search-alerts scheduled every 10 minutes')
+  }
+
   // Admin stats email: weekly on Monday and monthly on the 1st, 8 AM ET.
   if (process.env.NODE_ENV === 'production' && process.env['CRON_ADMIN_STATS_ENABLED'] !== 'false') {
     const reports: [ReportKind, string][] = [
@@ -176,7 +195,7 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
     )
     logger.info('[cron] neighborhood-pages-sync scheduled daily at 4:20')
 
-    // "Homes picked for you": nightly, before the 8 AM saved-search digest.
+    // "Homes picked for you": nightly, before the 6:30 AM saved-search digest.
     cron.schedule(
       '30 3 * * *',
       async () => {

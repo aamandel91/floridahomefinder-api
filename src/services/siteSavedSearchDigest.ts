@@ -600,6 +600,7 @@ export class SiteSavedSearchDigestService {
       deliveryMode: 'site_digest',
       deliveryStatus: 'active',
       source: 'site',
+      alertFrequency: { $ne: 'instant' },
       $or: [
         { lastAlertedAt: { $exists: false } },
         { lastAlertedAt: { $lt: startOfToday } },
@@ -608,6 +609,34 @@ export class SiteSavedSearchDigestService {
       .sort({ lastAlertedAt: 1 })
       .limit(limit)
 
+    return this.processDocs(due)
+  }
+
+  /**
+   * Instant searches (every 10 minutes): only the newest page of matches is
+   * checked, since anything listed since the last run is on it.
+   */
+  async processInstantDigests(limit = 100): Promise<{
+    processed: number
+    emailed: number
+    skippedEmpty: number
+    errors: number
+  }> {
+    const due = await SavedSearchModel.find({
+      deliveryMode: 'site_digest',
+      deliveryStatus: 'active',
+      source: 'site',
+      alertFrequency: 'instant',
+    })
+      .sort({ lastAlertedAt: 1 })
+      .limit(limit)
+    return this.processDocs(due, { snapshotPages: 1 })
+  }
+
+  private async processDocs(
+    due: ISavedSearch[],
+    opts: { snapshotPages?: number } = {},
+  ): Promise<{ processed: number; emailed: number; skippedEmpty: number; errors: number }> {
     let emailed = 0
     let skippedEmpty = 0
     let errors = 0
@@ -627,7 +656,7 @@ export class SiteSavedSearchDigestService {
 
     for (const doc of due) {
       try {
-        const result = await this.processOne(doc, stageFor)
+        const result = await this.processOne(doc, stageFor, opts)
         if (result.sent) emailed += 1
         else skippedEmpty += 1
       } catch (err) {
@@ -666,9 +695,9 @@ export class SiteSavedSearchDigestService {
   private async processOne(
     doc: ISavedSearch,
     stageFor: (email: string) => Promise<string | undefined> = async () => undefined,
-    opts: { force?: boolean } = {},
+    opts: { force?: boolean; snapshotPages?: number } = {},
   ): Promise<{ sent: boolean }> {
-    await this.discoverAndEnqueue(doc)
+    await this.discoverAndEnqueue(doc, opts.snapshotPages)
     const now = new Date()
     const email = (doc.email || '').toLowerCase()
 
@@ -827,8 +856,8 @@ export class SiteSavedSearchDigestService {
     }
   }
 
-  private async discoverAndEnqueue(doc: ISavedSearch): Promise<number> {
-    const { mlsNumbers, totalCount } = await this.snapshotMatches(doc.filters || {})
+  private async discoverAndEnqueue(doc: ISavedSearch, maxPages?: number): Promise<number> {
+    const { mlsNumbers, totalCount } = await this.snapshotMatches(doc.filters || {}, maxPages)
     doc.totalMatchCount = totalCount
 
     const known = new Set([
@@ -857,7 +886,7 @@ export class SiteSavedSearchDigestService {
     return result.count ?? 0
   }
 
-  private async snapshotMatches(filters: Record<string, unknown>): Promise<{
+  private async snapshotMatches(filters: Record<string, unknown>, maxPages = Infinity): Promise<{
     mlsNumbers: string[]
     totalCount: number
   }> {
@@ -895,7 +924,7 @@ export class SiteSavedSearchDigestService {
       }
 
       const numPages = result.numPages ?? pageNum
-      if (pageNum >= numPages) break
+      if (pageNum >= numPages || pageNum >= maxPages) break
       pageNum += 1
     }
 
