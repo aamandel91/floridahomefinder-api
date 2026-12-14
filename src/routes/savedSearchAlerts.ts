@@ -4,6 +4,7 @@ import { verifyEngagementToken } from '../lib/emailEngagementToken.js'
 import { searchIdFromCampaign } from '../services/alertEmailLog.js'
 import { logger, siteSavedSearchDigestService } from '../services/instances.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
+import { tagUnsubscribed } from '../services/alertTags.js'
 
 /**
  * "Stop this alert" from a saved-search email. The signed token is the
@@ -26,6 +27,7 @@ async function stop(
   const doc = await siteSavedSearchDigestService.stopFromEmail(searchId, payload.email)
   if (!doc) return null
   logger.info({ data: { searchId, email: payload.email } }, '[savedSearchAlerts] stopped from email')
+  void tagUnsubscribed(payload.email, doc.name)
   return { name: doc.name, searchId, copy: doc.stoppedCopy === true }
 }
 

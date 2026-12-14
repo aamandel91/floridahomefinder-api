@@ -2,6 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   STYLES,
+  autoSearchTag,
   buildFromActivity,
   decay,
   describeAutoSearch,
@@ -282,4 +283,14 @@ describe('describeAutoSearch', () => {
       '3-4 bedroom single-family homes in Boca West in Boca Raton between $600,000 and $900,000, with a membership club',
     )
   })
+})
+
+it('auto-search tag defaults to "FHF Auto Search" and can be overridden', () => {
+  const saved = process.env['AUTO_SEARCH_TAG']
+  delete process.env['AUTO_SEARCH_TAG']
+  assert.equal(autoSearchTag(), 'FHF Auto Search')
+  process.env['AUTO_SEARCH_TAG'] = ' New Lead Auto '
+  assert.equal(autoSearchTag(), 'New Lead Auto')
+  if (saved === undefined) delete process.env['AUTO_SEARCH_TAG']
+  else process.env['AUTO_SEARCH_TAG'] = saved
 })

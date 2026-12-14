@@ -486,3 +486,11 @@ export function describeAutoSearch(f: AutoSearchFilters): string {
   if (f.senior55 === 'Y') s += ', 55+ communities only'
   return s
 }
+
+/**
+ * The SureSend tag a lead needs before FHF makes or sends an auto-search
+ * (Andy 2026-12-14). Removing the tag pauses it.
+ */
+export function autoSearchTag(): string {
+  return process.env['AUTO_SEARCH_TAG']?.trim() || 'FHF Auto Search'
+}
