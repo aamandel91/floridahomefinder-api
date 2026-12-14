@@ -4,6 +4,7 @@ import config from '../config.js'
 import { verifyUnsubscribeToken, generateUnsubscribeToken } from '../lib/unsubscribeToken.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
 import { tagUnsubscribed } from '../services/alertTags.js'
+import { noteEmail } from '../services/emailLayout.js'
 
 const router = Router()
 
@@ -87,17 +88,12 @@ router.post('/send-link', async (req, res, next) => {
       const unsubUrl = `${siteUrl}/unsubscribe?${params.toString()}`
       const teamName = backendTenant.brand.teamName
 
-      const html = `
-        <p>Hi,</p>
-        <p>You requested an unsubscribe link for <strong>${escapeHtml(email.trim())}</strong>.</p>
-        <p>
-          <a href="${unsubUrl}" style="color:#0070f3">Click here to unsubscribe</a>
-        </p>
-        <p style="font-size:12px;color:#888">
-          If you did not request this, you can safely ignore this email.
-        </p>
-        <p style="font-size:12px;color:#888">— ${escapeHtml(teamName)}</p>
-      `
+      const html = noteEmail({
+        headline: 'Your unsubscribe link',
+        paragraphs: [`You asked for an unsubscribe link for <strong>${escapeHtml(email.trim())}</strong>.`],
+        button: { label: 'Unsubscribe', url: unsubUrl },
+        after: ['If you did not ask for this, you can ignore this email.'],
+      })
 
       await sendgridService.send({
         to: { email: email.trim() },

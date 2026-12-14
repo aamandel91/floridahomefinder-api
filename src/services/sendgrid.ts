@@ -4,6 +4,7 @@ import type { Logger } from 'pino'
 import type { AppConfig } from '../config.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
 import { signInEmailLinks } from './emailSignInLinks.js'
+import { brandEmail, paragraph, SANS } from './emailLayout.js'
 
 export interface SendGridSendOpts {
   to: { email: string; name?: string }
@@ -197,10 +198,13 @@ export default class SendGridService {
       subject,
       replyTo: opts.fromClient.email,
       text: intro + opts.bodyText,
-      html:
-        `<p style="color:#666;font-size:13px">From: <strong>${escapeHtml(opts.fromClient.name || '')}</strong> &lt;${escapeHtml(opts.fromClient.email)}&gt;</p>` +
-        (opts.bodyHtml ||
-          `<pre style="white-space:pre-wrap;font-family:inherit">${escapeHtml(opts.bodyText)}</pre>`)
+      html: brandEmail({
+        headline: `Reply from ${opts.fromClient.name || opts.fromClient.email}`,
+        body:
+          paragraph(`From: <strong>${escapeHtml(opts.fromClient.name || '')}</strong> &lt;${escapeHtml(opts.fromClient.email)}&gt;. Hit Reply to answer them directly.`, true) +
+          (opts.bodyHtml ||
+            `<pre style="white-space:pre-wrap;font-family:${SANS};font-size:16px;line-height:1.55;color:#333333;margin:0;">${escapeHtml(opts.bodyText)}</pre>`),
+      })
     })
   }
 }

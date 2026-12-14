@@ -20,6 +20,7 @@ import type MagicLinkService from './magicLink.js'
 import type SendGridService from './sendgrid.js'
 import type { CrmListingPreview } from './crmSavedSearchEmail.js'
 import { openPixelTag, trackedListingUrl } from './emailEngagement.js'
+import { brandEmail, button, esc, homeCard, paragraph } from './emailLayout.js'
 import { savedSearchCriteriaKey } from './savedSearchCriteria.js'
 import { mlsCriteriaToParams, type MlsCriteria } from './mlsCriteria.js'
 import {
@@ -33,18 +34,7 @@ import type { RplListingsSearchDto } from '../validate/listings.js'
 export const CRM_BATCH_SIZE = 100
 export const CRM_MAX_SNAPSHOT = 2000
 
-const GOLD = '#7d6824'
-const NAVY = '#0F1621'
 const MAGIC_TTL_DAYS = 30
-
-function escapeHtml(s: string | undefined | null): string {
-  if (!s) return ''
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
 
 function formatPrice(n?: number): string | null {
   if (n == null || n <= 0) return null
@@ -745,64 +735,50 @@ export class CrmSavedSearchBatchService {
 
     const remainingNote =
       opts.remainingCount > 0
-        ? `<p style="margin:12px 0 0;color:#555;font-size:14px;">We’ll send up to ${CRM_BATCH_SIZE} more matching homes tomorrow (${opts.remainingCount.toLocaleString()} still queued).</p>`
-        : `<p style="margin:12px 0 0;color:#555;font-size:14px;">That’s all the matching homes we have for this search right now.</p>`
+        ? `We’ll send up to ${CRM_BATCH_SIZE} more matching homes tomorrow (${opts.remainingCount.toLocaleString()} still queued).`
+        : 'That’s all the matching homes we have for this search right now.'
 
-    const cards = opts.listings.length
-      ? opts.listings
-          .map((l) => {
-            const price = formatPrice(l.listPrice)
-            const details = [
-              l.beds != null ? `${l.beds} bed` : null,
-              l.baths != null ? `${l.baths} bath` : null,
-              l.sqft != null ? `${l.sqft} sqft` : null,
-            ]
-              .filter(Boolean)
-              .join(' · ')
-            const href = trackedListingUrl(`${baseUrl}${l.urlPath}`, {
-              ...engagement,
-              mlsNumber: l.mlsNumber,
-            })
-            const img = l.imageUrl
-              ? `<img src="${escapeHtml(l.imageUrl)}" alt="" width="280" style="display:block;width:100%;max-width:280px;height:160px;object-fit:cover;border-radius:8px 8px 0 0;" />`
-              : ''
-            return `<a href="${escapeHtml(href)}" style="display:block;text-decoration:none;color:${NAVY};border:1px solid #ebe7db;border-radius:8px;overflow:hidden;margin:0 0 12px;">
-              ${img}
-              <div style="padding:12px 14px;">
-                <div style="font-weight:700;font-size:16px;">${escapeHtml(price || 'Price on request')}</div>
-                <div style="font-size:13px;color:#444;margin-top:4px;">${escapeHtml(l.addressLine)}</div>
-                <div style="font-size:12px;color:#777;">${escapeHtml(l.cityLine)}</div>
-                ${details ? `<div style="font-size:12px;color:#666;margin-top:4px;">${escapeHtml(details)}</div>` : ''}
-              </div>
-            </a>`
-          })
-          .join('')
-      : ''
+    const cards = opts.listings
+      .map((l) => {
+        const details = [
+          l.beds != null ? `${l.beds} bd` : null,
+          l.baths != null ? `${l.baths} ba` : null,
+          l.sqft != null ? `${Number(l.sqft).toLocaleString('en-US')} sqft` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+        const href = trackedListingUrl(`${baseUrl}${l.urlPath}`, {
+          ...engagement,
+          mlsNumber: l.mlsNumber,
+        })
+        return homeCard({
+          url: href,
+          imageUrl: l.imageUrl,
+          headline: formatPrice(l.listPrice) || 'Price on request',
+          details,
+          addressLine: l.addressLine,
+          cityLine: l.cityLine,
+        })
+      })
+      .join('')
 
-    const html = `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#f7f5ef;font-family:Georgia,serif;">
-      <div style="max-width:560px;margin:24px auto;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #ebe7db;">
-        <div style="background:${NAVY};color:#fff;padding:20px 24px;">
-          <div style="font-size:13px;letter-spacing:0.08em;text-transform:uppercase;color:${GOLD};">${escapeHtml(team)}</div>
-          <div style="font-size:22px;font-weight:700;margin-top:6px;">${escapeHtml(opts.searchName)}</div>
-        </div>
-        <div style="padding:24px;">
-          <p style="margin:0 0 12px;font-size:16px;color:${NAVY};">${greeting}</p>
-          <p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#333;">
-            ${
-              opts.isWelcome
-                ? `We saved a search matching <strong>${opts.totalMatchCount.toLocaleString()}</strong> homes. Here are the first <strong>${opts.listings.length}</strong>.`
-                : `Here are the next <strong>${opts.listings.length}</strong> homes from your saved search.`
-            }
-          </p>
-          ${cards}
-          ${remainingNote}
-          <p style="margin:20px 0 0;">
-            <a href="${escapeHtml(viewUrl)}" style="display:inline-block;background:${GOLD};color:#fff;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:8px;">View saved searches</a>
-          </p>
-        </div>
-      </div>
-      ${openPixelTag(baseUrl, engagement)}
-    </body></html>`
+    const body = [
+      paragraph(
+        opts.isWelcome
+          ? `${esc(greeting)} we set up <strong>${esc(opts.searchName)}</strong> for you. <strong>${opts.totalMatchCount.toLocaleString()}</strong> homes match. Here are the first <strong>${opts.listings.length}</strong>.`
+          : `${esc(greeting)} here are the next <strong>${opts.listings.length}</strong> homes from <strong>${esc(opts.searchName)}</strong>.`,
+      ),
+      cards,
+      paragraph(remainingNote, true),
+      button('See my saved searches', viewUrl),
+    ].join('')
+    const html = brandEmail({
+      headline: opts.isWelcome
+        ? `We found ${opts.totalMatchCount.toLocaleString()} homes for you`
+        : `${opts.listings.length} more homes for you`,
+      body: body + openPixelTag(baseUrl, engagement),
+      why: `You get this because ${team} set up this search for you on ${backendTenant.brand.domainDisplay}.`,
+    })
 
     const text = [
       greeting,

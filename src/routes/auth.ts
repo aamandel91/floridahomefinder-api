@@ -49,6 +49,7 @@ import { buildFavoriteActivity } from '../services/favoriteActivity.js'
 import { sanitizeNote } from '../services/coBuyers.js'
 import { trackLeadActivitySafe } from '../services/leadActivity.js'
 import { markLeadActivity } from '../services/suresendLeadFields.js'
+import { noteEmail } from '../services/emailLayout.js'
 
 const scryptAsync = promisify(crypto.scrypt)
 const router = Router()
@@ -466,7 +467,12 @@ router.post('/site-login-link', loginRateLimit, async (req, res, next) => {
           signInLinks: false,
           subject: `Your ${siteName} sign-in link`,
           text: `Click to sign in to ${siteName}: ${url}\n\nThis link works for 24 hours. If you didn't ask for it, you can ignore this email.`,
-          html: `<p><a href="${url}">Sign in to ${siteName}</a></p><p>This link works for 24 hours. If you didn't ask for it, you can ignore this email.</p>`,
+          html: noteEmail({
+            headline: `Sign in to ${siteName}`,
+            paragraphs: ['Tap the button to sign in. No password needed.'],
+            button: { label: 'Sign me in', url },
+            after: ["This link works for 24 hours. If you didn't ask for it, you can ignore this email."],
+          }),
         })
       } catch (err) {
         logger.error({ err }, '[site-login-link] failed to send sign-in email')
@@ -514,7 +520,12 @@ router.post('/site-forgot-password', loginRateLimit, async (req, res, next) => {
           signInLinks: false,
           subject: `Reset your ${siteName} password`,
           text: `We received a request to reset the password for your ${siteName} account.\n\nReset your password: ${resetUrl}\n\nThis link expires in 1 hour. If you didn't ask for this, you can ignore this email.`,
-          html: `<p>We received a request to reset the password for your ${siteName} account.</p><p><a href="${resetUrl}">Reset your password</a></p><p>This link expires in 1 hour. If you didn't ask for this, you can ignore this email.</p>`,
+          html: noteEmail({
+            headline: 'Reset your password',
+            paragraphs: [`We received a request to reset the password for your ${siteName} account.`],
+            button: { label: 'Reset my password', url: resetUrl },
+            after: ["This link expires in 1 hour. If you didn't ask for this, you can ignore this email."],
+          }),
         })
       } catch (err) {
         logger.error({ err }, '[site-forgot-password] failed to send reset email')

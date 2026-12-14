@@ -45,9 +45,8 @@ import { alertCopyRecipients, displayFirstName } from './coBuyers.js'
 import { extraCopyRecipients, type CopyRole } from './alertCopies.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
 import { siteAlertFrequency } from './siteAlertFrequency.js'
+import { brandEmail, button, esc, GOLD, GOLD_TEXT, homeCard, paragraph, SANS } from './emailLayout.js'
 
-const GOLD = '#7d6824'
-const NAVY = '#0F1621'
 const MAGIC_TTL_DAYS = 30
 
 function isDuplicateKeyError(err: unknown): boolean {
@@ -57,15 +56,6 @@ function isDuplicateKeyError(err: unknown): boolean {
       'code' in err &&
       (err as { code?: number }).code === 11000,
   )
-}
-
-function escapeHtml(s: string | undefined | null): string {
-  if (!s) return ''
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
 }
 
 function formatPrice(n?: number): string | null {
@@ -823,6 +813,7 @@ export class SiteSavedSearchDigestService {
       tier: pace.tier,
       listings,
       remainingCount: pending.length,
+      picked: doc.autoManaged === true,
     })
     if (!doc.autoManaged) {
       void sendSmsAlert({
@@ -1045,6 +1036,8 @@ export class SiteSavedSearchDigestService {
     copyFrom?: string
     /** Who the copy is for; changes the intro line. Default household. */
     copyRole?: CopyRole
+    /** "Homes picked for you" (auto search): own headline and intro. */
+    picked?: boolean
   }): Promise<void> {
     const team = backendTenant.brand.teamName
     const baseUrl = backendTenant.brand.siteUrl.replace(/\/$/, '')
@@ -1078,18 +1071,12 @@ export class SiteSavedSearchDigestService {
         ? `1 new listing matches “${opts.searchName}”`
         : `${n} new listings match “${opts.searchName}”`
 
-    const remainingNote =
-      opts.remainingCount > 0
-        ? `<p style="margin:12px 0 0;color:#555;font-size:14px;">We’ll send up to ${CRM_BATCH_SIZE} more tomorrow (${opts.remainingCount.toLocaleString()} still queued).</p>`
-        : ''
-
     const cards = opts.listings
       .map((l) => {
-        const price = formatPrice(l.listPrice)
         const details = [
-          l.beds != null ? `${l.beds} bed` : null,
-          l.baths != null ? `${l.baths} bath` : null,
-          l.sqft != null ? `${l.sqft} sqft` : null,
+          l.beds != null ? `${l.beds} bd` : null,
+          l.baths != null ? `${l.baths} ba` : null,
+          l.sqft != null ? `${Number(l.sqft).toLocaleString('en-US')} sqft` : null,
         ]
           .filter(Boolean)
           .join(' · ')
@@ -1097,51 +1084,46 @@ export class SiteSavedSearchDigestService {
           ...engagement,
           mlsNumber: l.mlsNumber,
         })
-        const img = l.imageUrl
-          ? `<img src="${escapeHtml(l.imageUrl)}" alt="" width="280" style="display:block;width:100%;max-width:280px;height:160px;object-fit:cover;border-radius:8px 8px 0 0;" />`
-          : ''
-        return `<a href="${escapeHtml(href)}" style="display:block;text-decoration:none;color:${NAVY};border:1px solid #ebe7db;border-radius:8px;overflow:hidden;margin:0 0 12px;">
-              ${img}
-              <div style="padding:12px 14px;">
-                <div style="font-weight:700;font-size:16px;">${escapeHtml(price || 'Price on request')}</div>
-                <div style="font-size:13px;color:#444;margin-top:4px;">${escapeHtml(l.addressLine)}</div>
-                <div style="font-size:12px;color:#777;">${escapeHtml(l.cityLine)}</div>
-                ${details ? `<div style="font-size:12px;color:#666;margin-top:4px;">${escapeHtml(details)}</div>` : ''}
-              </div>
-            </a>`
+        return homeCard({
+          url: href,
+          imageUrl: l.imageUrl,
+          badges: ['New'],
+          headline: formatPrice(l.listPrice) || 'Price on request',
+          details,
+          addressLine: l.addressLine,
+          cityLine: l.cityLine,
+        })
       })
       .join('')
 
-    const html = `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#f7f5ef;font-family:Georgia,serif;">
-      <div style="max-width:560px;margin:24px auto;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #ebe7db;">
-        <div style="background:${NAVY};color:#fff;padding:20px 24px;">
-          <div style="font-size:13px;letter-spacing:0.08em;text-transform:uppercase;color:${GOLD};">${escapeHtml(team)}</div>
-          <div style="font-size:22px;font-weight:700;margin-top:6px;">New matches</div>
-        </div>
-        <div style="padding:24px;">
-          <p style="margin:0 0 6px;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#777;">${copy ? `${escapeHtml(opts.copyFrom)}’s search` : 'Your search'}</p>
-          <p style="margin:0 0 14px;font-size:15px;line-height:1.5;color:#333;">${escapeHtml(opts.criteria)}</p>
-          <p style="margin:0 0 18px;">
-            ${copy ? '' : `<a href="${escapeHtml(editUrl)}" style="display:inline-block;border:1px solid ${GOLD};color:${GOLD};text-decoration:none;font-weight:700;font-size:13px;padding:8px 12px;border-radius:6px;margin:0 8px 6px 0;">Change my criteria</a>`}
-            <a href="${escapeHtml(stopUrl)}" style="display:inline-block;border:1px solid #bbb;color:#555;text-decoration:none;font-weight:700;font-size:13px;padding:8px 12px;border-radius:6px;margin:0 0 6px;">${copy ? 'Stop these copies' : 'Stop this alert'}</a>
-          </p>
-          <p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#333;">
-            ${
-              copy
-                ? `${escapeHtml(copyIntro(opts.copyRole, opts.copyFrom))} <strong>${n}</strong> new listing${n === 1 ? '' : 's'} match <strong>${escapeHtml(opts.searchName)}</strong>.`
-                : `<strong>${n}</strong> new listing${n === 1 ? '' : 's'} match your saved search
-            <strong>${escapeHtml(opts.searchName)}</strong>.`
-            }
-          </p>
-          ${cards}
-          ${remainingNote}
-          <p style="margin:20px 0 0;">
-            <a href="${escapeHtml(viewUrl)}" style="display:inline-block;background:${GOLD};color:#fff;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:8px;">${copy ? 'Search homes' : 'View updates'}</a>
-          </p>
-        </div>
-      </div>
-      ${openPixelTag(baseUrl, engagement)}
-    </body></html>`
+    const picked = opts.picked === true
+    const headline = copy
+      ? `${n} new home${n === 1 ? '' : 's'} for ${opts.copyFrom}’s search`
+      : picked
+        ? `${n} new home${n === 1 ? '' : 's'} picked for you`
+        : `${n} new home${n === 1 ? '' : 's'} for “${opts.searchName}”`
+    const intro = copy
+      ? `${esc(copyIntro(opts.copyRole, opts.copyFrom))} <strong>${n}</strong> new listing${n === 1 ? '' : 's'} match <strong>${esc(opts.searchName)}</strong>.`
+      : picked
+        ? `Based on the homes you’ve been looking at, these new listings look like a fit.`
+        : `<strong>${n}</strong> new listing${n === 1 ? '' : 's'} match your saved search.`
+    const body = [
+      paragraph(intro),
+      `<p style="font-family:${SANS};margin:0 0 22px;font-size:14px;line-height:1.55;color:#555555;border-left:2px solid ${GOLD};padding:2px 0 2px 12px;">${copy ? `${esc(opts.copyFrom)}’s search` : 'Your search'}: ${esc(opts.criteria)}${copy ? '' : `<br /><a href="${esc(editUrl)}" style="color:${GOLD_TEXT};">Change my criteria</a>`}</p>`,
+      cards,
+      opts.remainingCount > 0
+        ? paragraph(`We’ll send up to ${CRM_BATCH_SIZE} more tomorrow (${opts.remainingCount.toLocaleString()} still queued).`, true)
+        : '',
+      button(copy ? 'Search homes' : 'See all my updates', viewUrl),
+    ].join('')
+    const html = brandEmail({
+      headline,
+      body: body + openPixelTag(baseUrl, engagement),
+      why: copy
+        ? `You get these copies because ${opts.copyFrom} added you to their home search on ${backendTenant.brand.domainDisplay}.`
+        : `You get this because you saved this search on ${backendTenant.brand.domainDisplay}.`,
+      stop: { url: stopUrl, label: copy ? 'Stop these copies' : 'Stop this alert' },
+    })
 
     const text = [
       copy

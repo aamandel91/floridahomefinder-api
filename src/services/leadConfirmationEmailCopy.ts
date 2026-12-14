@@ -7,13 +7,21 @@ const DOC_LABELS: Record<string, string> = {
   cma: 'Comparative Market Analysis',
 }
 
+/** "2026-12-19" -> "Sat, Dec 19". Anything else is shown as typed. */
+function readableDate(d: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d.trim())
+  if (!m) return d
+  const day = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12))
+  return day.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
+}
+
 function formatTourSlot(input: SureSendLeadInput): string | undefined {
   const cf = input.customFields
   if (!cf) return undefined
   const date = cf['preferred_tour_date'] ?? cf['preferred_call_date']
   const time = cf['preferred_tour_time'] ?? cf['preferred_call_time']
   if (!date && !time) return undefined
-  const parts = [date, time].filter(Boolean).map(String)
+  const parts = [date ? readableDate(String(date)) : '', time].filter(Boolean).map(String)
   return parts.join(' · ')
 }
 
