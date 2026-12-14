@@ -7,6 +7,7 @@ import { elasticsearchListingsService, elasticsearchSeoPagesService } from '../s
 import { syncSeoPages } from '../services/seoPagesSync.js'
 import { removeExpiredLeadTags } from '../services/leadTags.js'
 import { processSavedHomeAlerts } from '../services/savedHomeAlerts.js'
+import { processOpenHouseEmails } from '../services/openHouseEmail.js'
 import { queueAllSiteUsers, syncLeadFields } from '../services/suresendLeadFields.js'
 import { RplStandardStatus, RplStatus, RplType } from '../types/repliers.js'
 import type { RplListingsSingle } from '../services/repliers/listings.js'
@@ -1763,6 +1764,27 @@ router.post(
       Math.max(1, Number((req.body as { limit?: number })?.limit || 25)),
     )
     const result = await siteSavedSearchDigestService.processDueDigests(limit)
+    res.json({ ok: true, ...result })
+  },
+)
+
+/**
+ * POST /cron/open-house-emails  { dryRun?: boolean, email?: string }
+ *
+ * Friday open house email. dryRun counts buyers who would get one without
+ * sending; email limits the run to one buyer. Sends only when
+ * OPEN_HOUSE_EMAILS_LIVE=1 and SureSend is configured. Auth: x-cron-secret.
+ * Production: in-process, Fridays 9 AM Eastern.
+ */
+router.post(
+  '/open-house-emails',
+  requireCronSecret,
+  async (req: Request, res: Response) => {
+    const body = (req.body || {}) as { dryRun?: boolean; email?: string }
+    const result = await processOpenHouseEmails({
+      dryRun: body.dryRun === true,
+      onlyEmail: typeof body.email === 'string' && body.email ? body.email : undefined,
+    })
     res.json({ ok: true, ...result })
   },
 )
