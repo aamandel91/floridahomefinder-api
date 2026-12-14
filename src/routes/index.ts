@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { requireAdminApi } from '../middleware/auth.js'
 import { requireSiteOrigin } from '../middleware/rateLimit.js'
+import { blockSpamCountries, contactFormRateLimit } from '../middleware/spamGuard.js'
 import authRouter from './auth.js'
 import blogsRouter from './blogs.js'
 import adminRouter from './admin.js'
@@ -97,7 +98,14 @@ router.use('/content-pages', contentPagesRouter)
 router.use('/navigation', navigationRouter)
 router.use('/ai-content', aiContentRouter)
 router.use('/places', placesRouter)
-router.use('/contact', contactRouter)
+router.use(
+  '/contact',
+  blockSpamCountries((req, res) => {
+    res.json(req.path === '/estimate-lead' ? { id: '0' } : 'OK')
+  }),
+  contactFormRateLimit,
+  contactRouter,
+)
 router.use('/autosuggest', autosuggestRouter)
 router.use('/search', requireSiteOrigin, exactSearchRouter)
 router.use('/searches-with-schools', requireSiteOrigin, searchWithSchoolsRouter)
