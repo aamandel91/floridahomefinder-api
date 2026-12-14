@@ -182,9 +182,9 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
     )
     logger.info('[cron] sold-listing-index scheduled hourly at :50')
 
-    // /team roster follows the SureSend user list.
+    // /team roster follows the SureSend user list, nightly at midnight ET.
     cron.schedule(
-      '35 * * * *',
+      '0 0 * * *',
       async () => {
         try {
           const result = await trackScheduledJob('team-suresend-sync', () => syncTeamFromSureSend())
@@ -193,9 +193,9 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
           logger.error({ err }, '[cron] team-suresend-sync failed')
         }
       },
-      { name: 'team-suresend-sync', noOverlap: true },
+      { name: 'team-suresend-sync', timezone: 'America/New_York', noOverlap: true },
     )
-    logger.info('[cron] team-suresend-sync scheduled hourly at :35')
+    logger.info('[cron] team-suresend-sync scheduled nightly at midnight ET')
 
     // Neighborhood pages: new MLS spellings become suggestions, stats refresh.
     cron.schedule(
