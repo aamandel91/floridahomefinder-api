@@ -3,6 +3,8 @@ import { formatLeadConfirmationSummary } from './leadConfirmationEmailCopy.js'
 import { sendgridService } from './instances.js'
 import type { SureSendLeadInput } from './suresend.js'
 import { emailEnabled } from './emailSwitches.js'
+import { agentForRecipient } from './emailAgent.js'
+import { esc, GOLD, GOLD_TEXT, noteEmail, siteUrl } from './emailLayout.js'
 
 const SITE_PHONE = '(954) 280-5673'
 
@@ -24,6 +26,20 @@ function subjectFor(input: SureSendLeadInput): string {
   }
 }
 
+function headlineFor(input: SureSendLeadInput): string {
+  switch (input.formType) {
+    case 'tour_request':
+      return 'We got your tour request'
+    case 'documents_request':
+    case 'cma_request':
+      return 'We got your document request'
+    case 'financing_request':
+      return 'We got your pre-approval request'
+    default:
+      return 'We got your message'
+  }
+}
+
 /** LI9 — automatic visitor confirmation after property lead forms. */
 export async function sendLeadConfirmationEmail(
   input: SureSendLeadInput,
@@ -35,9 +51,11 @@ export async function sendLeadConfirmationEmail(
 
   const summary = formatLeadConfirmationSummary(input)
   const team = backendTenant.brand.teamName
+  const firstName = input.name?.trim().split(/\s+/)[0]
+  const hi = `Hi${firstName ? ` ${firstName}` : ''},`
   const followUp = `${team} will reach out soon.`
   const text = [
-    `Hi${input.name ? ` ${input.name}` : ''},`,
+    hi,
     '',
     'Thank you for reaching out.',
     '',
@@ -50,14 +68,27 @@ export async function sendLeadConfirmationEmail(
     backendTenant.brand.siteName,
   ].join('\n')
 
-  const html = text
-    .split('\n')
-    .map((line) => (line ? `<p>${line.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>` : ''))
-    .join('')
+  const site = siteUrl()
+  const agent = await agentForRecipient(input.email)
+  const html = noteEmail({
+    agent,
+    headline: headlineFor(input),
+    paragraphs: [
+      `${esc(hi)} thank you for reaching out.`,
+      ...(summary
+        ? [`<span style="display:block;border-left:2px solid ${GOLD};padding:2px 0 2px 12px;">${summary.split('\n').map(esc).join('<br />')}</span>`]
+        : []),
+      `${esc(followUp)} If you need us sooner, call <a href="tel:9542805673" style="color:${GOLD_TEXT};">${SITE_PHONE}</a>.`,
+    ],
+    button: input.mlsNumber
+      ? { label: 'See the home', url: `${site}/listing/${encodeURIComponent(input.mlsNumber)}` }
+      : { label: 'Keep searching', url: `${site}/search` },
+    why: `You get this because you sent a request on ${backendTenant.brand.domainDisplay}.`,
+  })
 
   await sendgridService.send({
     to: { email: input.email, name: input.name },
-    fromName: team,
+    fromName: agent.name,
     subject: subjectFor(input),
     html,
     text,

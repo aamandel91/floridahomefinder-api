@@ -8,13 +8,9 @@ import type { CmaComparable } from './cma.js'
 import { sendgridService } from './instances.js'
 import { openPixelTag } from './emailEngagement.js'
 import { logEmailSend, sendCampaign } from './emailSendLog.js'
-
-const GOLD = '#7d6824'
-const NAVY = '#0F1621'
-const MUTED = '#6b7280'
-const BODY_BG = '#f5f7f9'
-const CARD_BORDER = '#e8ecf0'
-const CTA_BG = '#2c5e86'
+import { unsubscribeAllUrl } from './emailUnsubscribe.js'
+import { agentForRecipient, type EmailAgent } from './emailAgent.js'
+import { BLACK, brandEmail, button, esc, GOLD_TEXT, homeCard, LINE, paragraph, SANS, sectionTitle, SERIF } from './emailLayout.js'
 
 export interface HomeValueEmailComp {
   address: string
@@ -44,15 +40,8 @@ export interface HomeValueEmailPayload {
   isUpdate?: boolean
   /** Subscription id: logs the send and adds an open pixel (admin Emails page). */
   subscriptionId?: string
-}
-
-function escapeHtml(s: string | undefined | null): string {
-  if (!s) return ''
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
+  /** Footer and From name; sendHomeValueEmail looks it up when missing. */
+  agent?: EmailAgent
 }
 
 function money(n: number | undefined | null): string {
@@ -89,48 +78,34 @@ function formatSoldOn(soldDate?: string): string | null {
   return `${mm}/${dd}/${yyyy}`
 }
 
-function buildCompRows(comps: HomeValueEmailComp[]): string {
-  if (!comps.length) {
-    return `<p style="margin:0;color:${MUTED};font-size:14px">Comparable sales were used for this estimate.</p>`
-  }
+function soldLabel(soldDate?: string): string | undefined {
+  const ms = soldDate ? Date.parse(soldDate) : NaN
+  if (!Number.isFinite(ms)) return undefined
+  return `Sold ${new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}`
+}
+
+function buildCompCards(comps: HomeValueEmailComp[], viewUrl: string): string {
+  if (!comps.length) return paragraph('Comparable sales were used for this estimate.', true)
   return comps
-    .map((c, i) => {
+    .map((c) => {
       const facts = [
         c.beds != null ? `${c.beds} bd` : null,
         c.baths != null ? `${c.baths} ba` : null,
-        c.sqft != null ? `${c.sqft.toLocaleString('en-US')} sq` : null,
+        c.sqft != null ? `${c.sqft.toLocaleString('en-US')} sqft` : null,
+        c.distanceMi != null ? `${c.distanceMi.toFixed(1)} mi away` : null,
       ]
         .filter(Boolean)
         .join(' · ')
-      const soldOn = formatSoldOn(c.soldDate)
-      const soldBadge = soldOn
-        ? `<div style="position:absolute;bottom:12px;right:12px;background:rgba(0,0,0,0.72);color:#ffffff;font-size:11px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;padding:7px 12px;border-radius:999px;line-height:1;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">SOLD ON ${escapeHtml(soldOn)}</div>`
-        : ''
-      const photoInner = c.photoUrl
-        ? `<img src="${escapeHtml(c.photoUrl)}" alt="" width="512" style="display:block;width:100%;height:auto;max-height:280px;object-fit:cover;border:0;border-radius:12px 12px 0 0" />`
-        : `<div style="width:100%;height:180px;background:#e5e7eb;border-radius:12px 12px 0 0"></div>`
-      const topPad = i === 0 ? '0' : '24px'
-      return `<tr>
-  <td style="padding:${topPad} 0 0;vertical-align:top">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-      <tr>
-        <td style="padding:0;line-height:0;font-size:0">
-          <div style="position:relative;display:block">
-            ${photoInner}
-            ${soldBadge}
-          </div>
-        </td>
-      </tr>
-      <tr>
-        <td style="padding:14px 0 0">
-          <div style="font-size:22px;font-weight:700;color:${NAVY};line-height:1.2">${escapeHtml(money(c.soldPrice))}</div>
-          ${facts ? `<div style="font-size:14px;color:${NAVY};margin-top:6px;line-height:1.3">${escapeHtml(facts)}</div>` : ''}
-          <div style="font-size:14px;color:${MUTED};margin-top:4px;line-height:1.3">${escapeHtml(c.address)}</div>
-        </td>
-      </tr>
-    </table>
-  </td>
-</tr>`
+      const sold = soldLabel(c.soldDate)
+      return homeCard({
+        url: viewUrl,
+        imageUrl: c.photoUrl,
+        badges: [sold || 'Sold'],
+        headline: money(c.soldPrice),
+        details: facts,
+        addressLine: c.address,
+        buttonLabel: '',
+      })
     })
     .join('')
 }
@@ -144,83 +119,68 @@ export function buildHomeValueEmailHtml(payload: HomeValueEmailPayload): {
   const siteUrl = brand.siteUrl.replace(/\/$/, '')
   const comps = compsToEmailShape(payload.comparables)
   const viewUrl = (payload.viewUrl || `${siteUrl}/home-value`).trim()
-  const ctaLabel = payload.isUpdate ? 'VIEW UPDATED VALUE' : 'VIEW YOUR VALUE'
+  const ctaLabel = payload.isUpdate ? 'See my updated report' : 'See my full report'
 
   const subjectBase = payload.isUpdate
     ? `Updated home value for ${payload.propertyAddress}`
     : `Your home value estimate for ${payload.propertyAddress}`
   const subject = payload.isTest ? `[TEST] ${subjectBase}` : subjectBase
 
-  const greeting = payload.toName ? `Hi ${escapeHtml(payload.toName.split(' ')[0])},` : 'Hi,'
+  const greeting = payload.toName ? `Hi ${esc(payload.toName.split(' ')[0])},` : 'Hi,'
   const nearLabel =
     payload.propertyAddress.trim().split(',')[0]?.trim() || payload.propertyAddress.trim() || 'Your Home'
   const leadLine = payload.isUpdate
-    ? 'See how your home valuation has changed.'
-    : 'See your home valuation based on recent comparable sales.'
+    ? 'here’s your updated home value, based on the latest nearby sales.'
+    : 'here’s your home value, based on recent nearby sales.'
 
-  const html = `<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width" /></head>
-<body style="margin:0;padding:0;background:${BODY_BG};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${BODY_BG};padding:24px 12px">
-    <tr><td align="center">
-      <table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%;background:#fff;border-radius:8px;overflow:hidden;border:1px solid ${CARD_BORDER}">
-        <tr>
-          <td style="background:${NAVY};padding:20px 24px">
-            <div style="color:#fff;font-size:18px;font-weight:700">${escapeHtml(brand.siteName)}</div>
-            <div style="color:rgba(255,255,255,0.7);font-size:12px;margin-top:4px">${escapeHtml(brand.teamName)}</div>
-          </td>
-        </tr>
-        <tr>
-          <td style="padding:28px 24px">
-            <p style="margin:0 0 8px;font-size:15px;color:${NAVY}">${greeting}</p>
-            <p style="margin:0 0 8px;font-size:14px;color:${NAVY};line-height:1.5">${escapeHtml(leadLine)}</p>
-            <p style="margin:0 0 20px;font-size:14px;color:${MUTED};line-height:1.5">
-              Please reach out with any questions you may have about your home and market trends we're seeing in your neighborhood.
-            </p>
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 8px">
-              <tr>
-                <td align="center" bgcolor="${CTA_BG}" style="background:${CTA_BG};border-radius:6px">
-                  <a href="${escapeHtml(viewUrl)}" style="display:block;padding:14px 24px;font-size:14px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#ffffff;text-decoration:none;border-radius:6px">
-                    ${ctaLabel}
-                  </a>
-                </td>
-              </tr>
-            </table>
-            <h2 style="margin:32px 0 16px;font-size:20px;font-weight:700;color:${NAVY};line-height:1.3">Recently Sold Near ${escapeHtml(nearLabel)}</h2>
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-              ${buildCompRows(comps)}
-            </table>
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:28px">
-              <tr>
-                <td align="center">
-                  <a href="${escapeHtml(siteUrl)}/contact" style="display:inline-block;background:${GOLD};color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:12px 24px;border-radius:6px">
-                    Schedule a Free Consultation
-                  </a>
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-        <tr>
-          <td style="padding:16px 24px;background:#fafafa;border-top:1px solid ${CARD_BORDER}">
-            <p style="margin:0;font-size:11px;color:${MUTED};line-height:1.5;text-align:center">
-              This estimate is informational and not an appraisal.
-              <a href="${escapeHtml(payload.unsubscribeUrl)}" style="color:${MUTED}">Unsubscribe from home value updates</a>
-            </p>
-          </td>
-        </tr>
-      </table>
-    </td></tr>
-  </table>
-  ${payload.subscriptionId && !payload.isTest ? openPixelTag(siteUrl, { email: payload.toEmail, campaign: sendCampaign('home_value', payload.subscriptionId) }) : ''}
-</body>
-</html>`
+  const change =
+    payload.isUpdate && payload.previousValue && payload.previousValue > 0
+      ? payload.value - payload.previousValue
+      : null
+  const changeLine =
+    change == null
+      ? ''
+      : change === 0
+        ? 'No change since your last update.'
+        : `${change > 0 ? 'Up' : 'Down'} ${money(Math.abs(change))} since your last update.`
+  const valueBox = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ${LINE};border-collapse:collapse;margin:0 0 22px;">
+      <tr><td style="padding:22px 20px;text-align:center;">
+        <div style="font-family:${SERIF};font-style:italic;font-size:22px;color:${BLACK};">Estimated value</div>
+        <div style="font-family:${SANS};font-size:40px;font-weight:600;color:${BLACK};line-height:1.15;margin:6px 0 4px;">${esc(money(payload.value))}</div>
+        <div style="font-family:${SANS};font-size:15px;color:#555555;">Likely range ${esc(money(payload.low))} to ${esc(money(payload.high))}</div>
+        ${changeLine ? `<div style="font-family:${SANS};font-size:15px;font-weight:600;color:${GOLD_TEXT};margin:8px 0 0;">${esc(changeLine)}</div>` : ''}
+        <div style="font-family:${SANS};font-size:14px;color:#333333;margin:10px 0 0;">${esc(payload.propertyAddress)}</div>
+      </td></tr>
+    </table>`
+  const body = [
+    paragraph(`${greeting} ${esc(leadLine)}`),
+    valueBox,
+    button(payload.isUpdate ? 'See my updated report' : 'See my full report', viewUrl),
+    `<div style="height:26px;line-height:26px;font-size:0;">&nbsp;</div>`,
+    sectionTitle(`Recently sold near ${nearLabel}`),
+    buildCompCards(comps, viewUrl),
+    paragraph('Questions about your home or what we’re seeing in your neighborhood? We’re happy to talk.', true),
+    button('Talk to our team', `${siteUrl}/contact`, false),
+    payload.subscriptionId && !payload.isTest
+      ? openPixelTag(siteUrl, { email: payload.toEmail, campaign: sendCampaign('home_value', payload.subscriptionId) })
+      : '',
+  ].join('')
+  const html = brandEmail({
+    agent: payload.agent,
+    unsubscribeAll: payload.isUpdate ? unsubscribeAllUrl(payload.toEmail) : undefined,
+    headline: payload.isUpdate ? 'Your updated home value' : 'Your home value estimate',
+    body,
+    why: 'This estimate is informational and not an appraisal.',
+    stop: { url: payload.unsubscribeUrl, label: 'Unsubscribe from home value updates' },
+  })
 
   const textLines = [
     greeting.replace(/&[^;]+;/g, ''),
     '',
     leadLine,
+    '',
+    `Estimated value: ${money(payload.value)} (likely ${money(payload.low)} to ${money(payload.high)})`,
+    ...(changeLine ? [changeLine] : []),
     '',
     "Please reach out with any questions you may have about your home and market trends we're seeing in your neighborhood.",
     '',
@@ -249,10 +209,13 @@ export function buildHomeValueEmailHtml(payload: HomeValueEmailPayload): {
 export async function sendHomeValueEmail(
   payload: HomeValueEmailPayload,
 ): Promise<{ messageId: string | null; skipped?: string }> {
-  const { subject, html, text } = buildHomeValueEmailHtml(payload)
+  const agent = payload.agent || (await agentForRecipient(payload.toEmail))
+  const { subject, html, text } = buildHomeValueEmailHtml({ ...payload, agent })
   const result = await sendgridService.send({
     to: { email: payload.toEmail, name: payload.toName },
-    fromName: backendTenant.brand.teamName,
+    fromName: agent.name,
+    // The first report was asked for; the every-14-days updates are marketing.
+    marketing: payload.isUpdate === true,
     subject,
     html,
     text,

@@ -310,6 +310,8 @@ export async function createAgentSearch(
     filters,
     fullName: ctx.fullName,
     phone: ctx.phone,
+    // The agent picks "send current matches now" below.
+    firstEmail: false,
   })
   const doc = await SavedSearchModel.findById(created.searchId)
   if (!doc) throw new Error('Saved search was not created')

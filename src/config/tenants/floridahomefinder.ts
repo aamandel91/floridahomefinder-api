@@ -25,7 +25,8 @@ export const tenant: BackendTenantConfig = {
   contact: {
     notificationsEmail: 'notifications@floridahomefinder.com',
     inboundReplyDomain: 'reply.floridahomefinder.com',
-    fallbackAgentEmail: 'andy@mandelteam.com'
+    fallbackAgentEmail: 'andy@mandelteam.com',
+    postalAddress: '10101 W Sample Rd, Coral Springs, FL 33065'
   },
   repliers: {
     agentId: parseInt(process.env['REPLIERS_AGENT_ID'] || '0'),

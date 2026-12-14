@@ -42,6 +42,8 @@ export interface ISiteUser extends Document {
   savedHomeAlertsOff?: boolean
   /** The buyer clicked "Stop open house emails" (Friday open house email). */
   openHouseEmailsOff?: boolean
+  /** "Unsubscribe from all": no marketing email of any kind. */
+  emailOptOut?: boolean
   /** Saved-search text alerts: the buyer's own opt-in (exact wording kept). */
   smsAlerts?: { phone: string; consentText: string; consentAt: Date; ip?: string; optedOutAt?: Date }
   createdAt: Date
@@ -72,6 +74,7 @@ const SiteUserSchema = new Schema<ISiteUser>(
     autoSearchSeed: { type: Schema.Types.Mixed },
     savedHomeAlertsOff: { type: Boolean },
     openHouseEmailsOff: { type: Boolean },
+    emailOptOut: { type: Boolean },
     smsAlerts: {
       type: new Schema(
         {

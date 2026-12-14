@@ -17,6 +17,9 @@ import { RplStatus } from '../types/repliers.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
 import { signEngagementToken } from '../lib/emailEngagementToken.js'
 import { emailEnabled } from './emailSwitches.js'
+import { unsubscribeAllUrl } from './emailUnsubscribe.js'
+import { agentForRecipient } from './emailAgent.js'
+import { brandEmail, button, esc, homeCard, paragraph } from './emailLayout.js'
 import { listingsService, logger, sendgridService } from './instances.js'
 import {
   describeChange,
@@ -31,11 +34,6 @@ export const SAVED_HOMES_CAMPAIGN = 'saved-homes'
 /** Saved homes older than this are not checked. */
 const MAX_AGE_DAYS = 365
 const CHUNK = 50
-
-function escapeHtml(s: string | undefined | null): string {
-  if (!s) return ''
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-}
 
 function toCurrent(raw: Record<string, unknown>): CurrentListing | null {
   const mlsNumber = String(raw['mlsNumber'] || '')
@@ -95,38 +93,29 @@ async function sendEmail(
   items: { change: SavedHomeChange; home: CurrentListing }[],
 ): Promise<boolean> {
   const site = backendTenant.brand.siteUrl.replace(/\/$/, '')
-  const team = backendTenant.brand.teamName
   const stopUrl = savedHomesStopUrl(email)
   const cards = items
-    .map(({ change, home }) => {
-      const img = home.imageUrl
-        ? `<img src="${escapeHtml(home.imageUrl)}" alt="" width="280" style="display:block;width:100%;max-width:280px;height:160px;object-fit:cover;border-radius:8px 8px 0 0;" />`
-        : ''
-      return `<a href="${site}/listing/${encodeURIComponent(home.mlsNumber)}" style="display:block;text-decoration:none;color:#0F1621;border:1px solid #ebe7db;border-radius:8px;overflow:hidden;margin:0 0 12px;">
-        ${img}
-        <div style="padding:12px 14px;">
-          <div style="font-weight:700;font-size:16px;color:#7d6824;">${escapeHtml(describeChange(change))}</div>
-          <div style="font-size:14px;color:#333;margin-top:4px;">${escapeHtml(home.addressLine)}</div>
-          <div style="font-size:12px;color:#777;">${escapeHtml(home.cityLine)}</div>
-        </div>
-      </a>`
-    })
+    .map(({ change, home }) =>
+      homeCard({
+        url: `${site}/listing/${encodeURIComponent(home.mlsNumber)}`,
+        imageUrl: home.imageUrl,
+        goldBadges: ['Saved'],
+        headline: describeChange(change),
+        addressLine: home.addressLine,
+        cityLine: home.cityLine,
+      }),
+    )
     .join('')
-  const hi = firstName ? `Hi ${escapeHtml(firstName)},` : 'Hi,'
-  const html = `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#f7f5ef;font-family:Georgia,serif;">
-    <div style="max-width:560px;margin:24px auto;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #ebe7db;">
-      <div style="background:#0F1621;color:#fff;padding:20px 24px;">
-        <div style="font-size:13px;letter-spacing:0.08em;text-transform:uppercase;color:#7d6824;">${escapeHtml(team)}</div>
-        <div style="font-size:22px;font-weight:700;margin-top:6px;">Update on your saved home${items.length > 1 ? 's' : ''}</div>
-      </div>
-      <div style="padding:24px;">
-        <p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#333;">${hi} here's what changed.</p>
-        ${cards}
-        <p style="margin:20px 0 0;"><a href="${site}/favorites" style="display:inline-block;background:#7d6824;color:#fff;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:8px;">See my saved homes</a></p>
-        <p style="margin:20px 0 0;font-size:12px;color:#888;">You get these because you saved these homes on ${escapeHtml(team)}. <a href="${escapeHtml(stopUrl)}" style="color:#888;">Stop saved-home alerts</a></p>
-      </div>
-    </div>
-  </body></html>`
+  const hi = firstName ? `Hi ${esc(firstName)},` : 'Hi,'
+  const agent = await agentForRecipient(email)
+  const html = brandEmail({
+    agent,
+    unsubscribeAll: unsubscribeAllUrl(email),
+    headline: items.length > 1 ? `${items.length} of your saved homes changed` : 'A home you saved changed',
+    body: paragraph(`${hi} here’s what changed.`) + cards + button('See my saved homes', `${site}/favorites`),
+    why: `You get these because you saved these homes on ${backendTenant.brand.domainDisplay}.`,
+    stop: { url: stopUrl, label: 'Stop saved-home alerts' },
+  })
   const text = [
     `${hi} here's what changed on your saved homes.`,
     ...items.map(({ change, home }) => `${describeChange(change)}: ${home.addressLine}, ${home.cityLine}\n${site}/listing/${home.mlsNumber}`),
@@ -135,7 +124,8 @@ async function sendEmail(
   ].join('\n\n')
   const sent = await sendgridService.send({
     to: { email, name: firstName },
-    fromName: team,
+    fromName: agent.name,
+    marketing: true,
     subject: savedHomesSubject(items),
     html,
     text,

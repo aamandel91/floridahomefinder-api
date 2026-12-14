@@ -4,6 +4,8 @@
  */
 import { tenant as backendTenant } from '../config/tenant.config.js'
 import { openHouseSubject, type WeekendOpenHouse } from './openHouseWeekend.js'
+import { brandFooter } from './emailLayout.js'
+import type { EmailAgent } from './emailAgent.js'
 
 export type Home = {
   mlsNumber: string
@@ -36,6 +38,9 @@ export function buildOpenHouseEmail(input: {
   saved: Home[]
   matches: Home[]
   more: number
+  agent?: EmailAgent
+  /** unsubscribeAllUrl(recipient) */
+  unsubscribeAll?: string
 }): { subject: string; html: string; text: string } {
   const site = backendTenant.brand.siteUrl.replace(/\/$/, '')
   const { teamName: team, brokerage, domainDisplay } = backendTenant.brand
@@ -91,11 +96,12 @@ export function buildOpenHouseEmail(input: {
       ${section('Homes you saved', input.saved, true)}
       ${section('Weekend open houses', input.matches, false)}
       ${input.more > 0 ? `<p style="font-family:${sans};font-size:15px;color:#333333;text-align:center;margin:0 0 8px;">Plus ${input.more} more. <a href="${site}/open-houses" style="color:${GOLD_TEXT};">See all open houses</a></p>` : ''}
-      <div style="border-top:1px solid ${LINE};margin:28px 0 0;padding:22px 0 0;text-align:center;font-family:${sans};">
-        <div style="font-family:${serif};font-style:italic;font-size:20px;color:${BLACK};">${escapeHtml(team)}</div>
-        <div style="font-size:12px;letter-spacing:0.14em;text-transform:uppercase;color:${GOLD_TEXT};margin:4px 0 14px;">${escapeHtml(brokerage)} · <a href="${site}" style="color:${GOLD_TEXT};text-decoration:none;">${escapeHtml(domainDisplay)}</a></div>
-        <p style="margin:0;font-size:12px;line-height:1.55;color:#777777;">You get this because you have saved homes or searches on ${escapeHtml(domainDisplay)}. Information deemed reliable but not guaranteed.<br /><a href="${escapeHtml(stopUrl)}" style="color:#777777;">Stop open house emails</a> (your other alerts keep coming).</p>
-      </div>
+      ${brandFooter({
+        agent: input.agent,
+        why: `You get this because you have saved homes or searches on ${domainDisplay}. Information deemed reliable but not guaranteed.`,
+        stop: { url: stopUrl, label: 'Stop open house emails (your other alerts keep coming)' },
+        unsubscribeAll: input.unsubscribeAll,
+      })}
     </div>
   </body></html>`
   const line = (h: Home) =>

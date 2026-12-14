@@ -45,11 +45,14 @@ import { alertCopyRecipients, displayFirstName } from './coBuyers.js'
 import { extraCopyRecipients, type CopyRole } from './alertCopies.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
 import { siteAlertFrequency } from './siteAlertFrequency.js'
+import { unsubscribeAllUrl } from './emailUnsubscribe.js'
+import { agentForRecipient } from './emailAgent.js'
+import { brandEmail, button, esc, GOLD, GOLD_TEXT, homeCard, paragraph, SANS } from './emailLayout.js'
 import { savedSearchMap } from './savedSearchMap.js'
 
-const GOLD = '#7d6824'
-const NAVY = '#0F1621'
 const MAGIC_TTL_DAYS = 30
+/** Homes in the first email of a new saved search (newest first). Andy 2026-12-14. */
+const FIRST_EMAIL_HOMES = 12
 
 function isDuplicateKeyError(err: unknown): boolean {
   return Boolean(
@@ -58,15 +61,6 @@ function isDuplicateKeyError(err: unknown): boolean {
       'code' in err &&
       (err as { code?: number }).code === 11000,
   )
-}
-
-function escapeHtml(s: string | undefined | null): string {
-  if (!s) return ''
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
 }
 
 function formatPrice(n?: number): string | null {
@@ -130,6 +124,8 @@ export type SiteDigestCreateInput = {
   filters: Record<string, unknown>
   polygons?: IPolygonZone[]
   mapBounds?: IMapBounds
+  /** Send the newest current matches right away (default true). Agent searches decide this themselves. */
+  firstEmail?: boolean
   /** Optional display name / phone when creating a SiteUser for a client. */
   fullName?: string
   phone?: string
@@ -256,6 +252,7 @@ export class SiteSavedSearchDigestService {
       Infinity,
       savedSearchMap(input.polygons, input.mapBounds),
     )
+    const firstEmail = input.firstEmail !== false
 
     let doc: ISavedSearch
     try {
@@ -273,9 +270,10 @@ export class SiteSavedSearchDigestService {
         email,
         // Intentionally not writing repliersClientId — digests do not use Repliers alerts.
         totalMatchCount: totalCount,
-        // Silent baseline — already-known inventory, never emailed as "new".
-        pendingMlsNumbers: [],
-        sentMlsNumbers: mlsNumbers,
+        // Andy 2026-12-14: no welcome email; the first email is the newest
+        // current matches, sent right away. The rest is a silent baseline.
+        pendingMlsNumbers: firstEmail ? mlsNumbers.slice(0, FIRST_EMAIL_HOMES) : [],
+        sentMlsNumbers: firstEmail ? mlsNumbers.slice(FIRST_EMAIL_HOMES) : mlsNumbers,
         lastAlertedAt: new Date(),
         newCount: 0,
       })
@@ -305,6 +303,11 @@ export class SiteSavedSearchDigestService {
       },
       '[SiteDigest] created with silent baseline',
     )
+    if (doc.pendingMlsNumbers?.length) {
+      void this.sendNow(String(doc._id)).catch((err) =>
+        this.logger.warn({ err, data: { searchId: String(doc._id) } }, '[SiteDigest] first email failed'),
+      )
+    }
 
     return this.toApiShape(doc)
   }
@@ -835,6 +838,8 @@ export class SiteSavedSearchDigestService {
       tier: pace.tier,
       listings,
       remainingCount: pending.length,
+      picked: doc.autoManaged === true,
+      first: !doc.lastDigestAt,
     })
     if (!doc.autoManaged) {
       void sendSmsAlert({
@@ -1074,8 +1079,11 @@ export class SiteSavedSearchDigestService {
     copyFrom?: string
     /** Who the copy is for; changes the intro line. Default household. */
     copyRole?: CopyRole
+    /** "Homes picked for you" (auto search): own headline and intro. */
+    picked?: boolean
+    /** First email of a new search: today's matches, not "new" listings. */
+    first?: boolean
   }): Promise<void> {
-    const team = backendTenant.brand.teamName
     const baseUrl = backendTenant.brand.siteUrl.replace(/\/$/, '')
     const copy = opts.copyFrom !== undefined
     // A copy must not carry the lead's sign-in links.
@@ -1102,23 +1110,18 @@ export class SiteSavedSearchDigestService {
     const engagement = { email: opts.email, campaign: `digest:${opts.searchId}` }
     const stopUrl = stopAlertUrl(baseUrl, opts.email, opts.searchId)
     const n = opts.listings.length
-    const subject =
-      n === 1
+    const subject = opts.first
+      ? `${n} home${n === 1 ? '' : 's'} that match “${opts.searchName}”`
+      : n === 1
         ? `1 new listing matches “${opts.searchName}”`
         : `${n} new listings match “${opts.searchName}”`
 
-    const remainingNote =
-      opts.remainingCount > 0
-        ? `<p style="margin:12px 0 0;color:#555;font-size:14px;">We’ll send up to ${CRM_BATCH_SIZE} more tomorrow (${opts.remainingCount.toLocaleString()} still queued).</p>`
-        : ''
-
     const cards = opts.listings
       .map((l) => {
-        const price = formatPrice(l.listPrice)
         const details = [
-          l.beds != null ? `${l.beds} bed` : null,
-          l.baths != null ? `${l.baths} bath` : null,
-          l.sqft != null ? `${l.sqft} sqft` : null,
+          l.beds != null ? `${l.beds} bd` : null,
+          l.baths != null ? `${l.baths} ba` : null,
+          l.sqft != null ? `${Number(l.sqft).toLocaleString('en-US')} sqft` : null,
         ]
           .filter(Boolean)
           .join(' · ')
@@ -1126,51 +1129,53 @@ export class SiteSavedSearchDigestService {
           ...engagement,
           mlsNumber: l.mlsNumber,
         })
-        const img = l.imageUrl
-          ? `<img src="${escapeHtml(l.imageUrl)}" alt="" width="280" style="display:block;width:100%;max-width:280px;height:160px;object-fit:cover;border-radius:8px 8px 0 0;" />`
-          : ''
-        return `<a href="${escapeHtml(href)}" style="display:block;text-decoration:none;color:${NAVY};border:1px solid #ebe7db;border-radius:8px;overflow:hidden;margin:0 0 12px;">
-              ${img}
-              <div style="padding:12px 14px;">
-                <div style="font-weight:700;font-size:16px;">${escapeHtml(price || 'Price on request')}</div>
-                <div style="font-size:13px;color:#444;margin-top:4px;">${escapeHtml(l.addressLine)}</div>
-                <div style="font-size:12px;color:#777;">${escapeHtml(l.cityLine)}</div>
-                ${details ? `<div style="font-size:12px;color:#666;margin-top:4px;">${escapeHtml(details)}</div>` : ''}
-              </div>
-            </a>`
+        return homeCard({
+          url: href,
+          imageUrl: l.imageUrl,
+          badges: opts.first ? [] : ['New'],
+          headline: formatPrice(l.listPrice) || 'Price on request',
+          details,
+          addressLine: l.addressLine,
+          cityLine: l.cityLine,
+        })
       })
       .join('')
 
-    const html = `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#f7f5ef;font-family:Georgia,serif;">
-      <div style="max-width:560px;margin:24px auto;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #ebe7db;">
-        <div style="background:${NAVY};color:#fff;padding:20px 24px;">
-          <div style="font-size:13px;letter-spacing:0.08em;text-transform:uppercase;color:${GOLD};">${escapeHtml(team)}</div>
-          <div style="font-size:22px;font-weight:700;margin-top:6px;">New matches</div>
-        </div>
-        <div style="padding:24px;">
-          <p style="margin:0 0 6px;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#777;">${copy ? `${escapeHtml(opts.copyFrom)}’s search` : 'Your search'}</p>
-          <p style="margin:0 0 14px;font-size:15px;line-height:1.5;color:#333;">${escapeHtml(opts.criteria)}</p>
-          <p style="margin:0 0 18px;">
-            ${copy ? '' : `<a href="${escapeHtml(editUrl)}" style="display:inline-block;border:1px solid ${GOLD};color:${GOLD};text-decoration:none;font-weight:700;font-size:13px;padding:8px 12px;border-radius:6px;margin:0 8px 6px 0;">Change my criteria</a>`}
-            <a href="${escapeHtml(stopUrl)}" style="display:inline-block;border:1px solid #bbb;color:#555;text-decoration:none;font-weight:700;font-size:13px;padding:8px 12px;border-radius:6px;margin:0 0 6px;">${copy ? 'Stop these copies' : 'Stop this alert'}</a>
-          </p>
-          <p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#333;">
-            ${
-              copy
-                ? `${escapeHtml(copyIntro(opts.copyRole, opts.copyFrom))} <strong>${n}</strong> new listing${n === 1 ? '' : 's'} match <strong>${escapeHtml(opts.searchName)}</strong>.`
-                : `<strong>${n}</strong> new listing${n === 1 ? '' : 's'} match your saved search
-            <strong>${escapeHtml(opts.searchName)}</strong>.`
-            }
-          </p>
-          ${cards}
-          ${remainingNote}
-          <p style="margin:20px 0 0;">
-            <a href="${escapeHtml(viewUrl)}" style="display:inline-block;background:${GOLD};color:#fff;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:8px;">${copy ? 'Search homes' : 'View updates'}</a>
-          </p>
-        </div>
-      </div>
-      ${openPixelTag(baseUrl, engagement)}
-    </body></html>`
+    const picked = opts.picked === true
+    const headline = copy
+      ? `${n} new home${n === 1 ? '' : 's'} for ${opts.copyFrom}’s search`
+      : picked
+        ? `${n} ${opts.first ? '' : 'new '}home${n === 1 ? '' : 's'} picked for you`
+        : opts.first
+          ? `${n} home${n === 1 ? '' : 's'} for “${opts.searchName}”`
+          : `${n} new home${n === 1 ? '' : 's'} for “${opts.searchName}”`
+    const intro = copy
+      ? `${esc(copyIntro(opts.copyRole, opts.copyFrom))} <strong>${n}</strong> new listing${n === 1 ? '' : 's'} match <strong>${esc(opts.searchName)}</strong>.`
+      : picked
+        ? `Based on the homes you’ve been looking at, these new listings look like a fit.`
+        : opts.first
+          ? `Here are the newest homes on the market that match your search. We’ll email you when new ones come up.`
+          : `<strong>${n}</strong> new listing${n === 1 ? '' : 's'} match your saved search.`
+    const body = [
+      paragraph(intro),
+      `<p style="font-family:${SANS};margin:0 0 22px;font-size:14px;line-height:1.55;color:#555555;border-left:2px solid ${GOLD};padding:2px 0 2px 12px;">${copy ? `${esc(opts.copyFrom)}’s search` : 'Your search'}: ${esc(opts.criteria)}${copy ? '' : `<br /><a href="${esc(editUrl)}" style="color:${GOLD_TEXT};">Change my criteria</a>`}</p>`,
+      cards,
+      opts.remainingCount > 0
+        ? paragraph(`We’ll send up to ${CRM_BATCH_SIZE} more tomorrow (${opts.remainingCount.toLocaleString()} still queued).`, true)
+        : '',
+      button(copy ? 'Search homes' : 'See all my updates', viewUrl),
+    ].join('')
+    const agent = await agentForRecipient(opts.email)
+    const html = brandEmail({
+      headline,
+      agent,
+      unsubscribeAll: unsubscribeAllUrl(opts.email),
+      body: body + openPixelTag(baseUrl, engagement),
+      why: copy
+        ? `You get these copies because ${opts.copyFrom} added you to their home search on ${backendTenant.brand.domainDisplay}.`
+        : `You get this because you saved this search on ${backendTenant.brand.domainDisplay}.`,
+      stop: { url: stopUrl, label: copy ? 'Stop these copies' : 'Stop this alert' },
+    })
 
     const text = [
       copy
@@ -1190,7 +1195,8 @@ export class SiteSavedSearchDigestService {
 
     const result = await this.sendgrid.send({
       to: { email: opts.email },
-      fromName: team,
+      fromName: agent.name,
+      marketing: true,
       subject,
       html,
       text,

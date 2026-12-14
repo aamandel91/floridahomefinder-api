@@ -4,6 +4,8 @@ import type { Logger } from 'pino'
 import type { AppConfig } from '../config.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
 import { signInEmailLinks } from './emailSignInLinks.js'
+import { brandEmail, paragraph, SANS } from './emailLayout.js'
+import { SiteUserModel } from '../models/SiteUser.js'
 
 export interface SendGridSendOpts {
   to: { email: string; name?: string }
@@ -33,11 +35,13 @@ export interface SendGridSendOpts {
    * and auth emails.
    */
   signInLinks?: boolean
+  /** Marketing email (alerts, open houses, home value): skipped for anyone who unsubscribed from all. */
+  marketing?: boolean
 }
 
 export interface SendGridSendResult {
   messageId: string | null
-  skipped?: 'sendgrid-disabled'
+  skipped?: 'sendgrid-disabled' | 'opted-out'
 }
 
 const ASSIGNMENT_HEADER = 'X-Mandel-Assignment-ID'
@@ -103,6 +107,11 @@ export default class SendGridService {
         '[SendGridService.send]: SENDGRID_API_KEY unset; skipping send.'
       )
       return { messageId: null, skipped: 'sendgrid-disabled' }
+    }
+
+    if (opts.marketing) {
+      const optedOut = await SiteUserModel.exists({ email: opts.to.email.toLowerCase(), emailOptOut: true }).catch(() => null)
+      if (optedOut) return { messageId: null, skipped: 'opted-out' }
     }
 
     if (opts.signInLinks !== false && !opts.templateId) {
@@ -197,10 +206,13 @@ export default class SendGridService {
       subject,
       replyTo: opts.fromClient.email,
       text: intro + opts.bodyText,
-      html:
-        `<p style="color:#666;font-size:13px">From: <strong>${escapeHtml(opts.fromClient.name || '')}</strong> &lt;${escapeHtml(opts.fromClient.email)}&gt;</p>` +
-        (opts.bodyHtml ||
-          `<pre style="white-space:pre-wrap;font-family:inherit">${escapeHtml(opts.bodyText)}</pre>`)
+      html: brandEmail({
+        headline: `Reply from ${opts.fromClient.name || opts.fromClient.email}`,
+        body:
+          paragraph(`From: <strong>${escapeHtml(opts.fromClient.name || '')}</strong> &lt;${escapeHtml(opts.fromClient.email)}&gt;. Hit Reply to answer them directly.`, true) +
+          (opts.bodyHtml ||
+            `<pre style="white-space:pre-wrap;font-family:${SANS};font-size:16px;line-height:1.55;color:#333333;margin:0;">${escapeHtml(opts.bodyText)}</pre>`),
+      })
     })
   }
 }

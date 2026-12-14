@@ -353,6 +353,8 @@ export async function refreshAutoSearch(
       userId: String(user._id),
       name: AUTO_SEARCH_NAME,
       filters,
+      // New listings only, as before; no first email of current matches.
+      firstEmail: false,
     })
     await SavedSearchModel.updateOne(
       { _id: created.searchId },

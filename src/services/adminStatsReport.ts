@@ -7,6 +7,7 @@ import { SiteUserModel } from '../models/SiteUser.js'
 import { ALERT_EMAIL_LOG_COLLECTION } from './alertEmailLog.js'
 import { emailEnabled } from './emailSwitches.js'
 import { sendgridService } from './instances.js'
+import { brandEmail, esc, GOLD_TEXT, LINE, paragraph, SANS, sectionTitle } from './emailLayout.js'
 
 /**
  * Weekly and monthly stats email for the site's admins (Ruuster parity:
@@ -226,7 +227,6 @@ const FORM_LABELS: Record<string, string> = {
 }
 
 const rate = (part: number, whole: number) => (whole ? `${Math.round((part / whole) * 100)}%` : 'n/a')
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 export function buildReportEmail(data: ReportData, siteUrl: string): { subject: string; html: string; text: string } {
   const { now: n, before: b } = data
@@ -263,34 +263,36 @@ export function buildReportEmail(data: ReportData, siteUrl: string): { subject: 
   ]
   const text = lines.join('\n')
 
-  const td = 'padding:6px 10px;border-bottom:1px solid #eee'
-  const html = `
-<div style="font-family:Arial,sans-serif;color:#222;max-width:620px">
-  <h2 style="margin:0 0 4px">${esc(tenant.brand.siteName)} ${kindWord.toLowerCase()} stats</h2>
-  <p style="margin:0 0 16px;color:#555">${esc(data.current.label)}, ${esc(vs)}</p>
-  <table style="border-collapse:collapse;width:100%">
+  const td = `padding:8px 10px;border-bottom:1px solid ${LINE};font-family:${SANS};font-size:15px;color:#333333`
+  const body = `
+  ${paragraph(`${esc(data.current.label)}, ${esc(vs)}`, true)}
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">
     ${rows
       .map(
         ([label, a, c]) =>
-          `<tr><td style="${td}">${esc(label)}</td><td style="${td};text-align:right"><b>${a.toLocaleString('en-US')}</b></td><td style="${td};text-align:right;color:#666">${changeText(a, c)}</td></tr>`,
+          `<tr><td style="${td}">${esc(label)}</td><td style="${td};text-align:right"><b>${a.toLocaleString('en-US')}</b></td><td style="${td};text-align:right;color:${GOLD_TEXT}">${changeText(a, c)}</td></tr>`,
       )
       .join('')}
     <tr><td style="${td}">Alert emails opened / clicked</td><td style="${td};text-align:right" colspan="2">${rate(n.alertEmailsOpened, n.alertEmailsSent)} / ${rate(n.alertEmailsClicked, n.alertEmailsSent)}</td></tr>
     <tr><td style="${td}">Saved searches with alerts on now</td><td style="${td};text-align:right" colspan="2">${data.activeAlertSearches.toLocaleString('en-US')}</td></tr>
   </table>
-  <h3 style="margin:20px 0 6px">Most viewed homes</h3>
+  <div style="height:18px;line-height:18px;font-size:0;">&nbsp;</div>
+  ${sectionTitle('Most viewed homes')}
   ${
     data.topHomes.length
-      ? `<ol style="padding-left:20px;margin:0">${data.topHomes
+      ? `<ol style="padding-left:20px;margin:0;font-family:${SANS};font-size:15px;line-height:1.7;color:#333333">${data.topHomes
           .map(
             (h) =>
-              `<li><a href="${site}/listing/${encodeURIComponent(h.mlsNumber)}">MLS ${esc(h.mlsNumber)}</a>: ${h.views} views by ${h.visitors} visitors</li>`,
+              `<li><a href="${site}/listing/${encodeURIComponent(h.mlsNumber)}" style="color:${GOLD_TEXT}">MLS ${esc(h.mlsNumber)}</a>: ${h.views} views by ${h.visitors} visitors</li>`,
           )
           .join('')}</ol>`
-      : '<p>No home views recorded.</p>'
-  }
-  <p style="margin-top:20px;color:#777;font-size:12px">Opens are a soft signal (Apple Mail and link scanners open emails too). Clicks matter most. Turn this email off in Admin &gt; Emails.</p>
-</div>`
+      : paragraph('No home views recorded.')
+  }`
+  const html = brandEmail({
+    headline: `${tenant.brand.siteName} ${kindWord.toLowerCase()} stats`,
+    body,
+    why: 'Opens are a soft signal (Apple Mail and link scanners open emails too). Clicks matter most. Turn this email off in Admin > Emails.',
+  })
   return { subject, html, text }
 }
 
