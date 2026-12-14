@@ -28,6 +28,7 @@ import {
   readRelationships,
   phonesForUpdate,
   readPersonPhones,
+  readTagNames,
   type PersonPhone,
 } from './suresendPersonMatch.js'
 
@@ -473,6 +474,7 @@ type PersonSearchHit = PersonLeadRoutingState & {
   phones?: PersonPhone[]
   source?: string
   customFields?: Record<string, unknown>
+  tags?: string[]
 }
 
 let cachedDefaultAssignedUserId: string | null = null
@@ -554,6 +556,7 @@ async function searchByEmail(email: string): Promise<PersonSearchHit[]> {
       phones: Array.isArray(row?.phones) ? readPersonPhones(row) : undefined,
       source: typeof row?.source === 'string' ? row.source : undefined,
       customFields: readCustomFieldsRecord(row?.customFields),
+      tags: readTagNames(row?.tags),
     }))
     .filter((row) => row.id)
 }
@@ -717,6 +720,19 @@ export async function findPersonStageByEmail(email: string): Promise<string | un
   if (!normalized || !config.suresend.apiToken) return undefined
   const existing = await searchByEmail(normalized)
   return existing[0]?.stage || undefined
+}
+
+/**
+ * Whether the person with this exact email has the tag (case-insensitive).
+ * undefined = SureSend not configured or no person found.
+ */
+export async function personHasTag(email: string, tag: string): Promise<boolean | undefined> {
+  const normalized = email.trim().toLowerCase()
+  if (!normalized || !config.suresend.apiToken) return undefined
+  const existing = await searchByEmail(normalized)
+  if (!existing.length) return undefined
+  const want = tag.trim().toLowerCase()
+  return existing.some((p) => (p.tags || []).some((t) => t.trim().toLowerCase() === want))
 }
 
 export type SureSendActivityProperty = {

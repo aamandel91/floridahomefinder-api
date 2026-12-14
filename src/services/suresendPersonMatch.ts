@@ -138,3 +138,11 @@ export function primaryEmail(row: unknown): string | undefined {
   ]
   return all.map((s) => s.trim().toLowerCase()).find(Boolean)
 }
+
+/** Tag names from a person row (strings or {name} objects). */
+export function readTagNames(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .map((t) => (typeof t === 'string' ? t : t && typeof t === 'object' ? (t as { name?: unknown }).name : undefined))
+    .filter((t): t is string => typeof t === 'string' && !!t.trim())
+}

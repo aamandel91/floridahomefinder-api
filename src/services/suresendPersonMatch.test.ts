@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { personHasEmail, phonesForUpdate, primaryEmail, readPersonPhones, readRelationships } from './suresendPersonMatch.js'
+import { personHasEmail, phonesForUpdate, primaryEmail, readPersonPhones, readRelationships, readTagNames } from './suresendPersonMatch.js'
 
 test('personHasEmail requires an exact (case-insensitive) match', () => {
   const row = { emails: [{ value: 'BoJo@Gmail.com', isPrimary: true }] }
@@ -55,4 +55,12 @@ test('primaryEmail reads either email shape', () => {
   assert.equal(primaryEmail({ email_addresses: [{ email: 'M@x.com' }] }), 'm@x.com')
   assert.equal(primaryEmail({ emails: [{ value: 'a@x.com' }] }), 'a@x.com')
   assert.equal(primaryEmail({}), undefined)
+})
+
+test('readTagNames reads string and {name} tags', () => {
+  assert.deepEqual(readTagNames(['FHF Auto Search', { name: 'site_registration' }, { id: 1 }, '']), [
+    'FHF Auto Search',
+    'site_registration',
+  ])
+  assert.deepEqual(readTagNames(undefined), [])
 })

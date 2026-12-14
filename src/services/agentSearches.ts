@@ -20,7 +20,8 @@ import {
   sanitizeMlsCriteria,
   type MlsCriteria,
 } from './mlsCriteria.js'
-import { describeAutoSearch, type AutoSearchFilters } from './autoSearchProfile.js'
+import { autoSearchTag, describeAutoSearch, type AutoSearchFilters } from './autoSearchProfile.js'
+import { applyTagsToPerson, findPersonIdByEmail } from './suresend.js'
 import { RplSortBy } from '../types/repliers.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
 
@@ -378,6 +379,13 @@ export async function setLeadAutoSearch(ctx: AgentContext, enabled: boolean): Pr
       auto.deliveryStatus = 'active'
       auto.set('autoPausedReason', undefined)
       await auto.save()
+    }
+    // Auto-searches need the SureSend tag, so turning it on adds the tag.
+    try {
+      const personId = await findPersonIdByEmail(email)
+      if (personId) await applyTagsToPerson(personId, [autoSearchTag()])
+    } catch (err) {
+      logger.warn({ err, data: { userId: String(user._id) } }, '[AgentSearches] auto-search tag apply failed')
     }
     refreshAutoSearchSoon(String(user._id))
   } else {

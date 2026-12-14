@@ -24,8 +24,10 @@ import { SiteUserModel } from '../models/SiteUser.js'
 import { siteSavedSearchDigestService } from './instances.js'
 import { savedSearchCriteriaKey } from './savedSearchCriteria.js'
 import { trackLeadActivitySafe } from './leadActivity.js'
+import { personHasTag } from './suresend.js'
 import {
   RULES,
+  autoSearchTag,
   buildFromActivity,
   describeAutoSearch,
   isMeaningfulChange,
@@ -228,7 +230,11 @@ function isActiveOwnSearch(s: ISavedSearch): boolean {
 
 export async function refreshAutoSearch(
   userId: string,
-  { live = autoSearchLive(), now = new Date() }: { live?: boolean; now?: Date } = {},
+  {
+    live = autoSearchLive(),
+    now = new Date(),
+    hasTag = personHasTag,
+  }: { live?: boolean; now?: Date; hasTag?: (email: string, tag: string) => Promise<boolean | undefined> } = {},
 ): Promise<AutoSearchResult> {
   const base = { userId, dryRun: !live }
   const user = await SiteUserModel.findById(userId)
@@ -253,10 +259,30 @@ export async function refreshAutoSearch(
     }
     return { ...base, action: 'skipped', reason: 'lead has a saved search' }
   }
+  // Only leads with the SureSend tag get an auto-search.
+  let tagged: boolean | undefined
+  try {
+    tagged = await hasTag(user.email, autoSearchTag())
+  } catch {
+    return { ...base, action: 'skipped', reason: 'SureSend tag lookup failed' }
+  }
+  if (!tagged) {
+    if (auto && auto.deliveryStatus === 'active') {
+      if (live) {
+        await SavedSearchModel.updateOne(
+          { _id: auto._id },
+          { $set: { deliveryStatus: 'paused', autoPausedReason: 'no_tag' } },
+        )
+      }
+      return { ...base, action: 'paused', reason: `no "${autoSearchTag()}" tag` }
+    }
+    return { ...base, action: 'skipped', reason: `no "${autoSearchTag()}" tag` }
+  }
+
   // It resumes only when the saved searches went away without the lead
   // stopping one themselves.
   if (user.autoSearchHeld) return { ...base, action: 'skipped', reason: 'lead stopped their own search' }
-  if (auto?.autoPausedReason === 'saved_search') {
+  if (auto?.autoPausedReason === 'saved_search' || auto?.autoPausedReason === 'no_tag') {
     if (live) {
       await SavedSearchModel.updateOne(
         { _id: auto._id },
