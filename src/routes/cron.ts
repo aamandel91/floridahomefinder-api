@@ -24,6 +24,7 @@ import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
 import { setInRedis, invalidatePattern, getFromRedis, setListingSingleInRedis } from '../lib/listingsRedisCache.js'
 import { refreshListingSitemapEsCache } from '../services/listingSitemapEs.js'
 import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
+import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
 import { listingsService, statsService } from '../services/instances.js'
 import { clubMarketStatsScope } from '../lib/clubMarketStatsScope.js'
 import { repliersHeaders } from '../lib/repliersContext.js'
@@ -914,6 +915,19 @@ router.post('/sold-listing-index', requireCronSecret, (req: Request, res: Respon
   runSoldListingIndexSync({ months })
     .then((result) => console.log('[cron] sold-listing-index done', JSON.stringify(result)))
     .catch((err) => console.error('[cron] sold-listing-index failed', err))
+})
+
+/**
+ * POST /cron/neighborhood-pages-sync
+ *
+ * Groups new MLS neighborhood spellings into suggested pages and refreshes
+ * homes-for-sale and 12-month sold stats. Also runs nightly in-process.
+ */
+router.post('/neighborhood-pages-sync', requireCronSecret, (_req: Request, res: Response) => {
+  res.status(202).json({ ok: true, started: true, job: 'neighborhood-pages-sync' })
+  syncAllNeighborhoodPages()
+    .then((result) => console.log('[cron] neighborhood-pages-sync done', JSON.stringify(result)))
+    .catch((err) => console.error('[cron] neighborhood-pages-sync failed', err))
 })
 
 // Long-running syncs run detached: handler replies 202 immediately and the

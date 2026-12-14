@@ -15,6 +15,7 @@ import { trackScheduledJob } from './cronRuns.js'
 import { refreshRecentAutoSearches } from '../services/autoSearch.js'
 import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
 import { sendAdminStatsReport, type ReportKind } from '../services/adminStatsReport.js'
+import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
@@ -159,6 +160,21 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'sold-listing-index', noOverlap: true },
     )
     logger.info('[cron] sold-listing-index scheduled hourly at :50')
+
+    // Neighborhood pages: new MLS spellings become suggestions, stats refresh.
+    cron.schedule(
+      '20 4 * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('neighborhood-pages-sync', () => syncAllNeighborhoodPages())
+          logger.info({ data: { cities: Array.isArray(result) ? result.length : 0 } }, '[cron] neighborhood-pages-sync done')
+        } catch (err) {
+          logger.error({ err }, '[cron] neighborhood-pages-sync failed')
+        }
+      },
+      { name: 'neighborhood-pages-sync', noOverlap: true },
+    )
+    logger.info('[cron] neighborhood-pages-sync scheduled daily at 4:20')
 
     // "Homes picked for you": nightly, before the 8 AM saved-search digest.
     cron.schedule(

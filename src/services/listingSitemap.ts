@@ -76,6 +76,8 @@ const LISTING_FIELDS = [
   'address.city',
   'address.state',
   'address.zip',
+  'address.neighborhood',
+  'soldPrice',
   'status',
   'standardStatus',
   'permissions.displayPublic',
@@ -297,9 +299,12 @@ function toRow(listing: Record<string, unknown>): ListingSitemapRow | null {
   const address = (listing['address'] ?? {}) as Record<string, unknown>
   const updated = sitemapLastmod(listing)
 
+  const soldPrice = Number(listing['soldPrice'])
   return {
     mlsNumber,
     updatedOn: updated ? String(updated) : null,
+    ...(addressField(address, 'neighborhood') ? { neighborhood: addressField(address, 'neighborhood') } : {}),
+    ...(Number.isFinite(soldPrice) && soldPrice > 0 ? { soldPrice } : {}),
     images,
     hideAddress: permissions?.['displayAddressOnInternet'] === RplYesNo.N,
     address: {
