@@ -25,6 +25,26 @@ export const MAP_PIN_UNSUPPORTED_KEYS = [
   // Not stored on pin docs; Repliers rewrites waterfront=Y → raw.WaterfrontYN.
   'waterfront',
   'swimmingPool',
+  // More Filters fields the pin docs do not filter on (pins ignored them and
+  // showed homes the grid excluded). Raw `operator` is the Repliers name.
+  'operator',
+  'minSqft',
+  'maxSqft',
+  'minLotSizeSqft',
+  'maxLotSizeSqft',
+  'minYearBuilt',
+  'maxYearBuilt',
+  'minGarageSpaces',
+  'minParkingSpaces',
+  'maxMaintenanceFee',
+  'minListDate',
+  'maxListDate',
+  'lastPriceChangeType',
+  'minPriceChangeDateTime',
+  'minOpenHouseDate',
+  'maxOpenHouseDate',
+  'minSoldDate',
+  'maxSoldDate',
 ] as const
 
 function hasFilterValue(value: unknown): boolean {

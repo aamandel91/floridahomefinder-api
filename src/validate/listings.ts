@@ -75,6 +75,8 @@ export interface RplListingsSearchDto {
   lastStatus?: RplLastStatus[]
   /** Most recent list-price change direction. */
   lastPriceChangeType?: 'decrease' | 'increase'
+  /** Price changed on/after this date (YYYY-MM-DD). */
+  minPriceChangeDateTime?: RplDateFormat
   lat?: string
   livingRoomQuality?: string | string[]
   listDate?: RplDateFormat
@@ -301,6 +303,7 @@ export const listingSearchSchemaKeys = {
   kitchenQuality: stringArraySchema,
   lastStatus: rplLastStatus,
   lastPriceChangeType: joi.string().valid('decrease', 'increase'),
+  minPriceChangeDateTime: dateSchema,
   lat: joi.string(),
   listDate: dateSchema,
   listings: joi.bool(),
