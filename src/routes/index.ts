@@ -21,6 +21,7 @@ import marketReportsRouter, {
 import statsRouter from './stats.js'
 import vtourRouter from './vtour.js'
 import agentRouter from './agent.js'
+import smsAlertsRouter from './smsAlerts.js'
 import webhooksRouter from './webhooks/index.js'
 import organizationRouter from './organization.js'
 import leadsRouter from './leads.js'
@@ -129,6 +130,7 @@ router.use('/suresend', suresendRouter)
 router.use('/email-engagement', emailEngagementRouter)
 router.use('/saved-search-alerts', savedSearchAlertsRouter)
 router.use('/push', pushRouter)
+router.use('/sms-alerts', smsAlertsRouter)
 router.use('/team', teamRouter)
 // MCP (Model Context Protocol) — API-key auth handled inside the router.
 router.use('/mcp', mcpRouter)

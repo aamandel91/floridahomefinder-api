@@ -37,6 +37,7 @@ import { RplStatus } from '../types/repliers.js'
 import { alertPace, isEmailDue, latestDate, stageHold } from './alertPacing.js'
 import { describeCriteria } from './savedSearchSummary.js'
 import { logAlertEmail } from './alertEmailLog.js'
+import { sendSmsAlert } from './smsAlerts.js'
 import { emailEnabled } from './emailSwitches.js'
 import { signEngagementToken } from '../lib/emailEngagementToken.js'
 import { findHouseholdContactsByEmail, findPersonStageByEmail } from './suresend.js'
@@ -738,6 +739,14 @@ export class SiteSavedSearchDigestService {
       listings,
       remainingCount: pending.length,
     })
+    if (!doc.autoManaged) {
+      void sendSmsAlert({
+        userId: String(doc.userId),
+        searchId: String(doc._id),
+        searchName: doc.name,
+        count: listings.length,
+      }).catch((err) => this.logger.warn({ err }, '[SiteDigest] text alert failed'))
+    }
     await this.sendAlertCopies(doc, email, user, {
       criteria: describeCriteria(doc.filters || {}),
       tier: pace.tier,
