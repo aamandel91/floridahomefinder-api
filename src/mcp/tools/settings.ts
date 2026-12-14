@@ -353,7 +353,8 @@ export function registerSettingsTools(server: McpServer, ctx: McpContext, auth: 
       description:
         'Returns when listing pages ask visitors to register, for paid-ad visitors (ppc) ' +
         'and everyone else (organic): enabled, freeViews (listings before the form; 0 = ' +
-        'first listing) and mode (forced = no close button, optional = can close).',
+        'first listing) and mode (forced = no close button on every listing after the free ones; ' +
+        'optional = Sierra-style suggestion with a close button on the 2nd listing and after freeViews).',
     },
     async () => jsonResult(await getRegistrationGate()),
   )

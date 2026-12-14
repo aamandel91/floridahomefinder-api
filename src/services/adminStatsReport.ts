@@ -316,6 +316,7 @@ export async function sendAdminStatsReport(
       subject: email.subject,
       html: email.html,
       text: email.text,
+      signInLinks: false, // staff email
     })
     sent++
   }

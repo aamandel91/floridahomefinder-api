@@ -31,6 +31,8 @@ import {
   logger,
 } from '../services/instances.js'
 import { recordReturnVisit } from '../services/returnVisit.js'
+import { phoneMatchesPassword } from '../services/phoneLogin.js'
+import { isSafeSitePath } from '../services/magicLink.js'
 import {
   evaluateFavoriteRules,
   evaluateViewRules,
@@ -119,8 +121,13 @@ async function registerSiteUser(req: Request, res: Response, next: NextFunction)
       name?: string
       phone?: string
     }
-    if (!email || !password) {
-      return res.status(400).json({ message: 'Email and password are required' })
+    // Sierra-style sign-up (Andy 2026-12-14): email, name and phone, no
+    // password. A password is still accepted when a caller sends one.
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ message: 'Enter a valid email address' })
+    }
+    if (password !== undefined && password !== '' && password.length < 6) {
+      return res.status(400).json({ message: 'Password must be at least 6 characters' })
     }
 
     const existing = await SiteUserModel.findOne({ email: email.toLowerCase() })
@@ -128,16 +135,11 @@ async function registerSiteUser(req: Request, res: Response, next: NextFunction)
       return res.status(409).json({ message: 'Email already registered' })
     }
 
-    const salt = crypto.randomBytes(16).toString('hex')
-    const derived = (await scryptAsync(password, salt, 64)) as Buffer
-    const passwordHash = `${salt}:${derived.toString('hex')}`
-
     const user = await SiteUserModel.create({
       email: email.toLowerCase(),
       name: name || undefined,
       phone: phone || undefined,
-      passwordHash,
-      passwordChangedAt: new Date(),
+      ...(password ? { passwordHash: await hashSitePassword(password), passwordChangedAt: new Date() } : {}),
     })
 
     try {
@@ -276,8 +278,10 @@ router.post('/check-email', loginRateLimit, async (req, res, next) => {
     if (!email || !email.includes('@')) {
       return res.status(400).json({ message: 'Enter a valid email address' })
     }
-    const user = await SiteUserModel.findOne({ email }).select('_id').lean()
-    res.json({ exists: Boolean(user) })
+    const user = await SiteUserModel.findOne({ email }).select('_id passwordHash').lean()
+    // hasPassword: a returning account made without one (Google or the
+    // no-password sign-up) gets an emailed link instead of a password box.
+    res.json({ exists: Boolean(user), hasPassword: Boolean(user?.passwordHash) })
   } catch (err) {
     next(err)
   }
@@ -392,13 +396,17 @@ router.post('/site-login', loginRateLimit, async (req, res, next) => {
     }
 
     const user = await SiteUserModel.findOne({ email: email.toLowerCase() })
-    if (!user?.passwordHash) {
+    if (!user) {
       return res.status(401).json({ message: 'Invalid credentials' })
     }
 
-    const passwordValid = await verifySitePassword(password, user.passwordHash)
+    // Like Sierra (Andy 2026-12-14): the phone number on the account works as
+    // the password, so sign-ups made without a password can sign back in.
+    const passwordValid =
+      (user.passwordHash ? await verifySitePassword(password, user.passwordHash) : false) ||
+      phoneMatchesPassword(user.phone, password)
 
-    if (passwordValid && user.passwordHash.startsWith('$2')) {
+    if (passwordValid && user.passwordHash?.startsWith('$2')) {
       // Legacy bcrypt hash from the old frontend auth system — verify and migrate to scrypt
       const newSalt = crypto.randomBytes(16).toString('hex')
       const derived = (await scryptAsync(password, newSalt, 64)) as Buffer
@@ -418,6 +426,45 @@ router.post('/site-login', loginRateLimit, async (req, res, next) => {
       token: signSiteUserToken(user),
       user: publicSiteUser(user),
     })
+  } catch (err) {
+    next(err)
+  }
+})
+
+/**
+ * Emailed one-click sign-in link (Sierra-style). Always answers the same way,
+ * so it never says whether an email has an account.
+ */
+router.post('/site-login-link', loginRateLimit, async (req, res, next) => {
+  try {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : ''
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ message: 'Enter a valid email address' })
+    }
+    const user = await SiteUserModel.findOne({ email })
+    if (user) {
+      const siteName = backendTenant.brand.siteName
+      const { url } = await magicLinkService.generate({
+        userId: String(user._id),
+        purpose: 'login_link',
+        destinationPath: isSafeSitePath(req.body?.destinationPath) ? req.body.destinationPath : '/',
+        ttlDays: 1,
+      })
+      try {
+        await sendgridService.send({
+          to: { email: user.email, name: user.name },
+          fromName: siteName,
+          replyTo: backendTenant.contact.notificationsEmail,
+          signInLinks: false,
+          subject: `Your ${siteName} sign-in link`,
+          text: `Click to sign in to ${siteName}: ${url}\n\nThis link works for 24 hours. If you didn't ask for it, you can ignore this email.`,
+          html: `<p><a href="${url}">Sign in to ${siteName}</a></p><p>This link works for 24 hours. If you didn't ask for it, you can ignore this email.</p>`,
+        })
+      } catch (err) {
+        logger.error({ err }, '[site-login-link] failed to send sign-in email')
+      }
+    }
+    res.json({ message: 'If an account exists for that email, we sent a sign-in link.' })
   } catch (err) {
     next(err)
   }
@@ -456,6 +503,7 @@ router.post('/site-forgot-password', loginRateLimit, async (req, res, next) => {
           to: { email: user.email, name: user.name },
           fromName: siteName,
           replyTo: backendTenant.contact.notificationsEmail,
+          signInLinks: false,
           subject: `Reset your ${siteName} password`,
           text: `We received a request to reset the password for your ${siteName} account.\n\nReset your password: ${resetUrl}\n\nThis link expires in 1 hour. If you didn't ask for this, you can ignore this email.`,
           html: `<p>We received a request to reset the password for your ${siteName} account.</p><p><a href="${resetUrl}">Reset your password</a></p><p>This link expires in 1 hour. If you didn't ask for this, you can ignore this email.</p>`,
@@ -988,11 +1036,11 @@ router.post('/admin-login', loginRateLimit, async (req, res, next) => {
 
 router.post('/magic-link/redeem', magicLinkRateLimit, async (req, res, next) => {
   try {
-    const { token } = req.body as { token?: string }
+    const { token, next: nextPath } = req.body as { token?: string; next?: string }
     if (!token) {
       return res.status(400).json({ message: 'token is required' })
     }
-    const result = await magicLinkService.redeem(token)
+    const result = await magicLinkService.redeem(token, nextPath)
     if (!result) {
       return res.status(410).json({ error: 'invalid-or-expired-token' })
     }
