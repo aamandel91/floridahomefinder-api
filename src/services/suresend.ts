@@ -1138,20 +1138,27 @@ export async function syncLead(
 
 export type SureSendCustomFieldDef = { key: string; label: string; type?: string }
 
-/** Account custom-field definitions (GET /customFields). */
+/** Account custom-field definitions (GET /customFields, every page). */
 export async function listCustomFields(): Promise<SureSendCustomFieldDef[]> {
-  const raw = await request<unknown>('/customFields')
-  const obj = raw as Record<string, unknown> | unknown[]
-  const rows = (Array.isArray(obj)
-    ? obj
-    : (obj.customFields ?? obj.data ?? obj.fields ?? [])) as Array<Record<string, unknown>>
-  return rows
-    .map((row) => ({
-      key: String(row['name'] ?? row['key'] ?? ''),
-      label: String(row['label'] ?? row['name'] ?? ''),
-      ...(typeof row['type'] === 'string' ? { type: row['type'] } : {}),
-    }))
-    .filter((f) => f.key && f.label)
+  const out: SureSendCustomFieldDef[] = []
+  for (let page = 1; page <= 50; page++) {
+    const raw = await request<{
+      customFields?: Array<Record<string, unknown>>
+      meta?: { total_pages?: number }
+    }>(`/customFields?limit=100&page=${page}`)
+    for (const row of raw.customFields ?? []) {
+      const key = String(row['name'] ?? '')
+      const label = String(row['label'] ?? '')
+      if (!key || !label) continue
+      out.push({
+        key,
+        label,
+        ...(typeof row['fieldType'] === 'string' ? { type: row['fieldType'] } : {}),
+      })
+    }
+    if (page >= (raw.meta?.total_pages ?? 1)) break
+  }
+  return out
 }
 
 /**
