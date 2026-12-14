@@ -29,6 +29,7 @@ export interface IBlog extends Document {
   featuredImageUrl?: string
   featuredImageCloudinaryId?: string
   authorEmail: string
+  authorName?: string
   status: BlogStatus
   tags: string[]
   categories: string[]
@@ -55,6 +56,7 @@ const BlogSchema = new Schema<IBlog>(
     featuredImageUrl: { type: String },
     featuredImageCloudinaryId: { type: String },
     authorEmail: { type: String, required: true, lowercase: true },
+    authorName: { type: String },
     status: { type: String, enum: ['draft', 'published'], default: 'draft' },
     tags: { type: [String], default: [] },
     categories: { type: [String], default: [] },
