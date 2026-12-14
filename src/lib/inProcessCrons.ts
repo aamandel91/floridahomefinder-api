@@ -17,6 +17,7 @@ import { refreshRecentAutoSearches } from '../services/autoSearch.js'
 import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
 import { sendAdminStatsReport, type ReportKind } from '../services/adminStatsReport.js'
 import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
+import { processSavedHomeAlerts } from '../services/savedHomeAlerts.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
@@ -59,6 +60,24 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'instant-search-alerts', noOverlap: true },
     )
     logger.info('[cron] instant-search-alerts scheduled every 10 minutes')
+  }
+
+  // Saved-home alerts (price drop, under contract, sold, back on market):
+  // hourly at :40, 8 AM to 8 PM Eastern, so nobody gets one overnight.
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_SAVED_HOME_ALERTS_ENABLED'] !== 'false') {
+    cron.schedule(
+      '40 8-20 * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('saved-home-alerts', () => processSavedHomeAlerts())
+          logger.info({ data: result }, '[cron] saved-home-alerts done')
+        } catch (err) {
+          logger.error({ err }, '[cron] saved-home-alerts failed')
+        }
+      },
+      { name: 'saved-home-alerts', timezone: 'America/New_York', noOverlap: true },
+    )
+    logger.info('[cron] saved-home-alerts scheduled hourly at :40, 8 AM-8 PM ET')
   }
 
   // Admin stats email: weekly on Monday and monthly on the 1st, 8 AM ET.

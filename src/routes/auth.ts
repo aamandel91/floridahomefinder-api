@@ -29,7 +29,10 @@ import {
   favoritesService,
   sendgridService,
   logger,
+  listingsService,
+  siteSavedSearchDigestService,
 } from '../services/instances.js'
+import { fetchListing, listingAlertFilters } from '../services/listingAlertSignup.js'
 import { recordReturnVisit } from '../services/returnVisit.js'
 import { phoneMatchesPassword } from '../services/phoneLogin.js'
 import { isSafeSitePath } from '../services/magicLink.js'
@@ -828,6 +831,39 @@ router.patch('/site-favorites/:mlsNumber', requireAuth, async (req, res, next) =
     user.markModified('favorites')
     await user.save()
     res.json({ favorites })
+  } catch (err) {
+    next(err)
+  }
+})
+
+/**
+ * POST /site-user/listing-alert  { mlsNumber }
+ * The sign-up popup's listing-alert offer: an instant new-listing search for
+ * homes like this one (same city and type, price within 20%). Idempotent:
+ * the same criteria returns the existing search. Needs a complete account.
+ */
+router.post('/site-user/listing-alert', requireAuth, async (req, res, next) => {
+  try {
+    if (req.user?.role !== 'site_user') {
+      return res.status(403).json({ message: 'Not a site user' })
+    }
+    const mlsNumber = String((req.body as { mlsNumber?: unknown })?.mlsNumber || '').trim()
+    if (!mlsNumber) return res.status(400).json({ message: 'mlsNumber is required' })
+    const user = await SiteUserModel.findById(req.user.userId).select('email phone').lean()
+    if (!user?.phone) {
+      return res.status(403).json({ message: 'A phone number is required', code: 'PHONE_REQUIRED' })
+    }
+    const listing = await fetchListing((q) => listingsService.search(q), mlsNumber)
+    const built = listing ? listingAlertFilters(listing) : null
+    if (!built) return res.status(404).json({ message: 'Listing not found' })
+    const search = await siteSavedSearchDigestService.create({
+      email: user.email,
+      userId: String(user._id),
+      name: built.name,
+      filters: built.filters,
+      alertFrequency: 'instant',
+    })
+    res.json({ search })
   } catch (err) {
     next(err)
   }

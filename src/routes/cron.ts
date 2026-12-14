@@ -6,6 +6,7 @@ import { repliersListings, listingAlertsService, adminSettingsService, crmSavedS
 import { elasticsearchListingsService, elasticsearchSeoPagesService } from '../services/instances.js'
 import { syncSeoPages } from '../services/seoPagesSync.js'
 import { removeExpiredLeadTags } from '../services/leadTags.js'
+import { processSavedHomeAlerts } from '../services/savedHomeAlerts.js'
 import { queueAllSiteUsers, syncLeadFields } from '../services/suresendLeadFields.js'
 import { RplStandardStatus, RplStatus, RplType } from '../types/repliers.js'
 import type { RplListingsSingle } from '../services/repliers/listings.js'
@@ -1763,6 +1764,24 @@ router.post(
     )
     const result = await siteSavedSearchDigestService.processDueDigests(limit)
     res.json({ ok: true, ...result })
+  },
+)
+
+/**
+ * POST /cron/saved-home-alerts  { dryRun?: boolean }
+ *
+ * Emails buyers whose saved homes dropped in price, went under contract,
+ * sold or came back on the market. dryRun counts changes without sending or
+ * moving baselines. Auth: x-cron-secret. Production: in-process, hourly
+ * at :40 from 8 AM to 8 PM Eastern.
+ */
+router.post(
+  '/saved-home-alerts',
+  requireCronSecret,
+  async (req: Request, res: Response) => {
+    const dryRun = (req.body as { dryRun?: boolean })?.dryRun === true
+    const result = await processSavedHomeAlerts({ dryRun })
+    res.json({ ok: true, dryRun, ...result })
   },
 )
 

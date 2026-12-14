@@ -38,6 +38,8 @@ export interface ISiteUser extends Document {
   autoSearchHeld?: boolean
   /** The page the lead registered on (latest browse event at sign-up). */
   autoSearchSeed?: Record<string, unknown>
+  /** The buyer clicked "Stop saved-home alerts" (price drop / under contract emails). */
+  savedHomeAlertsOff?: boolean
   /** Saved-search text alerts: the buyer's own opt-in (exact wording kept). */
   smsAlerts?: { phone: string; consentText: string; consentAt: Date; ip?: string; optedOutAt?: Date }
   createdAt: Date
@@ -66,6 +68,7 @@ const SiteUserSchema = new Schema<ISiteUser>(
     autoSearchOptOut: { type: Boolean },
     autoSearchHeld: { type: Boolean },
     autoSearchSeed: { type: Schema.Types.Mixed },
+    savedHomeAlertsOff: { type: Boolean },
     smsAlerts: {
       type: new Schema(
         {
