@@ -35,6 +35,7 @@ import {
 import { fetchListing, listingAlertFilters } from '../services/listingAlertSignup.js'
 import { recordReturnVisit } from '../services/returnVisit.js'
 import { phoneMatchesPassword } from '../services/phoneLogin.js'
+import { isValidUsPhone } from '../services/usPhone.js'
 import { isSafeSitePath } from '../services/magicLink.js'
 import {
   evaluateFavoriteRules,
@@ -131,6 +132,10 @@ async function registerSiteUser(req: Request, res: Response, next: NextFunction)
     }
     if (password !== undefined && password !== '' && password.length < 6) {
       return res.status(400).json({ message: 'Password must be at least 6 characters' })
+    }
+    // Andy 2026-12-14: a sign-up phone must be a valid US number.
+    if (phone && !isValidUsPhone(phone)) {
+      return res.status(400).json({ message: 'Enter a valid US phone number' })
     }
 
     const existing = await SiteUserModel.findOne({ email: email.toLowerCase() })
@@ -626,8 +631,8 @@ router.patch('/site-user/me', requireAuth, async (req, res, next) => {
     if (email !== undefined) updates['email'] = email.toLowerCase()
     if (phone !== undefined) {
       // Item 29: a phone step may complete the account, never blank it out.
-      if (typeof phone !== 'string' || !phone.trim()) {
-        return res.status(400).json({ message: 'A valid phone number is required' })
+      if (typeof phone !== 'string' || !isValidUsPhone(phone)) {
+        return res.status(400).json({ message: 'Enter a valid US phone number' })
       }
       updates['phone'] = phone.trim()
     }
