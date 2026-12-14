@@ -19,6 +19,7 @@ import {
 import type { MlsSubdivisionConfidence } from '../types/mlsSubdivisionCuration.js'
 import { AdminUserModel } from '../models/AdminUser.js'
 import { buildEmailReport } from '../services/emailReport.js'
+import { findPersonIdByEmail } from '../services/suresend.js'
 import { listReferralAgents } from '../services/referralAgents.js'
 import {
   getHiddenPhotoEntries,
@@ -85,6 +86,22 @@ router.get('/me', (req: Request, res: Response) => {
     email: req.user?.email,
     role: req.user?.role,
   })
+})
+
+/**
+ * The SureSend contact page for a lead, found by exact email, so admin can
+ * link "Open in SureSend". Looked up on click: leads don't store the id.
+ */
+router.get('/suresend/person', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const email = typeof req.query.email === 'string' ? req.query.email.trim() : ''
+    if (!email) throw new ApiError('email is required', { status: 400 })
+    const id = await findPersonIdByEmail(email)
+    if (!id) throw new ApiError('No SureSend contact has this email.', { status: 404 })
+    res.json({ id, url: `https://suresend.ai/people/${encodeURIComponent(id)}` })
+  } catch (err) {
+    next(err)
+  }
 })
 
 router.get('/agents', async (req: Request, res: Response, next: NextFunction) => {

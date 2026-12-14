@@ -301,7 +301,7 @@ export interface AppConfig {
   suresend: {
     apiToken: string
     systemId: string
-    /** Pipeline stage for new website leads (SureSend `stage` field). */
+    /** Pipeline stage for new website leads (SureSend `stage` field). Must match a stage name in SureSend exactly; the CRM's first lead stage is "Lead" (there is no "New Lead", so that default left the stage empty). */
     defaultLeadStage: string
     /** Optional UUID; when unset, resolved from tenant fallbackAgentEmail via list users. */
     defaultAssignedUserId: string
@@ -727,7 +727,7 @@ const config: AppConfig = {
   suresend: {
     apiToken: process.env['SURESEND_API_TOKEN'] || '',
     systemId: process.env['SURESEND_SYSTEM_ID'] || '',
-    defaultLeadStage: process.env['SURESEND_DEFAULT_LEAD_STAGE'] || 'New Lead',
+    defaultLeadStage: process.env['SURESEND_DEFAULT_LEAD_STAGE'] || 'Lead',
     defaultAssignedUserId: process.env['SURESEND_DEFAULT_ASSIGNED_USER_ID'] || '',
     leadAutomationId: process.env['SURESEND_LEAD_AUTOMATION_ID'] || '',
   },

@@ -104,6 +104,7 @@ router.post('/send-link', async (req, res, next) => {
         fromName: teamName,
         subject: `Your unsubscribe link — ${teamName}`,
         html,
+        signInLinks: false,
       })
     } catch {
       // Swallow errors — caller always gets 200

@@ -18,6 +18,8 @@ import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
 import { sendAdminStatsReport, type ReportKind } from '../services/adminStatsReport.js'
 import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
 import { syncTeamFromSureSend } from '../services/teamSureSendSync.js'
+import { processSavedHomeAlerts } from '../services/savedHomeAlerts.js'
+import { processOpenHouseEmails } from '../services/openHouseEmail.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
@@ -60,6 +62,42 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'instant-search-alerts', noOverlap: true },
     )
     logger.info('[cron] instant-search-alerts scheduled every 10 minutes')
+  }
+
+  // Saved-home alerts (price drop, under contract, sold, back on market):
+  // hourly at :40, 8 AM to 8 PM Eastern, so nobody gets one overnight.
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_SAVED_HOME_ALERTS_ENABLED'] !== 'false') {
+    cron.schedule(
+      '40 8-20 * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('saved-home-alerts', () => processSavedHomeAlerts())
+          logger.info({ data: result }, '[cron] saved-home-alerts done')
+        } catch (err) {
+          logger.error({ err }, '[cron] saved-home-alerts failed')
+        }
+      },
+      { name: 'saved-home-alerts', timezone: 'America/New_York', noOverlap: true },
+    )
+    logger.info('[cron] saved-home-alerts scheduled hourly at :40, 8 AM-8 PM ET')
+  }
+
+  // Friday open house email, 9 AM Eastern. Counts only until
+  // OPEN_HOUSE_EMAILS_LIVE=1 and SureSend is configured (see openHouseEmail.ts).
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_OPEN_HOUSE_EMAILS_ENABLED'] !== 'false') {
+    cron.schedule(
+      '0 9 * * 5',
+      async () => {
+        try {
+          const result = await trackScheduledJob('open-house-emails', () => processOpenHouseEmails())
+          logger.info({ data: result }, '[cron] open-house-emails done')
+        } catch (err) {
+          logger.error({ err }, '[cron] open-house-emails failed')
+        }
+      },
+      { name: 'open-house-emails', timezone: 'America/New_York', noOverlap: true },
+    )
+    logger.info('[cron] open-house-emails scheduled Fridays 9 AM ET')
   }
 
   // Admin stats email: weekly on Monday and monthly on the 1st, 8 AM ET.
@@ -145,8 +183,11 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   // One club at a time, production only. A dev server warm stampedes Repliers
   // and the listings route then hangs. Local warming is the HTTP cron.
   if (process.env.NODE_ENV === 'production') {
+    // Hourly, not every 15 min: the 15-min club cache expired between runs,
+    // so every run re-fetched every club from Repliers whether or not anyone
+    // visited. Visitors still refresh a club on demand after 15 minutes.
     cron.schedule(
-      '*/15 * * * *',
+      '5 * * * *',
       async () => {
         try {
           logger.info('[cron] club-listings-warm starting')
@@ -161,7 +202,7 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       },
       { name: 'club-listings-warm', noOverlap: true },
     )
-    logger.info('[cron] club-listings-warm scheduled every 15 minutes')
+    logger.info('[cron] club-listings-warm scheduled hourly at :05')
 
     // Stored sold-homes index for the sold sitemap: recent sales once a day,
     // then a few older months each hour until it reaches 2016.

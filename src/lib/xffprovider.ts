@@ -48,6 +48,10 @@ export class XFFProvider {
     // Other calls from the website's own server (page builds) are not a visitor.
     const siteToken = process.env['SITE_INTERNAL_TOKEN']
     if (siteToken && req.headers['x-site-token'] === siteToken) return ''
+    // Browsers always send Origin on these cross-site fetches; the website's
+    // own server-side fetches don't. Without this, cf-connecting-ip below is
+    // Vercel's AWS address and Repliers sees (and blocks) it as one "visitor".
+    if (!req.headers['origin']) return ''
     // Browser calls: Render sits behind Cloudflare, which sets the real client
     // IP here. X-Forwarded-For is not used because clients can prepend to it.
     const cf = req.headers['cf-connecting-ip'] || req.headers['true-client-ip']

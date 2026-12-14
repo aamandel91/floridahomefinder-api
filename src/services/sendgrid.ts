@@ -3,6 +3,7 @@ import sgMail from '@sendgrid/mail'
 import type { Logger } from 'pino'
 import type { AppConfig } from '../config.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
+import { signInEmailLinks } from './emailSignInLinks.js'
 
 export interface SendGridSendOpts {
   to: { email: string; name?: string }
@@ -26,6 +27,12 @@ export interface SendGridSendOpts {
   templateId?: string
   dynamicTemplateData?: Record<string, unknown>
   customArgs?: Record<string, string>
+  /**
+   * Sierra-style: when the recipient is a site user, every link to our site
+   * signs them in (services/emailSignInLinks). Default true; false for staff
+   * and auth emails.
+   */
+  signInLinks?: boolean
 }
 
 export interface SendGridSendResult {
@@ -96,6 +103,16 @@ export default class SendGridService {
         '[SendGridService.send]: SENDGRID_API_KEY unset; skipping send.'
       )
       return { messageId: null, skipped: 'sendgrid-disabled' }
+    }
+
+    if (opts.signInLinks !== false && !opts.templateId) {
+      try {
+        const signed = await signInEmailLinks({ email: opts.to.email, html: opts.html, text: opts.text })
+        opts = { ...opts, html: signed.html, text: signed.text }
+      } catch (err) {
+        // Never block an email over sign-in links; send it as written.
+        this.logger.warn({ err }, '[SendGridService.send]: sign-in links failed; sending plain links')
+      }
     }
 
     const fromEmail = this.config.sendgrid.notifications_from_email

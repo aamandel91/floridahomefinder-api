@@ -9,6 +9,8 @@ export interface IMagicLink extends Document {
   expiresAt: Date
   usedAt?: Date
   invalidatedAt?: Date
+  /** Email sign-in links (every link in one email): many clicks until expiry. */
+  reusable?: boolean
   createdAt: Date
 }
 
@@ -21,6 +23,7 @@ const MagicLinkSchema = new Schema<IMagicLink>(
     expiresAt: { type: Date, required: true },
     usedAt: { type: Date },
     invalidatedAt: { type: Date },
+    reusable: { type: Boolean },
     createdAt: { type: Date, default: Date.now },
   },
   {

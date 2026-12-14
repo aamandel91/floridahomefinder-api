@@ -50,6 +50,12 @@ const financingToken = (value: string): string => {
   return FINANCING_MLS_TOKEN[token.trim().toLowerCase()] ?? token
 }
 
+export const NO_LEASE_RAW = [
+  'contains:NoLease',
+  'notContains:NoLease1stYearOwned',
+  'notContains:NoLease2ndYearOwned',
+]
+
 export const rewriteZeroResultRawFilters = <T extends Record<string, unknown>>(
   params: T,
 ): T => {
@@ -95,31 +101,30 @@ export const rewriteZeroResultRawFilters = <T extends Record<string, unknown>>(
     delete next['waterfront']
   }
 
-  // SR-02: contains:NoLease substring-matches NoLease1stYearOwned (~3.4k),
-  // and Repliers ignores notContains: when mixed with contains: on the same
-  // field. Rewrite to the exact token NoLease (~273).
+  // SR-02: No Leasing = contains:NoLease minus the 1st/2nd-year tokens, ANDed
+  // with operator=and:<field>. The exact value NoLease only matched homes whose
+  // whole field was that token (323 of ~2,600, Dec 14 2026). Without the and:
+  // operator Repliers ORs repeated values, so contains+notContains never
+  // narrowed. Rewrite every older NoLease shape to the ANDed form.
   const restrictionsField = 'raw.CustomProperty_Restrictions'
   const restrictions = asList(next[restrictionsField])
-  const wantsExactNoLease = restrictions.some((value) => {
+  const wantsNoLease = restrictions.some((value) => {
     const lower = value.toLowerCase()
     return lower === 'nolease' || lower === 'contains:nolease'
   })
-  if (wantsExactNoLease) {
-    const kept = restrictions.filter((value) => {
-      const lower = value.toLowerCase()
-      return (
-        lower !== 'nolease' &&
-        lower !== 'contains:nolease' &&
-        lower !== 'notcontains:nolease1styearowned'
-      )
-    })
-    next[restrictionsField] =
-      kept.length === 0 ? 'NoLease' : [...kept, 'NoLease']
-    const operators = asList(next['operator']).filter(
-      (op) => op !== `and:${restrictionsField}`,
+  if (wantsNoLease) {
+    const noLeaseShapes = new Set([
+      'nolease',
+      ...NO_LEASE_RAW.map((value) => value.toLowerCase()),
+    ])
+    const kept = restrictions.filter(
+      (value) => !noLeaseShapes.has(value.toLowerCase()),
     )
-    if (operators.length === 0) delete next['operator']
-    else next['operator'] = operators.length === 1 ? operators[0] : operators
+    next[restrictionsField] = [...kept, ...NO_LEASE_RAW]
+    const operators = asList(next['operator'])
+    const andOperator = `and:${restrictionsField}`
+    if (!operators.includes(andOperator)) operators.push(andOperator)
+    next['operator'] = operators.length === 1 ? operators[0] : operators
   }
 
   const financing = asList(next['raw.FinancingTerms'])

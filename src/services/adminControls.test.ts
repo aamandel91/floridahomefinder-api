@@ -32,6 +32,9 @@ test('validateRedirects rejects loops, duplicates, admin paths and bad targets',
 
 test('normalizeRegistrationGate fills defaults and clamps views', () => {
   assert.deepEqual(normalizeRegistrationGate(undefined), DEFAULT_REGISTRATION_GATE)
+  // Andy's Sierra settings: PPC required on every listing, everyone else suggested after 3.
+  assert.deepEqual(DEFAULT_REGISTRATION_GATE.ppc, { enabled: true, freeViews: 0, mode: 'forced' })
+  assert.deepEqual(DEFAULT_REGISTRATION_GATE.organic, { enabled: true, freeViews: 3, mode: 'optional' })
   const g = normalizeRegistrationGate({ organic: { freeViews: 99, mode: 'optional' }, ppc: { enabled: false, mode: 'bogus' } })
   assert.deepEqual(g.organic, { enabled: true, freeViews: 50, mode: 'optional' })
   assert.deepEqual(g.ppc, { enabled: false, freeViews: 0, mode: 'forced' })

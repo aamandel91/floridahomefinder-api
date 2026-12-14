@@ -4,6 +4,7 @@ import {
   scrubExcludedPropertyStyles,
 } from '../../config/excludedPropertyStyles.js'
 import { rewriteZeroResultRawFilters } from './zeroResultRawFilters.js'
+import { applyHoaFeeFilter } from './hoaFeeFilter.js'
 import {
   RplListingsLocationsDto,
   RplListingsSearchDto,
@@ -221,8 +222,19 @@ export const rplListingClassToRplClassMapper = {
 export default class RepliersListings extends RepliersBase {
   public async search(params: RplListingsSearchRequest, usePost = false) {
     // Sitewide: never surface Timeshare / Cabana / Co-Ownership inventory.
-    const scoped = rewriteZeroResultRawFilters({ ...(params as any) })
-    applyExcludedPropertyStyles(scoped)
+    const rewritten = rewriteZeroResultRawFilters({ ...(params as any) })
+    applyExcludedPropertyStyles(rewritten)
+    // Monthly HOA cap → per-frequency union. Union branches need the POST body.
+    const hoa = applyHoaFeeFilter(
+      rewritten,
+      (rewritten.body as { queries?: Array<Record<string, unknown>> } | undefined)
+        ?.queries,
+    )
+    const scoped = hoa.params
+    if (hoa.queries) {
+      scoped.body = { ...(scoped.body ?? {}), queries: hoa.queries }
+      usePost = true
+    }
 
     const { body = {}, map, ...query } = scoped
     // When using POST, always move `map` into the POST body.

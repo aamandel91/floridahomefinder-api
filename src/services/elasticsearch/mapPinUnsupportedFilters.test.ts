@@ -46,3 +46,20 @@ test('ignores empty raw.* / waterfront values', () => {
   assert.equal(mapPinUnsupportedReason({ 'raw.WaterfrontYN': null }), null)
   assert.equal(mapPinUnsupportedReason({ 'raw.View': [] }), null)
 })
+
+test('rejects More Filters fields the pin docs cannot filter on', () => {
+  for (const [key, value] of [
+    ['minSqft', 2000],
+    ['minLotSizeSqft', 43560],
+    ['minYearBuilt', 2020],
+    ['minGarageSpaces', 2],
+    ['minParkingSpaces', 3],
+    ['maxMaintenanceFee', 0],
+    ['minListDate', '2026-12-07'],
+    ['lastPriceChangeType', 'decrease'],
+    ['minOpenHouseDate', '2026-12-14'],
+    ['minSoldDate', '2024-12-14'],
+  ] as const) {
+    assert.equal(mapPinUnsupportedReason({ [key]: value }), key)
+  }
+})
