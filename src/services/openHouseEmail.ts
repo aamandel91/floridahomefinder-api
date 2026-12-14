@@ -7,11 +7,11 @@
  * Skipped: paused/stopped searches, buyers who stopped these emails
  * (SiteUser.openHouseEmailsOff), SureSend stages that hold alerts (Under
  * Contract, Closed, Do Not Contact... see alertPacing.stageHold), and anyone
- * in Follow Up Boss's "Do Not Contact" pond. Listing-agent info is not in the
+ * in SureSend's Do Not Contact pond ("DNC Pond"). Listing-agent info is not in the
  * email (Andy: the IDX listing page carries it).
  *
  * Sends only with OPEN_HOUSE_EMAILS_LIVE=1 (off until SendGrid verifies the
- * domain) and FUB_API_KEY set (the pond check). Otherwise it counts only.
+ * domain) and SureSend configured (the pond check). Otherwise it counts only.
  * Admin switch: openHouseEmails.
  */
 import { tenant as backendTenant } from '../config/tenant.config.js'
@@ -25,8 +25,8 @@ import { filtersToListingsSearchParams } from './crmSavedSearchBatch.js'
 import { savedSearchCriteriaKey } from './savedSearchCriteria.js'
 import { emailEnabled } from './emailSwitches.js'
 import { stageHold } from './alertPacing.js'
-import { findPersonStageByEmail } from './suresend.js'
-import { doNotContactPondIds, fubConfigured, inDoNotContactPond } from './fubDoNotContact.js'
+import config from '../config.js'
+import { doNotContactPondIds, findPersonStageAndPondByEmail } from './suresend.js'
 import { listingsService, logger, sendgridService } from './instances.js'
 import { buildOpenHouseEmail, type Home } from './openHouseEmailTemplate.js'
 import {
@@ -55,10 +55,12 @@ function toHome(raw: Record<string, unknown>, window: { from: string; to: string
   const unit = a['unitNumber'] || a['unitNum']
   if (unit) street.push(`#${unit}`)
   const d = (raw['details'] || {}) as Record<string, unknown>
+  const plural = (n: unknown, one: string, many: string) => `${n} ${Number(n) === 1 ? one : many}`
+  const sqft = Number(d['sqft'])
   const details = [
-    d['numBedrooms'] ? `${d['numBedrooms']} bd` : '',
-    d['numBathrooms'] ? `${d['numBathrooms']} ba` : '',
-    d['sqft'] ? `${d['sqft']} sqft` : '',
+    d['numBedrooms'] ? plural(d['numBedrooms'], 'Bed', 'Beds') : '',
+    d['numBathrooms'] ? plural(d['numBathrooms'], 'Bath', 'Baths') : '',
+    sqft > 0 ? `${sqft.toLocaleString('en-US')} Sq Ft` : '',
   ]
     .filter(Boolean)
     .join(' · ')
@@ -67,7 +69,7 @@ function toHome(raw: Record<string, unknown>, window: { from: string; to: string
     mlsNumber,
     price: Number(raw['listPrice']) || undefined,
     addressLine: street.join(' ') || `Listing ${mlsNumber}`,
-    cityLine: [a['city'], a['state']].filter(Boolean).map(String).join(', '),
+    cityLine: [[a['city'], a['state']].filter(Boolean).map(String).join(', '), a['zip']].filter(Boolean).map(String).join(' '),
     details,
     imageUrl:
       typeof first === 'string' ? (first.startsWith('http') ? first : `https://cdn.repliers.io/${first}?class=medium`) : undefined,
@@ -116,7 +118,7 @@ export type OpenHouseRunResult = {
 
 /**
  * One run. dryRun (or not live) counts without sending. onlyEmail limits the
- * run to one buyer (a test send still needs live + FUB unless dryRun).
+ * run to one buyer (a test send still needs live + SureSend unless dryRun).
  */
 export async function processOpenHouseEmails(opts: { dryRun?: boolean; onlyEmail?: string; now?: Date } = {}): Promise<OpenHouseRunResult> {
   const now = opts.now ?? new Date()
@@ -125,7 +127,7 @@ export async function processOpenHouseEmails(opts: { dryRun?: boolean; onlyEmail
   const result: OpenHouseRunResult = { window, live, buyers: 0, withHomes: 0, sent: 0, skipped: {} }
   const skip = (why: string) => (result.skipped[why] = (result.skipped[why] || 0) + 1)
   if (!(await emailEnabled('openHouseEmails'))) return { ...result, reason: 'switch_off' }
-  if (live && !fubConfigured()) return { ...result, live: false, reason: 'fub_not_configured' }
+  if (live && !config.suresend.apiToken) return { ...result, live: false, reason: 'suresend_not_configured' }
 
   const userQuery: Record<string, unknown> = { openHouseEmailsOff: { $ne: true } }
   if (opts.onlyEmail) userQuery['email'] = opts.onlyEmail.trim().toLowerCase()
@@ -178,7 +180,9 @@ export async function processOpenHouseEmails(opts: { dryRun?: boolean; onlyEmail
     }
   }
 
-  const pondIds = live ? await doNotContactPondIds() : new Set<number>()
+  const pondIds = live ? await doNotContactPondIds() : new Set<string>()
+  // No DNC pond found (renamed?) = we can't honor it, so send nothing.
+  if (live && !pondIds.size) return { ...result, live: false, reason: 'dnc_pond_not_found' }
   for (const user of users) {
     const favs = ((user.favorites || []) as Array<{ mlsNumber?: string }>).map((f) => savedHomes.get(f.mlsNumber || '')).filter((h): h is Home => !!h)
     const mine = byUser.get(String(user._id)) || []
@@ -190,11 +194,12 @@ export async function processOpenHouseEmails(opts: { dryRun?: boolean; onlyEmail
     result.withHomes++
     if (!live) continue
     try {
-      if (stageHold(await findPersonStageByEmail(user.email))) {
+      const crm = await findPersonStageAndPondByEmail(user.email)
+      if (stageHold(crm.stage)) {
         skip('crm_stage')
         continue
       }
-      if (await inDoNotContactPond(user.email, pondIds)) {
+      if (crm.pondId && pondIds.has(crm.pondId)) {
         skip('do_not_contact_pond')
         continue
       }

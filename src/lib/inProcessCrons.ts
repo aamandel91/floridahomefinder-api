@@ -82,7 +82,7 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   }
 
   // Friday open house email, 9 AM Eastern. Counts only until
-  // OPEN_HOUSE_EMAILS_LIVE=1 and FUB_API_KEY are set (see openHouseEmail.ts).
+  // OPEN_HOUSE_EMAILS_LIVE=1 and SureSend is configured (see openHouseEmail.ts).
   if (process.env.NODE_ENV === 'production' && process.env['CRON_OPEN_HOUSE_EMAILS_ENABLED'] !== 'false') {
     cron.schedule(
       '0 9 * * 5',

@@ -475,6 +475,8 @@ type PersonSearchHit = PersonLeadRoutingState & {
   source?: string
   customFields?: Record<string, unknown>
   tags?: string[]
+  /** SureSend pond the person sits in (assignedPondId), if any. */
+  pondId?: string
 }
 
 let cachedDefaultAssignedUserId: string | null = null
@@ -557,6 +559,7 @@ async function searchByEmail(email: string): Promise<PersonSearchHit[]> {
       source: typeof row?.source === 'string' ? row.source : undefined,
       customFields: readCustomFieldsRecord(row?.customFields),
       tags: readTagNames(row?.tags),
+      pondId: row?.assignedPondId != null && row.assignedPondId !== '' ? String(row.assignedPondId) : undefined,
     }))
     .filter((row) => row.id)
 }
@@ -720,6 +723,31 @@ export async function findPersonStageByEmail(email: string): Promise<string | un
   if (!normalized || !config.suresend.apiToken) return undefined
   const existing = await searchByEmail(normalized)
   return existing[0]?.stage || undefined
+}
+
+/**
+ * Ids of the SureSend ponds named like "Do Not Contact" / "DNC" (Andy's is
+ * "DNC Pond"). GET /ponds; people carry assignedPondId.
+ */
+export async function doNotContactPondIds(): Promise<Set<string>> {
+  const raw = await request<{ ponds?: any[]; data?: any[] } | any[]>('/ponds')
+  const rows = Array.isArray(raw) ? raw : raw.ponds || raw.data || []
+  return new Set(
+    rows
+      .filter((p) => /do\s*not\s*contact|\bdnc\b/i.test(String(p?.name || '')))
+      .map((p) => String(p.id)),
+  )
+}
+
+/** Stage and pond of the person with this exact email ({} = no match). */
+export async function findPersonStageAndPondByEmail(email: string): Promise<{ stage?: string; pondId?: string }> {
+  const normalized = email.trim().toLowerCase()
+  if (!normalized || !config.suresend.apiToken) return {}
+  const hits = await searchByEmail(normalized)
+  return {
+    stage: hits[0]?.stage || undefined,
+    pondId: hits.find((h) => h.pondId)?.pondId,
+  }
 }
 
 /**

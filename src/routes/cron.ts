@@ -1773,7 +1773,7 @@ router.post(
  *
  * Friday open house email. dryRun counts buyers who would get one without
  * sending; email limits the run to one buyer. Sends only when
- * OPEN_HOUSE_EMAILS_LIVE=1 and FUB_API_KEY are set. Auth: x-cron-secret.
+ * OPEN_HOUSE_EMAILS_LIVE=1 and SureSend is configured. Auth: x-cron-secret.
  * Production: in-process, Fridays 9 AM Eastern.
  */
 router.post(
