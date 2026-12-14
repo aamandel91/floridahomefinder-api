@@ -12,6 +12,7 @@ export const EMAIL_SWITCH_KEYS = [
   'autoSearchAlerts',
   'homeValueUpdates',
   'savedHomeAlerts',
+  'openHouseEmails',
   'coBuyerAlertCopies',
   'adminStatsReport',
 ] as const
@@ -25,6 +26,7 @@ export const DEFAULT_EMAIL_SWITCHES: EmailSwitches = {
   autoSearchAlerts: true,
   homeValueUpdates: true,
   savedHomeAlerts: true,
+  openHouseEmails: true,
   coBuyerAlertCopies: true,
   adminStatsReport: true,
 }

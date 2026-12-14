@@ -18,6 +18,7 @@ import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
 import { sendAdminStatsReport, type ReportKind } from '../services/adminStatsReport.js'
 import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
 import { processSavedHomeAlerts } from '../services/savedHomeAlerts.js'
+import { processOpenHouseEmails } from '../services/openHouseEmail.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
@@ -78,6 +79,24 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'saved-home-alerts', timezone: 'America/New_York', noOverlap: true },
     )
     logger.info('[cron] saved-home-alerts scheduled hourly at :40, 8 AM-8 PM ET')
+  }
+
+  // Friday open house email, 9 AM Eastern. Counts only until
+  // OPEN_HOUSE_EMAILS_LIVE=1 and FUB_API_KEY are set (see openHouseEmail.ts).
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_OPEN_HOUSE_EMAILS_ENABLED'] !== 'false') {
+    cron.schedule(
+      '0 9 * * 5',
+      async () => {
+        try {
+          const result = await trackScheduledJob('open-house-emails', () => processOpenHouseEmails())
+          logger.info({ data: result }, '[cron] open-house-emails done')
+        } catch (err) {
+          logger.error({ err }, '[cron] open-house-emails failed')
+        }
+      },
+      { name: 'open-house-emails', timezone: 'America/New_York', noOverlap: true },
+    )
+    logger.info('[cron] open-house-emails scheduled Fridays 9 AM ET')
   }
 
   // Admin stats email: weekly on Monday and monthly on the 1st, 8 AM ET.
