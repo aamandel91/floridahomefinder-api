@@ -56,6 +56,7 @@ import {
 } from './listingSitemapRows.js'
 import { applySellerFlagsToListing, isIdxWithheld } from './scrubber/sellerFlags.js'
 import { isPhotoHidden } from './hiddenListingPhotos.js'
+import { StaleOnFailureCache } from './staleOnFailureCache.js'
 
 export type { ListingSitemapRow } from './listingSitemapRows.js'
 
@@ -110,14 +111,14 @@ type Plan = {
 // sitemaps do not evict each other's cached plan and inventory.
 const planCache = new Map<string, { expiresAt: number; plan: Plan }>()
 const planInflight = new Map<string, Promise<Plan>>()
-const inventoryCache = new Map<string, { expiresAt: number; rows: ListingSitemapRow[] }>()
-const inventoryInflight = new Map<string, Promise<ListingSitemapRow[]>>()
+// A failed walk keeps serving the last good inventory and waits 5 minutes
+// before walking again (see staleOnFailureCache.ts).
+const inventoryCache = new StaleOnFailureCache<ListingSitemapRow[]>(5 * 60 * 1000)
 /** Test hook. Active plans/inventory are cached in-process for 15 minutes, sold for 24 hours. */
 export function resetListingSitemapPlanCache(): void {
   planCache.clear()
   planInflight.clear()
   inventoryCache.clear()
-  inventoryInflight.clear()
 }
 
 function bucketCount(value: unknown): number {
@@ -405,20 +406,9 @@ async function getInventory(
   sold: boolean,
   cacheKey: string,
 ): Promise<ListingSitemapRow[]> {
-  const cached = inventoryCache.get(cacheKey)
-  if (cached && cached.expiresAt > Date.now()) return cached.rows
-  const inflight = inventoryInflight.get(cacheKey)
-  if (inflight) return inflight
-  const promise = buildInventory(plan, listingType, sitemapStatusParams(sold))
-    .then((rows) => {
-      inventoryCache.set(cacheKey, { expiresAt: Date.now() + (sold ? SOLD_TTL_MS : PLAN_TTL_MS), rows })
-      return rows
-    })
-    .finally(() => {
-      if (inventoryInflight.get(cacheKey) === promise) inventoryInflight.delete(cacheKey)
-    })
-  inventoryInflight.set(cacheKey, promise)
-  return promise
+  return inventoryCache.get(cacheKey, sold ? SOLD_TTL_MS : PLAN_TTL_MS, () =>
+    buildInventory(plan, listingType, sitemapStatusParams(sold)),
+  )
 }
 
 export async function getListingSitemapPage(
