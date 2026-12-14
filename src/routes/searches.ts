@@ -70,7 +70,27 @@ function filtersFromCreateBody(body: Record<string, unknown>): Record<string, un
   return filters
 }
 
+function zoneName(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const name = value.trim().slice(0, 60)
+  return name || undefined
+}
+
 function polygonsFromCreateBody(body: Record<string, unknown>): IPolygonZone[] {
+  // Site saves send the full zone list (with names) as `polygons`.
+  if (Array.isArray(body['polygons'])) {
+    const zones: IPolygonZone[] = []
+    for (const z of body['polygons'] as Record<string, unknown>[]) {
+      if (!z || !Array.isArray(z['coords']) || !(z['coords'] as unknown[]).length) continue
+      const name = zoneName(z['name'])
+      zones.push({
+        type: z['type'] === 'exclude' ? 'exclude' : 'include',
+        coords: z['coords'] as number[][],
+        ...(name ? { name } : {}),
+      })
+    }
+    if (zones.length) return zones
+  }
   const zones: IPolygonZone[] = []
   const map = body['map']
   if (Array.isArray(map)) {

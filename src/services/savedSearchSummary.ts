@@ -43,7 +43,17 @@ function homeNoun(filters: Record<string, unknown>): string {
   return 'homes'
 }
 
-export function describeCriteria(filters: Record<string, unknown>): string {
+type NamedArea = { type: 'include' | 'exclude'; name?: string }
+
+const areaNames = (areas: NamedArea[], type: NamedArea['type']) =>
+  areas
+    .filter((a) => a.type === type && typeof a.name === 'string' && a.name.trim())
+    .map((a) => a.name!.trim())
+
+export function describeCriteria(
+  filters: Record<string, unknown>,
+  areas: NamedArea[] = [],
+): string {
   const parts: string[] = []
   const minBeds = num(filters['minBeds'])
   const minBaths = num(filters['minBaths'])
@@ -59,13 +69,17 @@ export function describeCriteria(filters: Record<string, unknown>): string {
     ...list(filters['city']),
     ...list(filters['area']),
   ]
+  const named = areaNames(areas, 'include')
+  if (named.length) places.push(...named)
   if (places.length) {
     const shown = places.slice(0, 4)
     const more = places.length - shown.length
     parts.push(`in ${joinAnd(more > 0 ? [...shown, `${more} more`] : shown)}`)
-  } else if (Array.isArray(filters['polygons']) || filters['mapBounds']) {
+  } else if (Array.isArray(filters['polygons']) || filters['mapBounds'] || areas.length) {
     parts.push('in your map area')
   }
+  const notIn = areaNames(areas, 'exclude')
+  if (notIn.length) parts.push(`(not ${joinAnd(notIn)})`)
 
   const minPrice = num(filters['minPrice'])
   const maxPrice = num(filters['maxPrice'])

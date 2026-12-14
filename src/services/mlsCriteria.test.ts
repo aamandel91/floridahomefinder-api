@@ -121,3 +121,19 @@ test('mirror filters keep the account page readable', () => {
   const f = mirrorSiteFilters({ cities: ['Parkland'], price: { max: 900000 }, beds: { min: 3 }, flags: { privatePool: 'Y' } })
   assert.deepEqual(f, { listingStatus: 'active', city: ['Parkland'], maxPrice: 900000, minBeds: 3, pool: 'Y' })
 })
+
+test('exclude cities and zips', () => {
+  const c = sanitizeMlsCriteria({
+    counties: ['Palm Beach'],
+    excludeCities: ['Lake Worth Beach'],
+    excludeZips: ['33460', 'bad'],
+  })
+  assert.deepEqual(c.excludeZips, ['33460'])
+  const p = mlsCriteriaToParams(c)
+  assert.deepEqual(p['city'], ['not:Lake Worth Beach'])
+  assert.deepEqual(p['zip'], ['not:33460'])
+  assert.ok(describeMlsCriteria(c).some((l) => l.includes('not Lake Worth Beach')))
+  // With an include list, an excluded city is just dropped from it.
+  const q = mlsCriteriaToParams({ cities: ['Boca Raton', 'Delray Beach'], excludeCities: ['Delray Beach'] })
+  assert.deepEqual(q['city'], ['Boca Raton'])
+})

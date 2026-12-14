@@ -486,6 +486,9 @@ export type MlsCriteria = {
   cities?: string[]
   counties?: string[]
   zips?: string[]
+  /** Leave these out of the search (only used when no include list of the same kind). */
+  excludeCities?: string[]
+  excludeZips?: string[]
   mlsAreas?: string[]
   subdivisions?: string[]
   streetNumber?: string
@@ -581,12 +584,14 @@ export function sanitizeMlsCriteria(input: unknown): MlsCriteria {
     c.subTypeMode = src['subTypeMode'] === 'not' ? 'not' : 'or'
   }
 
-  for (const key of ['cities', 'counties', 'subdivisions'] as const) {
+  for (const key of ['cities', 'counties', 'subdivisions', 'excludeCities'] as const) {
     const list = cleanList(src[key])
     if (list) c[key] = list
   }
   const zips = cleanList(src['zips'], 40, 10)?.filter((z) => /^\d{5}$/.test(z))
   if (zips?.length) c.zips = zips
+  const excludeZips = cleanList(src['excludeZips'], 40, 10)?.filter((z) => /^\d{5}$/.test(z))
+  if (excludeZips?.length) c.excludeZips = excludeZips
   const areas = cleanList(src['mlsAreas'], 60, 10)?.filter((a) => /^\d{4}$/.test(a))
   if (areas?.length) c.mlsAreas = areas
   const mlsNumbers = cleanList(src['mlsNumbers'], 100, 20)?.filter((m) => /^[A-Za-z0-9]{5,20}$/.test(m))
@@ -700,9 +705,18 @@ export function mlsCriteriaToParams(input: MlsCriteria): Record<string, unknown>
     p['raw.PropertySubType'] = [...new Set(excluded)].map((s) => `not:${s}`)
   }
 
-  if (c.cities) p['city'] = c.cities
+  const geo = (include?: string[], exclude?: string[]) => {
+    if (include?.length) {
+      const kept = include.filter((v) => !exclude?.includes(v))
+      return kept.length ? kept : include
+    }
+    return exclude?.length ? exclude.map((v) => `not:${v}`) : undefined
+  }
+  const city = geo(c.cities, c.excludeCities)
+  if (city) p['city'] = city
   if (c.counties) p['area'] = c.counties
-  if (c.zips) p['zip'] = c.zips
+  const zip = geo(c.zips, c.excludeZips)
+  if (zip) p['zip'] = zip
   if (c.mlsAreas) p['raw.MLSAreaMajor'] = c.mlsAreas
   if (c.subdivisions) p['raw.SubdivisionName'] = c.subdivisions.map((s) => `contains:${s}`)
   if (c.streetNumber) p['streetNumber'] = c.streetNumber
@@ -797,6 +811,8 @@ export function describeMlsCriteria(input: MlsCriteria): string[] {
     c.cities?.join(', '),
     c.counties?.map((x) => `${x} County`).join(', '),
     c.zips?.length ? `ZIP ${c.zips.join(', ')}` : null,
+    c.excludeCities?.length && !c.cities?.length ? `not ${c.excludeCities.join(', ')}` : null,
+    c.excludeZips?.length && !c.zips?.length ? `not ZIP ${c.excludeZips.join(', ')}` : null,
     c.mlsAreas?.length ? `MLS area ${c.mlsAreas.join(', ')}` : null,
     c.subdivisions?.length ? `Subdivision: ${c.subdivisions.join(', ')}` : null,
     c.streetName ? `${c.streetNumber ? `${c.streetNumber} ` : ''}${c.streetName}` : null,
