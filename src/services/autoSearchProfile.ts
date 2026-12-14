@@ -49,7 +49,7 @@ export type HomeType = 'house' | 'condo' | 'townhouse' | 'villa'
 
 /** MLS `style` values per home type (mirrors the site's filter bar). */
 export const STYLES: Record<HomeType, string[]> = {
-  house: ['Single Family Residence', 'Residential', 'Manufactured Home', 'Mobile Home', 'Cabin'],
+  house: ['Single Family Residence'],
   condo: ['Condominium', 'Apartment', 'Stock Cooperative'],
   townhouse: ['Townhouse'],
   villa: ['Villa'],

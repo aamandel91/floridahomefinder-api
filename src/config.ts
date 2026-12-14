@@ -569,10 +569,10 @@ const config: AppConfig = {
     scrubbing_force_display_public_yes:
       process.env['SETTINGS_SCRUBBING_FORCE_DISPLAY_PUBLIC_YES'] === 'true',
     defaults: {
-      boardId: (process.env['APP_DEFAULTS_BOARDIDS'] || '110')
+      boardId: (process.env['APP_DEFAULTS_BOARDIDS'] || '175,177')
         .split(',')
         .map((v) => parseInt(v)),
-      locations_boardId: parseInt(process.env['APP_LOCATIONS_BOARDID'] || '110')
+      locations_boardId: parseInt(process.env['APP_LOCATIONS_BOARDID'] || '175')
     },
     locations: {
       drop_coordinates:
@@ -582,7 +582,7 @@ const config: AppConfig = {
       allowed_areas: (process.env['SETTINGS_LOCATIONS_ALLOWED_AREAS'] || '')
         .split(',')
         .map((v) => v.toLowerCase()),
-      boardId: parseInt(process.env['APP_LOCATIONS_BOARDID'] || '110'),
+      boardId: parseInt(process.env['APP_LOCATIONS_BOARDID'] || '175'),
       active_count_limit: parseInt(
         process.env['SETTINGS_LOCATIONS_ACTIVE_COUNT_LIMIT'] || '5'
       )
