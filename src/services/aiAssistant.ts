@@ -13,6 +13,7 @@ import {
 } from './aiAssistantPromptFilters.js'
 import { looksSpanish, TRANSLATE_TO_ENGLISH_PROMPT } from './aiAssistantLanguage.js'
 import { probeAssistantMatchCount } from './aiAssistantSearchProbe.js'
+import { fallbackAssistantReply } from './aiAssistantFallback.js'
 
 const OPENAI_API_KEY = process.env['OPENAI_API_KEY'] ?? ''
 const OPENAI_MODEL = process.env['OPENAI_MODEL'] ?? 'gpt-4o-mini'
@@ -358,7 +359,13 @@ export async function runAssistantChat(input: {
       },
     ]
 
-    const message = await openAiChat(openAiMessages)
+    let message: string
+    try {
+      message = await openAiChat(openAiMessages)
+    } catch (chatErr) {
+      console.warn('[aiAssistant] chat model failed, using plain reply:', (chatErr as Error).message)
+      message = fallbackAssistantReply({ spanish, hasFilters, matchCount })
+    }
 
     return {
       message,
@@ -404,7 +411,13 @@ export async function runAssistantChat(input: {
       })
     }
 
-    const message = await openAiChat(openAiMessages)
+    let message: string
+    try {
+      message = await openAiChat(openAiMessages)
+    } catch (chatErr) {
+      console.warn('[aiAssistant] chat model failed, using plain reply:', (chatErr as Error).message)
+      message = fallbackAssistantReply({ spanish, hasFilters: false, matchCount: null })
+    }
 
     return {
       message,
