@@ -8,6 +8,8 @@ export interface MagicLinkGenerateOpts {
   purpose: string
   destinationPath?: string
   ttlDays?: number
+  /** Reusable until expiry (one token shared by every link in an email). */
+  reusable?: boolean
 }
 
 export interface MagicLinkRedeemResult {
@@ -17,6 +19,11 @@ export interface MagicLinkRedeemResult {
 }
 
 const DEFAULT_TTL_DAYS = 30
+
+/** Same-site path only: "/x", never "//host" or a full URL. */
+export function isSafeSitePath(value: unknown): value is string {
+  return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') && !value.includes('\\') && value.length <= 1000
+}
 
 export default class MagicLinkService {
   constructor(private logger: Logger) {}
@@ -34,6 +41,7 @@ export default class MagicLinkService {
       purpose: opts.purpose,
       destinationPath: opts.destinationPath ?? undefined,
       expiresAt,
+      ...(opts.reusable ? { reusable: true } : {}),
     })
 
     const siteUrl = backendTenant.brand.siteUrl.replace(/\/$/, '')
@@ -42,7 +50,11 @@ export default class MagicLinkService {
     return { token, url, expiresAt }
   }
 
-  async redeem(token: string): Promise<MagicLinkRedeemResult | null> {
+  /**
+   * nextPath: where a reusable email link should land (each link in the
+   * email carries its own). Ignored for single-use links.
+   */
+  async redeem(token: string, nextPath?: string): Promise<MagicLinkRedeemResult | null> {
     const row = await MagicLinkModel.findOne({
       token,
       usedAt: { $exists: false },
@@ -58,10 +70,12 @@ export default class MagicLinkService {
       return null
     }
 
-    await MagicLinkModel.updateOne(
-      { _id: row._id },
-      { $set: { usedAt: new Date() } },
-    )
+    if (!row.reusable) {
+      await MagicLinkModel.updateOne(
+        { _id: row._id },
+        { $set: { usedAt: new Date() } },
+      )
+    }
 
     this.logger.info(
       { data: { userId: row.userId, purpose: row.purpose } },
@@ -70,7 +84,8 @@ export default class MagicLinkService {
 
     return {
       userId: String(row.userId),
-      destinationPath: row.destinationPath ?? null,
+      destinationPath:
+        row.reusable && isSafeSitePath(nextPath) ? nextPath : (row.destinationPath ?? null),
       purpose: row.purpose,
     }
   }

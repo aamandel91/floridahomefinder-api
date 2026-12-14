@@ -32,6 +32,7 @@ import {
 } from '../services/instances.js'
 import { recordReturnVisit } from '../services/returnVisit.js'
 import { phoneMatchesPassword } from '../services/phoneLogin.js'
+import { isSafeSitePath } from '../services/magicLink.js'
 import {
   evaluateFavoriteRules,
   evaluateViewRules,
@@ -430,13 +431,6 @@ router.post('/site-login', loginRateLimit, async (req, res, next) => {
   }
 })
 
-/** Only same-site paths: "/x", never "//host" or a full URL. */
-function safeDestinationPath(value: unknown): string {
-  return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') && value.length < 500
-    ? value
-    : '/'
-}
-
 /**
  * Emailed one-click sign-in link (Sierra-style). Always answers the same way,
  * so it never says whether an email has an account.
@@ -453,7 +447,7 @@ router.post('/site-login-link', loginRateLimit, async (req, res, next) => {
       const { url } = await magicLinkService.generate({
         userId: String(user._id),
         purpose: 'login_link',
-        destinationPath: safeDestinationPath(req.body?.destinationPath),
+        destinationPath: isSafeSitePath(req.body?.destinationPath) ? req.body.destinationPath : '/',
         ttlDays: 1,
       })
       try {
@@ -461,6 +455,7 @@ router.post('/site-login-link', loginRateLimit, async (req, res, next) => {
           to: { email: user.email, name: user.name },
           fromName: siteName,
           replyTo: backendTenant.contact.notificationsEmail,
+          signInLinks: false,
           subject: `Your ${siteName} sign-in link`,
           text: `Click to sign in to ${siteName}: ${url}\n\nThis link works for 24 hours. If you didn't ask for it, you can ignore this email.`,
           html: `<p><a href="${url}">Sign in to ${siteName}</a></p><p>This link works for 24 hours. If you didn't ask for it, you can ignore this email.</p>`,
@@ -508,6 +503,7 @@ router.post('/site-forgot-password', loginRateLimit, async (req, res, next) => {
           to: { email: user.email, name: user.name },
           fromName: siteName,
           replyTo: backendTenant.contact.notificationsEmail,
+          signInLinks: false,
           subject: `Reset your ${siteName} password`,
           text: `We received a request to reset the password for your ${siteName} account.\n\nReset your password: ${resetUrl}\n\nThis link expires in 1 hour. If you didn't ask for this, you can ignore this email.`,
           html: `<p>We received a request to reset the password for your ${siteName} account.</p><p><a href="${resetUrl}">Reset your password</a></p><p>This link expires in 1 hour. If you didn't ask for this, you can ignore this email.</p>`,
@@ -1040,11 +1036,11 @@ router.post('/admin-login', loginRateLimit, async (req, res, next) => {
 
 router.post('/magic-link/redeem', magicLinkRateLimit, async (req, res, next) => {
   try {
-    const { token } = req.body as { token?: string }
+    const { token, next: nextPath } = req.body as { token?: string; next?: string }
     if (!token) {
       return res.status(400).json({ message: 'token is required' })
     }
-    const result = await magicLinkService.redeem(token)
+    const result = await magicLinkService.redeem(token, nextPath)
     if (!result) {
       return res.status(410).json({ error: 'invalid-or-expired-token' })
     }
