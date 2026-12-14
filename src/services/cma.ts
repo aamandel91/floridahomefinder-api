@@ -436,7 +436,8 @@ async function fetchComparables(
     const listings = (resp as { listings?: unknown[] }).listings ?? []
     return dedupeComps(listings.map(mapComp).filter((c) => c.soldPrice > 0))
   } catch {
-    return []
+    // Not "no comps": the sales data could not be reached.
+    throw new Error('COMPS_UNAVAILABLE')
   }
 }
 

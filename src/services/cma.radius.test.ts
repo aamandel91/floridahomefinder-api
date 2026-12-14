@@ -43,4 +43,19 @@ describe('runCma radius ladder', () => {
       repliersListings.search = original
     }
   })
+
+  it('reports a Repliers failure as COMPS_UNAVAILABLE, not NO_COMPS', async () => {
+    const original = repliersListings.search
+    repliersListings.search = (async () => {
+      throw new Error('Repliers API error')
+    }) as unknown as typeof repliersListings.search
+    try {
+      await assert.rejects(
+        runCma({ address: { city: 'Coral Springs' }, details: { sqft: 2000 }, ...SUBJECT }),
+        { message: 'COMPS_UNAVAILABLE' },
+      )
+    } finally {
+      repliersListings.search = original
+    }
+  })
 })
