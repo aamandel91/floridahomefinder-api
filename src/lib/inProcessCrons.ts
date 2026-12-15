@@ -266,7 +266,7 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
     )
     logger.info('[cron] neighborhood-pages-sync scheduled daily at 4:20')
 
-    // ZIP code hub: market numbers nightly; flood + CDD shares on Sundays.
+    // ZIP code hub: market numbers nightly; flood shares on Sundays.
     cron.schedule(
       '40 4 * * *',
       async () => {
@@ -280,7 +280,7 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       },
       { name: 'zip-profiles-sync', noOverlap: true },
     )
-    logger.info('[cron] zip-profiles-sync scheduled daily at 4:40 (flood + CDD on Sundays)')
+    logger.info('[cron] zip-profiles-sync scheduled daily at 4:40 (flood on Sundays)')
     // First deploy: fill the hub once instead of waiting for 4:40.
     setTimeout(() => {
       void zipHazardsMissing()

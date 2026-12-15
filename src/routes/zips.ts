@@ -6,7 +6,7 @@ import { listZipProfiles, syncZipProfiles } from '../services/zipProfiles.js'
  * South Florida ZIP code hub data.
  *   GET  /zips                public: every ZIP's cost-to-own facts
  *   GET  /zips/:zip           public: one ZIP
- *   POST /zips/admin/sync     admin: refresh now (?hazards=1 also redoes flood + CDD)
+ *   POST /zips/admin/sync     admin: refresh now (?hazards=1 also redoes flood shares)
  */
 const router = Router()
 

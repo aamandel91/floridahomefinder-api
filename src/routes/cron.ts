@@ -938,7 +938,7 @@ router.post('/neighborhood-pages-sync', requireCronSecret, (_req: Request, res: 
  * POST /cron/zip-profiles-sync[?hazards=1]
  *
  * Refreshes the ZIP code hub's market numbers (nightly in-process). With
- * hazards=1 it also redoes each ZIP's flood and CDD shares (weekly in-process).
+ * hazards=1 it also redoes each ZIP's flood share (weekly in-process).
  */
 router.post('/zip-profiles-sync', requireCronSecret, (req: Request, res: Response) => {
   const hazards = req.query['hazards'] === '1'

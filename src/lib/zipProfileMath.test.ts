@@ -26,9 +26,9 @@ test('pointInRings: square with a hole', () => {
 })
 
 test('polysContaining uses bbox then rings, keeps names', () => {
-  const a = toPoly([[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]], 'A CDD')
-  const b = toPoly([[[2, 2], [3, 2], [3, 3], [2, 3], [2, 2]]], 'B CDD')
-  assert.deepEqual(polysContaining(0.5, 0.5, [a, b]).map((p) => p.name), ['A CDD'])
+  const a = toPoly([[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]], 'A')
+  const b = toPoly([[[2, 2], [3, 2], [3, 3], [2, 3], [2, 2]]], 'B')
+  assert.deepEqual(polysContaining(0.5, 0.5, [a, b]).map((p) => p.name), ['A'])
   assert.equal(polysContaining(1.5, 1.5, [a, b]).length, 0)
 })
 

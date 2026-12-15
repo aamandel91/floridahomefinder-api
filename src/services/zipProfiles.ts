@@ -7,10 +7,9 @@
  *   2. homes with a monthly HOA fee: count + fee distribution
  *   3. single family homes with no HOA: count
  *
- * Hazard sync (weekly): up to HAZARD_SAMPLE_MAX homes for sale per ZIP are
- * checked against FEMA's high risk flood zones (NFHL layer 28, SFHA_TF = 'T')
- * and the Community Development Districts on SFWMD's special district map.
- * The shares are "of the homes for sale we checked", not of land area.
+ * Flood sync (weekly): up to HAZARD_SAMPLE_MAX homes for sale per ZIP are
+ * checked against FEMA's high risk flood zones (NFHL layer 28, SFHA_TF = 'T').
+ * The share is "of the homes for sale we checked", not of land area.
  */
 import config from '../config.js'
 import { slugify } from '../config/activeMarkets.js'
@@ -40,8 +39,6 @@ const CALL_GAP_MS = 400
 
 const FEMA_SFHA_URL =
   'https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/28/query'
-const SFWMD_DISTRICTS_URL =
-  'https://geoweb.sfwmd.gov/agsext1/rest/services/WaterManagementSystem/SFWMD_Special_Districts/FeatureServer/3/query'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -142,7 +139,7 @@ export async function syncZipMarket(
   }
 }
 
-// ── FEMA + SFWMD ────────────────────────────────────────────────────────────
+// ── FEMA ────────────────────────────────────────────────────────────
 
 async function arcgisQuery(url: string, params: Record<string, string>): Promise<Array<{ attributes?: Record<string, unknown>; geometry?: { rings?: number[][][] } }>> {
   const out: Array<{ attributes?: Record<string, unknown>; geometry?: { rings?: number[][][] } }> = []
@@ -189,18 +186,6 @@ async function femaTile(key: string): Promise<Poly[]> {
   return polys
 }
 
-async function cddPolys(): Promise<Poly[]> {
-  const features = await arcgisQuery(SFWMD_DISTRICTS_URL, {
-    where: "UPPER(SPECIAL_DISTRICT_NAME) LIKE '%COMMUNITY DEVELOPMENT%'",
-    outFields: 'SPECIAL_DISTRICT_NAME',
-    maxAllowableOffset: '0.0001',
-    geometryPrecision: '5',
-  })
-  return features
-    .filter((f) => f.geometry?.rings?.length)
-    .map((f) => toPoly(f.geometry!.rings!, String(f.attributes?.['SPECIAL_DISTRICT_NAME'] ?? '').trim()))
-}
-
 async function zipPoints(zip: string): Promise<Array<[number, number]>> {
   const points: Array<[number, number]> = []
   for (let pageNum = 1; points.length < HAZARD_SAMPLE_MAX && pageNum <= 3; pageNum++) {
@@ -218,48 +203,27 @@ async function zipPoints(zip: string): Promise<Array<[number, number]>> {
   return points.slice(0, HAZARD_SAMPLE_MAX)
 }
 
-export async function syncZipHazards(zip: string, cdds: Poly[]): Promise<Partial<IZipProfile>> {
+export async function syncZipHazards(zip: string): Promise<Partial<IZipProfile>> {
   const points = await zipPoints(zip)
-  if (points.length === 0) {
-    return { hazardSample: 0, floodShare: null, cddShare: null, cddNames: [], hazardsUpdatedAt: new Date() }
-  }
+  if (points.length === 0) return { hazardSample: 0, floodShare: null, hazardsUpdatedAt: new Date() }
   let flood = 0
-  let inCdd = 0
-  const names = new Map<string, number>()
   for (const [lng, lat] of points) {
     if (polysContaining(lng, lat, await femaTile(tileKey(lng, lat))).length) flood++
-    const hits = polysContaining(lng, lat, cdds)
-    if (hits.length) inCdd++
-    for (const h of hits) if (h.name) names.set(h.name, (names.get(h.name) ?? 0) + 1)
   }
-  return {
-    hazardSample: points.length,
-    floodShare: round3(flood / points.length),
-    cddShare: round3(inCdd / points.length),
-    cddNames: [...names.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n).slice(0, 8),
-    hazardsUpdatedAt: new Date(),
-  }
+  return { hazardSample: points.length, floodShare: round3(flood / points.length), hazardsUpdatedAt: new Date() }
 }
 
 // ── Runs ────────────────────────────────────────────────────────────────────
 
 let running: Promise<unknown> | null = null
 
-/** All ZIPs, one at a time. `hazards` also refreshes flood + CDD shares. One run at a time. */
+/** All ZIPs, one at a time. `hazards` also refreshes flood shares. One run at a time. */
 export function syncZipProfiles(opts: { hazards?: boolean } = {}): Promise<unknown> {
   running ??= (async () => {
     const started = Date.now()
     const cityByZip = await zipCityMap()
-    let cdds: Poly[] | null = null
     const errors: string[] = []
-    if (opts.hazards) {
-      femaTiles.clear()
-      try {
-        cdds = await cddPolys()
-      } catch (err) {
-        errors.push(`cdd: ${err instanceof Error ? err.message : String(err)}`)
-      }
-    }
+    femaTiles.clear()
     let market = 0
     let hazards = 0
     for (const zip of ALL_ZIPS) {
@@ -272,12 +236,7 @@ export function syncZipProfiles(opts: { hazards?: boolean } = {}): Promise<unkno
       }
       if (opts.hazards) {
         try {
-          const set = await syncZipHazards(zip, cdds ?? [])
-          // Without the CDD map, keep last week's CDD share.
-          if (!cdds) {
-            delete set.cddShare
-            delete set.cddNames
-          }
+          const set = await syncZipHazards(zip)
           await ZipProfileModel.updateOne({ _id: zip }, { $set: { county: ZIP_COUNTY[zip], ...set } }, { upsert: true })
           hazards++
         } catch (err) {
@@ -295,7 +254,7 @@ export function syncZipProfiles(opts: { hazards?: boolean } = {}): Promise<unkno
   return running
 }
 
-/** True until every ZIP has had a flood + CDD check. */
+/** True until every ZIP has had a flood check. */
 export async function zipHazardsMissing(): Promise<boolean> {
   const done = await ZipProfileModel.countDocuments({ hazardsUpdatedAt: { $exists: true } })
   return done < ALL_ZIPS.length

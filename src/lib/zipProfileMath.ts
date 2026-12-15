@@ -1,6 +1,6 @@
 /**
  * Pure math for the ZIP code hub sync (services/zipProfiles.ts): medians from
- * Repliers aggregates and point-in-polygon for flood / CDD checks.
+ * Repliers aggregates and point-in-polygon for flood checks.
  */
 
 /** FEMA polygons are fetched per grid cell of this size (degrees). */

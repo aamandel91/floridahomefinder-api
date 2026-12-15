@@ -6,9 +6,9 @@ import mongoose, { Schema, Model } from 'mongoose'
  * pages. Homes only (Residential + Residential Income), for sale, boards
  * 175 + 177.
  *
- * Market numbers refresh nightly from Repliers. Flood and CDD shares refresh
- * weekly: a sample of the ZIP's homes for sale is checked against FEMA's high
- * risk flood zones and the CDD boundaries on SFWMD's special district map.
+ * Market numbers refresh nightly from Repliers. Flood shares refresh weekly:
+ * a sample of the ZIP's homes for sale is checked against FEMA's high risk
+ * flood zones.
  */
 export interface IZipProfile {
   _id: string // the ZIP
@@ -32,14 +32,10 @@ export interface IZipProfile {
   /** Single family homes for sale with no HOA. */
   singleFamilyNoHoaCount: number
   marketUpdatedAt?: Date
-  /** Homes checked for flood and CDD. */
+  /** Homes checked for flood zones. */
   hazardSample: number
   /** Share (0-1) of sampled homes in a FEMA high risk flood zone (SFHA). */
   floodShare: number | null
-  /** Share (0-1) of sampled homes inside a Community Development District. */
-  cddShare: number | null
-  /** CDD names found, most homes first. */
-  cddNames: string[]
   hazardsUpdatedAt?: Date
   createdAt: Date
   updatedAt: Date
@@ -63,8 +59,6 @@ const ZipProfileSchema = new Schema<IZipProfile>(
     marketUpdatedAt: { type: Date },
     hazardSample: { type: Number, default: 0 },
     floodShare: { type: Number, default: null },
-    cddShare: { type: Number, default: null },
-    cddNames: { type: [String], default: [] },
     hazardsUpdatedAt: { type: Date },
   },
   { collection: 'zip_profiles', timestamps: true },
