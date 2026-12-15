@@ -112,6 +112,35 @@ const TAG_MAP: Record<string, string[]> = {
 
 const PARTIAL_TAG = 'incomplete-registration'
 
+// SureSend's built-in event types (developers.suresend.ai/docs/events-guide).
+// Built-in types get SureSend's own labels and property-activity handling
+// (e.g. the propertyInquiry trigger); formType stays in metadata.
+const PROPERTY_INQUIRY_FORMS = new Set([
+  'tour_request', 'contact', 'contact_request', 'documents_request', 'history_request',
+  'cma_request', 'prequalification_request', 'hoa_request', 'pricing_request',
+  'financing_request', 'offer', 'offer_request',
+])
+const SEARCH_ALERT_SOURCES = new Set([
+  'site_save_search', 'city_page_alerts', 'neighborhood_alert', 'neighborhood_monthly_snapshot',
+])
+
+/** SureSend event type for a lead form. Exported for unit tests. */
+export function leadEventType(input: SureSendLeadInput): string {
+  const formType = input.formType || ''
+  const source = input.source || ''
+  if (formType === 'registration') return 'registration'
+  if (formType === 'open_house') return 'visited_open_house'
+  if (formType === 'estimate' || source === 'sell_page') return 'seller_inquiry'
+  if (formType === 'notification') {
+    return SEARCH_ALERT_SOURCES.has(source) ? 'saved_property_search' : 'form_submission'
+  }
+  if (PROPERTY_INQUIRY_FORMS.has(formType)) {
+    return input.mlsNumber || input.propertyAddress ? 'property_inquiry' : 'general_inquiry'
+  }
+  return 'form_submission'
+}
+
+
 const CLICK_TAGS = new Set(['Website Call Clicked', 'Website Text Clicked'])
 
 function token(): string {
@@ -1058,7 +1087,7 @@ export async function syncLead(
     submissionEvent = await request('/events', {
       method: 'POST',
       body: JSON.stringify({
-        type: 'form_submission',
+        type: leadEventType(input),
         personId,
         ...(input.propertyAddress || input.mlsNumber
           ? {
