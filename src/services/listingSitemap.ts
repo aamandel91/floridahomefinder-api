@@ -57,6 +57,15 @@ import {
 import { applySellerFlagsToListing, isIdxWithheld } from './scrubber/sellerFlags.js'
 import { isPhotoHidden } from './hiddenListingPhotos.js'
 import { StaleOnFailureCache } from './staleOnFailureCache.js'
+import { runAsBackground } from '../lib/repliersContext.js'
+import { ApiError } from '../lib/errors.js'
+
+/**
+ * The inventory walk is ~545 Repliers pages. Six at a time ran into Repliers'
+ * rate limit (429, Retry-After 60) and one 429 aborts the walk, so pages go
+ * one at a time with a pause: about 2 per second, a few minutes in all.
+ */
+const WALK_PAGE_GAP_MS = 400
 
 export type { ListingSitemapRow } from './listingSitemapRows.js'
 
@@ -376,6 +385,7 @@ async function buildInventory(
     async (segmentIndex, pageNum) => {
       const segment = plan.segments[segmentIndex]
       if (!segment) return []
+      await new Promise((resolve) => setTimeout(resolve, WALK_PAGE_GAP_MS))
       const listings = await fetchSegmentPage(segment, pageNum, listingType, status)
       if (listings.length === 0 && segment.count > 0) {
         console.warn(
@@ -391,7 +401,7 @@ async function buildInventory(
         .map(toRanked)
         .filter((item): item is RankedSitemapRow => item !== null)
     },
-    6,
+    1,
   )
   console.log(
     '[listings:sitemap] inventory',
@@ -400,15 +410,24 @@ async function buildInventory(
   return rows
 }
 
-async function getInventory(
+/**
+ * The cached inventory, stale or fresh. A page request never waits for the
+ * walk: the walk runs in the background, and until the first one finishes
+ * the route answers 503 with Retry-After.
+ */
+function getInventory(
   plan: Plan,
   listingType: RplType,
   sold: boolean,
   cacheKey: string,
-): Promise<ListingSitemapRow[]> {
-  return inventoryCache.get(cacheKey, sold ? SOLD_TTL_MS : PLAN_TTL_MS, () =>
-    buildInventory(plan, listingType, sitemapStatusParams(sold)),
+): ListingSitemapRow[] {
+  const inventory = inventoryCache.read(cacheKey, sold ? SOLD_TTL_MS : PLAN_TTL_MS, () =>
+    runAsBackground(() => buildInventory(plan, listingType, sitemapStatusParams(sold))),
   )
+  if (!inventory) {
+    throw new ApiError('Listing sitemap is still being built', { status: 503, opts: { 'Retry-After': '300' } })
+  }
+  return inventory
 }
 
 export async function getListingSitemapPage(
@@ -437,7 +456,7 @@ export async function getListingSitemapPage(
   // Pages slice the stable-sorted, deduped inventory, so `total` here is the
   // number of URLs actually emitted (<= the plan's raw filtered count).
   const cacheKey = `${sold ? 'sold' : 'active'}:${listingType}:${[...ids].sort((a, b) => a - b).join(',')}`
-  const inventory = await getInventory(plan, listingType, sold, cacheKey)
+  const inventory = getInventory(plan, listingType, sold, cacheKey)
   const total = inventory.length
   const pages = total === 0 ? 0 : Math.ceil(total / size)
   const start = (page - 1) * size

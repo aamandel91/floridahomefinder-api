@@ -8,7 +8,7 @@ process.env['REPLIERS_API_KEY'] ||= 'test'
 process.env['JWT_PRIVATE_KEY'] ||= 'test'
 process.env['JWT_PUBLIC_KEY'] ||= 'test'
 const { default: config } = await import('../config.js')
-const { repliersContextMiddleware, repliersHeaders } = await import('./repliersContext.js')
+const { repliersContextMiddleware, repliersHeaders, runAsBackground } = await import('./repliersContext.js')
 
 function headersFor(path: string, headers: Record<string, string>): Record<string, string> {
   const req = { path, headers } as unknown as Request
@@ -66,4 +66,23 @@ test('no jobs key set: background work falls back to the main key', () => {
   config.repliers.jobs_api_key = ''
   assert.deepEqual(repliersHeaders(), { 'REPLIERS-API-KEY': 'visitor-key' })
   config.repliers.jobs_api_key = 'jobs-key'
+})
+
+test('runAsBackground drops the visitor IP and uses the jobs key inside a visitor request', async () => {
+  const req = {
+    path: '/api/listings/sitemap',
+    headers: { origin: 'https://www.floridahomefinder.com', 'cf-connecting-ip': '203.0.113.9' },
+  } as unknown as Request
+  let inside: Record<string, string> = {}
+  let outside: Record<string, string> = {}
+  await new Promise<void>((resolve) => {
+    repliersContextMiddleware(req, {} as Response, () => {
+      outside = repliersHeaders()
+      void runAsBackground(async () => {
+        inside = repliersHeaders()
+      }).then(resolve)
+    })
+  })
+  assert.equal(outside['x-repliers-forwarded-for'], '203.0.113.9')
+  assert.deepEqual(inside, { 'REPLIERS-API-KEY': 'jobs-key' })
 })
