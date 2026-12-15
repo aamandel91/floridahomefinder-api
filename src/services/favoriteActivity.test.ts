@@ -10,7 +10,7 @@ const activity = buildFavoriteActivity({
   price: 845000,
 })
 
-assert.equal(activity.eventType, 'saved_property')
+assert.equal(activity.eventType, 'property_save')
 assert.equal(activity.ruusterEvent, 'lead.favorite')
 assert.deepEqual(activity.tags, ['Website Saved Property'])
 assert.equal(activity.email, 'lead@example.com')
