@@ -44,7 +44,7 @@ type BranchResult = {
   listings: Map<string, Listing>
 }
 
-const SCAN_PAGE_SIZE = 200
+const SCAN_PAGE_SIZE = 100 // Repliers returns at most 100 rows a page
 const CACHE_TTL_MS = 60_000
 const branchCache = new Map<
   string,
@@ -490,7 +490,7 @@ const mapLimit = async <T, R>(
 
 // Grid constant must match schoolsLookup.ts GRID so cache keys align.
 const SCHOOL_GRID = 200
-const SCHOOL_WINDOW_SIZE = 200   // listings fetched from Repliers per "page"
+const SCHOOL_WINDOW_SIZE = 100   // listings fetched from Repliers per "page" (its max)
 const SCHOOL_LOOKUP_CONCURRENCY = 20  // concurrent LiveBy API calls
 
 const toSchoolGridKey = (lat: number, lng: number) =>

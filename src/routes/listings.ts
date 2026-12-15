@@ -428,16 +428,20 @@ const PRICE_HISTOGRAM_CACHE_CONTROL =
 const HISTOGRAM_FANOUT_CONCURRENCY = 8
 /** Retry failed bucket counts at lower parallelism (avoids rate-limit zeros). */
 const HISTOGRAM_FANOUT_RETRY_CONCURRENCY = 3
-/** Page size when downloading listPrice for in-memory bucketing. */
-const HISTOGRAM_PRICE_PAGE_SIZE = 500
+/**
+ * Page size when downloading listPrice for in-memory bucketing. Repliers
+ * returns at most 100 rows a page (`pageNum` advances in 100-row pages), so
+ * a larger value made ceil(count/size) skip most of the market.
+ */
+const HISTOGRAM_PRICE_PAGE_SIZE = 100
 /**
  * Prefer listPrice paging when count fits in this many listings
- * (ceil(count/500) Repliers calls vs 57 bucket fan-out).
+ * (ceil(count/100) Repliers calls vs 57 bucket fan-out).
  */
 const HISTOGRAM_PRICE_PAGE_MAX_COUNT = 2500
 const HISTOGRAM_PRICE_PAGE_CONCURRENCY = 8
 /** Cache key version — bump when histogram semantics / reliability change. */
-const HISTOGRAM_CACHE_VERSION = 'v9'
+const HISTOGRAM_CACHE_VERSION = 'v10'
 
 /** Same stop table as the frontend PricePanel sale slider. */
 const SALE_PRICE_STOPS = [
