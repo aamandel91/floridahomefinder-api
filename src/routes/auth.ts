@@ -53,6 +53,7 @@ import { linkVisitorToUser, refreshAutoSearch } from '../services/autoSearch.js'
 import { buildFavoriteActivity } from '../services/favoriteActivity.js'
 import { sanitizeNote } from '../services/coBuyers.js'
 import { trackLeadActivitySafe } from '../services/leadActivity.js'
+import { buildSearchActivity } from '../services/searchActivity.js'
 import { markLeadActivity } from '../services/suresendLeadFields.js'
 import { noteEmail } from '../services/emailLayout.js'
 
@@ -1062,6 +1063,8 @@ router.post('/site-search-history', requireAuth, async (req, res, next) => {
     // Searches (type 'search', sent by the search page): one entry per URL,
     // most recent first, so map pans and re-runs don't flood history.
     const isSearch = filters['type'] === 'search' && typeof filters['url'] === 'string'
+    const top = (history[0]?.['filters'] || {}) as Record<string, unknown>
+    const isRepeat = isSearch && top['type'] === 'search' && top['url'] === filters['url']
     const kept = isSearch
       ? history.filter((entry) => {
           const f = (entry['filters'] || {}) as Record<string, unknown>
@@ -1073,6 +1076,9 @@ router.post('/site-search-history', requireAuth, async (req, res, next) => {
     user.searchHistory = kept
     await user.save()
     if (isSearch) void markLeadActivity(user.email, { type: 'Searched homes' })
+    if (isSearch && !isRepeat) {
+      void trackLeadActivitySafe(buildSearchActivity({ email: user.email, filters, label }))
+    }
     res.json({ search_history: kept })
   } catch (err) {
     next(err)

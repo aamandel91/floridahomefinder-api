@@ -1,4 +1,3 @@
-import { tenant } from '../config/tenant.config.js'
 import { logger } from './instances.js'
 import { enqueueFailedActivity } from './leadActivityQueue.js'
 import { markFromRuusterEvent } from './suresendLeadFields.js'
@@ -12,6 +11,13 @@ import {
   type SureSendActivityProperty,
   type SureSendActivityTaskType,
 } from './suresend.js'
+import {
+  enrichListing,
+  fallbackEventMessage,
+  listingEventMessage,
+  listingLink,
+  sureSendProperty,
+} from './suresendEventDetails.js'
 
 /**
  * Lead-activity tracking (Ruuster parity).
@@ -54,14 +60,20 @@ export type LeadActivity = {
     dueDateTime?: string
   }
   property?: LeadActivityProperty
+  /** Feed line. Defaults to a listing line, then the note subject. */
+  message?: string
+  /** Longer detail for the event (the note carries its own body). */
+  description?: string
+  /** Page the lead was on, when known. */
+  pageUrl?: string
+  /** SureSend `propertySearch` (city, code, minPrice, searchUrl, ...). */
+  propertySearch?: Record<string, string | number | string[]>
   metadata?: Record<string, string | number | boolean>
 }
 
 /** Absolute listing URL for CRM links. /listing/<mls> resolves by MLS number. */
 export function listingUrl(mlsNumber?: string): string | undefined {
-  if (!mlsNumber) return undefined
-  const base = tenant.brand.siteUrl.replace(/\/$/, '')
-  return `${base}/listing/${encodeURIComponent(mlsNumber)}`
+  return listingLink(mlsNumber)
 }
 
 function stripUndefined<T extends Record<string, unknown>>(obj: T): T {
@@ -99,23 +111,35 @@ export async function trackLeadActivity(
     ruusterEvent: activity.ruusterEvent,
     ...(propertyUrl ? { listingUrl: propertyUrl } : {}),
   }
-  const property = activity.property
-    ? stripUndefined({
-        mlsNumber: activity.property.mlsNumber,
-        address: activity.property.address,
-        price: activity.property.price,
-        propertyType: activity.property.propertyType,
-      })
-    : undefined
 
-  // Event goes out with the email even when no personId was found — the API
-  // links/creates the person from the email on its side.
+  // Event goes out even when no personId was found: `person.emails` makes
+  // SureSend match the contact by email (or create it).
   if (activity.eventType) {
+    const known = activity.property
+    const listing = known?.mlsNumber
+      ? await enrichListing(
+          stripUndefined({ ...known, mlsNumber: known.mlsNumber }),
+        )
+      : undefined
+    const property = listing
+      ? sureSendProperty(listing)
+      : known
+        ? stripUndefined({ ...known })
+        : undefined
+    const message =
+      activity.message ||
+      listingEventMessage(activity.eventType, listing || known) ||
+      activity.note?.subject ||
+      fallbackEventMessage(activity.eventType, activity.metadata)
+    const description = activity.description
     await createEventRaw({
       type: activity.eventType,
-      ...(personId ? { personId } : {}),
-      email,
-      ...(property ? { property } : {}),
+      ...(personId ? { personId } : { person: { emails: [email] } }),
+      ...(message ? { message } : {}),
+      ...(description ? { description } : {}),
+      ...(activity.pageUrl ? { pageUrl: activity.pageUrl } : {}),
+      ...(property && Object.keys(property).length ? { property } : {}),
+      ...(activity.propertySearch ? { propertySearch: activity.propertySearch } : {}),
       metadata,
     })
   }

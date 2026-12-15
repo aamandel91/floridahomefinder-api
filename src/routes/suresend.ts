@@ -42,6 +42,24 @@ function requireCronSecret(req: Request, res: Response, next: NextFunction) {
 
 const TASK_TYPES = new Set(['call', 'email', 'todo', 'follow_up'])
 
+function pickStrings(raw: Record<string, unknown>, keys: string[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const k of keys) {
+    const v = asString(raw[k])
+    if (v) out[k] = v
+  }
+  return out
+}
+
+function pickNumbers(raw: Record<string, unknown>, keys: string[]): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const k of keys) {
+    const v = Number(raw[k])
+    if (raw[k] != null && raw[k] !== '' && Number.isFinite(v) && v > 0) out[k] = v
+  }
+  return out
+}
+
 /** Validate a LeadActivity body. Throws ApiError(400) on bad input. */
 function parseActivity(body: unknown): LeadActivity {
   const raw = (body || {}) as Record<string, unknown>
@@ -93,8 +111,17 @@ function parseActivity(body: unknown): LeadActivity {
           ? { propertyType: asString(propRaw['propertyType'])! }
           : {}),
         ...(asString(propRaw['url']) ? { url: asString(propRaw['url'])! } : {}),
+        ...pickStrings(propRaw, ['street', 'city', 'state', 'zip', 'status', 'imageUrl']),
+        ...pickNumbers(propRaw, ['beds', 'baths', 'sqft']),
       }
     : undefined
+  const message = asString(raw['message'])
+  const description = asString(raw['description'])
+  const pageUrl = asString(raw['pageUrl'])
+  const propertySearch =
+    raw['propertySearch'] && typeof raw['propertySearch'] === 'object' && !Array.isArray(raw['propertySearch'])
+      ? (raw['propertySearch'] as Record<string, string | number | string[]>)
+      : undefined
 
   const metadata =
     raw['metadata'] && typeof raw['metadata'] === 'object' && !Array.isArray(raw['metadata'])
@@ -110,6 +137,10 @@ function parseActivity(body: unknown): LeadActivity {
     ...(note ? { note } : {}),
     ...(task ? { task } : {}),
     ...(property ? { property } : {}),
+    ...(message ? { message } : {}),
+    ...(description ? { description } : {}),
+    ...(pageUrl ? { pageUrl } : {}),
+    ...(propertySearch ? { propertySearch } : {}),
     ...(metadata ? { metadata } : {}),
   }
   if (!eventType && !tags?.length && !removeTags?.length && !note && !task) {
