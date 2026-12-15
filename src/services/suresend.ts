@@ -31,6 +31,13 @@ import {
   readTagNames,
   type PersonPhone,
 } from './suresendPersonMatch.js'
+import {
+  enrichListing,
+  listingEventMessage,
+  listingFacts,
+  sureSendProperty,
+  type ListingSummary,
+} from './suresendEventDetails.js'
 
 const BASE_URL = 'https://api.suresend.ai/api/partner'
 /** Wall clock per SureSend HTTP call — avoids hanging lead submits on a stuck socket. */
@@ -658,17 +665,20 @@ async function attachViewedListings(
     if (!listing.mlsNumber || seen.has(listing.mlsNumber)) continue
     seen.add(listing.mlsNumber)
     try {
+      const home = await enrichListing({
+        mlsNumber: listing.mlsNumber,
+        ...(listing.address ? { address: listing.address } : {}),
+        ...(listing.price ? { price: listing.price } : {}),
+        ...(listing.propertyType ? { propertyType: listing.propertyType } : {}),
+      })
       await request('/events', {
         method: 'POST',
         body: JSON.stringify({
           type: 'property_view',
           personId,
-          property: {
-            mlsNumber: listing.mlsNumber,
-            address: listing.address,
-            price: listing.price,
-            propertyType: listing.propertyType,
-          },
+          message: listingEventMessage('property_view', home),
+          ...(listing.viewedAt ? { occurredAt: listing.viewedAt } : {}),
+          property: sureSendProperty(home),
           metadata: {
             source: 'pre_signup_buffer',
             viewedAt: listing.viewedAt || '',
@@ -845,18 +855,20 @@ export async function personHasTag(email: string, tag: string): Promise<boolean 
   return existing.some((p) => (p.tags || []).some((t) => t.trim().toLowerCase() === want))
 }
 
-export type SureSendActivityProperty = {
+export type SureSendActivityProperty = Partial<Omit<ListingSummary, 'mlsNumber'>> & {
   mlsNumber?: string
-  address?: string
-  price?: number
-  propertyType?: string
 }
 
 export async function createEventRaw(input: {
   type: string
   personId?: string
-  email?: string
-  property?: SureSendActivityProperty
+  /** Match-or-create by email when there is no personId. */
+  person?: { emails: string[] }
+  message?: string
+  description?: string
+  pageUrl?: string
+  property?: Record<string, string | number>
+  propertySearch?: Record<string, string | number | string[]>
   metadata?: Record<string, string | number | boolean>
 }): Promise<unknown> {
   return request('/events', {
@@ -1097,19 +1109,26 @@ export async function syncLead(
 
   let submissionEvent: unknown
   if (intent !== 'identify') {
+    const home = input.mlsNumber
+      ? await enrichListing({
+          mlsNumber: input.mlsNumber,
+          ...(input.propertyAddress ? { address: input.propertyAddress } : {}),
+        })
+      : undefined
+    const facts = home ? listingFacts(home) : ''
     submissionEvent = await request('/events', {
       method: 'POST',
       body: JSON.stringify({
         type: leadEventType(input),
         personId,
-        ...(input.propertyAddress || input.mlsNumber
-          ? {
-              property: {
-                address: input.propertyAddress,
-                mlsNumber: input.mlsNumber,
-              },
-            }
-          : {}),
+        message: [noteSubject({ ...input, propertyAddress: input.propertyAddress || home?.address }), facts].filter(Boolean).join(' — '),
+        ...(input.message?.trim() ? { description: input.message.trim() } : {}),
+        ...(formSubmitPage ? { pageUrl: formSubmitPage } : {}),
+        ...(home
+          ? { property: sureSendProperty(home) }
+          : input.propertyAddress
+            ? { property: { address: input.propertyAddress } }
+            : {}),
         metadata: {
           formType: input.formType,
           source: leadSourcePage,
