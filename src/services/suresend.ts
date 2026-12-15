@@ -102,6 +102,7 @@ const TAG_MAP: Record<string, string[]> = {
   pricing_request: ['website_lead', 'Website Pricing Question'],
   // Lender follow-up only. `website_lead` starts the standard buyer drip.
   financing_request: ['Website Financing Requested', 'Requested Financing'],
+  insurance_request: ['website_lead', 'Website Insurance Quote Requested'],
   open_house: ['website_lead', 'open_house', 'in_person', 'openhouse-attendee'],
   offer: ['website_lead', 'offer_interest', 'hot_lead'],
   offer_request: ['website_lead', 'offer_interest', 'hot_lead', 'Website Start An Offer'],
@@ -419,6 +420,8 @@ function noteSubject(input: SureSendLeadInput): string {
       return `Prequalification Request — ${address}`
     case 'financing_request':
       return `Financing Request — ${address}`
+    case 'insurance_request':
+      return `Insurance Quote Request — ${address}`
     case 'hoa_request':
       return `HOA Information Request — ${address}`
     case 'pricing_request':
