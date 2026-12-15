@@ -59,6 +59,11 @@ export interface GooglePlaceDetailsResponse extends ApiResponse {
     }
     name?: string
     formatted_address?: string
+    address_components?: {
+      long_name: string
+      short_name: string
+      types: string[]
+    }[]
   }
 }
 export default class GoogledService {
@@ -122,7 +127,7 @@ export default class GoogledService {
     return this.request<GooglePlaceDetailsResponse>(
       'GET',
       '/place/details/json',
-      { place_id: placeId, fields: 'geometry,name,formatted_address' }
+      { place_id: placeId, fields: 'geometry,name,formatted_address,address_components' }
     )
   }
 }
