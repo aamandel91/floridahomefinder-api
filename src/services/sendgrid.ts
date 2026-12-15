@@ -10,6 +10,8 @@ import { SiteUserModel } from '../models/SiteUser.js'
 export interface SendGridSendOpts {
   to: { email: string; name?: string }
   fromName: string
+  /** Sender address for this message; default the tenant's notifications sender. */
+  fromEmail?: string
   subject: string
   html: string
   text?: string
@@ -124,7 +126,7 @@ export default class SendGridService {
       }
     }
 
-    const fromEmail = this.config.sendgrid.notifications_from_email
+    const fromEmail = opts.fromEmail || this.config.sendgrid.notifications_from_email
     const replyTo =
       opts.replyTo ??
       (opts.assignment

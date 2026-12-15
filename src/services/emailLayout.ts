@@ -22,6 +22,11 @@ export function esc(s: string | number | undefined | null): string {
 
 export const siteUrl = () => backendTenant.brand.siteUrl.replace(/\/$/, '')
 
+/** Which website an email speaks for (default: this backend's own site). */
+export type EmailBrand = { siteUrl: string; domainDisplay: string }
+
+const defaultBrand = (): EmailBrand => ({ siteUrl: siteUrl(), domainDisplay: backendTenant.brand.domainDisplay })
+
 export function button(label: string, url: string, primary = true): string {
   return `<a href="${esc(url)}" style="display:block;margin:8px 0 0;border:1px solid ${BLACK};background:${primary ? BLACK : WHITE};color:${primary ? WHITE : BLACK};text-align:center;text-decoration:none;font-family:${SANS};font-size:16px;font-weight:600;letter-spacing:0.04em;padding:14px 12px;">${esc(label)}</a>`
 }
@@ -99,9 +104,10 @@ export function brandFooter(opts: {
   stop?: { url: string; label: string }
   /** unsubscribeAllUrl(recipient): adds "Unsubscribe from all emails". Marketing emails only. */
   unsubscribeAll?: string
+  brand?: EmailBrand
 }): string {
-  const site = siteUrl()
-  const { teamName: team, brokerage, domainDisplay } = backendTenant.brand
+  const { siteUrl: site, domainDisplay } = opts.brand || defaultBrand()
+  const { teamName: team, brokerage } = backendTenant.brand
   const address = backendTenant.contact.postalAddress
   const links = [
     opts.stop ? `<a href="${esc(opts.stop.url)}" style="color:#777777;">${esc(opts.stop.label)}</a>` : '',
@@ -134,10 +140,12 @@ export function brandEmail(opts: {
   unsubscribeAll?: string
   /** Short line shown in the inbox preview. */
   preheader?: string
+  brand?: EmailBrand
 }): string {
-  const site = siteUrl()
+  const site = (opts.brand || defaultBrand()).siteUrl
   const { teamName: team } = backendTenant.brand
-  const logo = `${site}/brand/mandel-team-logo-two-color-black-960.png`
+  // The team logo is hosted on this backend's own site for every brand.
+  const logo = `${siteUrl()}/brand/mandel-team-logo-two-color-black-960.png`
   return `<!DOCTYPE html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
   <link href="https://fonts.googleapis.com/css2?family=Jost:wght@400;600&family=Cormorant+Garamond:ital,wght@1,500&display=swap" rel="stylesheet" />
   </head><body style="margin:0;padding:0;background:${WHITE};">

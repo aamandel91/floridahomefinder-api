@@ -88,6 +88,8 @@ export interface ISavedSearch extends Document {
   createdBy?: 'agent'
   /** Agent who built or last edited it in the widget. */
   agentName?: string
+  /** 'countryclub' = a Country Club lead: alerts are FloridaCountryClubHomes branded. */
+  site?: 'countryclub'
   createdAt: Date
   updatedAt: Date
 }
@@ -142,6 +144,7 @@ const SavedSearchSchema = new Schema<ISavedSearch>(
     autoHistory: { type: Schema.Types.Mixed },
     createdBy: { type: String, enum: ['agent'] },
     agentName: { type: String },
+    site: { type: String, enum: ['countryclub'] },
   },
   {
     timestamps: true,

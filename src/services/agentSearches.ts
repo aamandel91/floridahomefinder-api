@@ -22,6 +22,7 @@ import {
 } from './mlsCriteria.js'
 import { autoSearchTag, describeAutoSearch, type AutoSearchFilters } from './autoSearchProfile.js'
 import { applyTagsToPerson, findPersonIdByEmail } from './suresend.js'
+import { findLeadSite, type LeadSite } from './leadSite.js'
 import { RplSortBy } from '../types/repliers.js'
 import { cleanCcEmails, hasInvalidCc } from './alertCopies.js'
 import { ApiError } from '../lib/errors.js'
@@ -59,10 +60,14 @@ export type AgentSearchRow = {
   ccEmails: string[]
   /** Who gets the agent's copy, if anyone. */
   agentCopyEmail?: string
+  /** Which site's emails this search sends. */
+  site: LeadSite
 }
 
 export type LeadAutoState = {
   exists: boolean
+  /** Where the lead came from; new agent searches send this site's emails. */
+  site?: LeadSite
   /** false = an agent or the lead turned the auto-search off. */
   autoOn: boolean
   /** The lead stopped one of their own searches, so the auto-search stays paused. */
@@ -104,6 +109,7 @@ function toRow(doc: ISavedSearch): AgentSearchRow {
     deliveryMode: doc.deliveryMode,
     status: doc.deliveryStatus,
     pausedReason: doc.autoPausedReason || undefined,
+    site: doc.site || 'floridahomefinder',
     frequency: doc.alertFrequency || 'daily',
     summary,
     criteria,
@@ -135,8 +141,11 @@ export async function listLeadSearches(emailInput: string): Promise<{
   searches: AgentSearchRow[]
 }> {
   const email = normEmail(emailInput)
-  const user = email ? await SiteUserModel.findOne({ email }).lean() : null
-  if (!user) return { lead: { exists: false, autoOn: true, held: false }, searches: [] }
+  const [user, site] = await Promise.all([
+    email ? SiteUserModel.findOne({ email }).lean() : null,
+    email ? findLeadSite(email) : ('floridahomefinder' as const),
+  ])
+  if (!user) return { lead: { exists: false, autoOn: true, held: false, site }, searches: [] }
   const docs = await SavedSearchModel.find({
     deliveryMode: 'site_digest',
     $or: [{ userId: user._id }, { email }],
@@ -146,6 +155,7 @@ export async function listLeadSearches(emailInput: string): Promise<{
   return {
     lead: {
       exists: true,
+      site,
       autoOn: !user.autoSearchOptOut,
       held: Boolean(user.autoSearchHeld),
     },
@@ -318,6 +328,7 @@ export async function createAgentSearch(
 
   doc.createdBy = 'agent'
   if (ctx.agentName) doc.agentName = ctx.agentName
+  if ((await findLeadSite(email)) === 'countryclub') doc.site = 'countryclub'
   doc.alertFrequency = frequency
   const notes = cleanName(body.notes)
   if (notes) doc.notes = notes
