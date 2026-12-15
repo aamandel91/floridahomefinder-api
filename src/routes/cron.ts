@@ -23,6 +23,7 @@ import { activeCities, activeCounties, mlsPlaceName, slugify } from '../config/a
 import { countyIsSelected } from '../lib/countyName.js'
 import { buildSubTypeFilters } from '../config/subTypes.js'
 import { getNiches } from '../services/niches.js'
+import { KITCHEN_OTHER, KITCHEN_PREMIUM_MIN_SALES, KITCHEN_UPDATED, buildKitchenPremium, ppsfGroupFrom } from '../services/kitchenPremium.js'
 import type { SearchAreaBounds } from '../types/searchArea.js'
 import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
 import { priceSegments, type PriceRange } from '../lib/repliersPriceSegments.js'
@@ -893,7 +894,38 @@ router.post(
           }
         }
 
-        // 5. Upsert City document
+        // 5. "What an updated kitchen is worth": sold single-family $/sq ft,
+        // kitchen rated Excellent vs Average or lower (photo room scores).
+        // The second call is skipped when the first has too few rated sales.
+        let kitchenPremium: ReturnType<typeof buildKitchenPremium> = null
+        try {
+          const soldPpsf = async (kitchenQuality: readonly string[]) =>
+            ppsfGroupFrom(
+              (await repliersListings.search(
+                {
+                  ...cityBaseScope,
+                  standardStatus: [RplStandardStatus.Closed],
+                  minSoldDate: dayjs().subtract(12, 'month').format('YYYY-MM-DD'),
+                  style: ['Single Family Residence'],
+                  kitchenQuality: [...kitchenQuality],
+                  boardId: boardIds,
+                  listings: false,
+                  resultsPerPage: 1,
+                  statistics: 'med-priceSqft',
+                } as unknown as Parameters<typeof repliersListings.search>[0],
+                false,
+              )) as unknown as Parameters<typeof ppsfGroupFrom>[0],
+            )
+          const updated = await soldPpsf(KITCHEN_UPDATED)
+          if ((updated.count ?? 0) >= KITCHEN_PREMIUM_MIN_SALES) {
+            kitchenPremium = buildKitchenPremium(updated, await soldPpsf(KITCHEN_OTHER))
+          }
+        } catch (kpErr: unknown) {
+          const msg = kpErr instanceof Error ? kpErr.message : String(kpErr)
+          errors.push(`${entry.name}/kitchen-premium: ${msg}`)
+        }
+
+        // 6. Upsert City document
         const existing = await MlsCityModel.findOne({ slug })
         const seeded = !existing
 
@@ -908,6 +940,7 @@ router.post(
               neighborhoods,
               subTypeCounts,
               subTypeMedianPrices,
+              kitchenPremium,
               pageDataUpdatedAt: new Date(),
             },
             $setOnInsert: {
