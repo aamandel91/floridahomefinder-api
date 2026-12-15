@@ -22,7 +22,7 @@ import type { CrmListingPreview } from './crmSavedSearchEmail.js'
 import { openPixelTag, trackedListingUrl } from './emailEngagement.js'
 import { brandEmail, button, esc, homeCard, paragraph } from './emailLayout.js'
 import { savedSearchCriteriaKey } from './savedSearchCriteria.js'
-import { mlsCriteriaToParams, type MlsCriteria } from './mlsCriteria.js'
+import { cleanQualityValues, MLS_QUALITY_KEYS, mlsCriteriaToParams, type MlsCriteria } from './mlsCriteria.js'
 import {
   RplClass,
   RplSortBy,
@@ -187,6 +187,12 @@ export function filtersToListingsSearchParams(
   if (filters['gated'] === 'Y') params['raw.CommunityFeatures'] = 'contains:Gated'
   if (filters['golf'] === 'Y') {
     params.amenities = [...new Set([...(params.amenities || []), 'Golf Course'])]
+  }
+
+  // Repliers AI photo quality filters from the site's More Filters.
+  for (const { key } of MLS_QUALITY_KEYS) {
+    const values = cleanQualityValues(filters[key])
+    if (values.length) (params as Record<string, unknown>)[key] = values
   }
 
   return params

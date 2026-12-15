@@ -475,6 +475,33 @@ export type FlagKey = keyof typeof MLS_FLAGS
 
 export const MLS_FURNISHED = ['Furnished', 'Unfurnished', 'Partially', 'Negotiable'] as const
 
+/** Repliers AI photo quality params, in the Repliers portal's order. */
+export const MLS_QUALITY_KEYS = [
+  { key: 'overallQuality', label: 'Overall' },
+  { key: 'kitchenQuality', label: 'Kitchen' },
+  { key: 'bathroomQuality', label: 'Bathroom' },
+  { key: 'bedroomQuality', label: 'Bedroom' },
+  { key: 'livingRoomQuality', label: 'Living Room' },
+  { key: 'diningRoomQuality', label: 'Dining Room' },
+  { key: 'frontOfStructureQuality', label: 'Front Of Home' },
+] as const
+export const MLS_QUALITY_VALUES = [
+  { value: 'excellent', label: 'Excellent' },
+  { value: 'above average', label: 'Good' },
+  { value: 'average', label: 'Average' },
+  { value: 'below average', label: 'Fair' },
+  { value: 'poor', label: 'Poor' },
+] as const
+type QualityKey = (typeof MLS_QUALITY_KEYS)[number]['key']
+type QualityValue = (typeof MLS_QUALITY_VALUES)[number]['value']
+
+/** A quality filter value (string or list) cleaned to known values. */
+export function cleanQualityValues(value: unknown): QualityValue[] {
+  const list = Array.isArray(value) ? value : value == null ? [] : [value]
+  const allowed = new Set<string>(MLS_QUALITY_VALUES.map((v) => v.value))
+  return [...new Set(list.map(String))].filter((v): v is QualityValue => allowed.has(v))
+}
+
 export type Range = { min?: number; max?: number }
 
 export type FeatureSelection = { values: string[]; mode: MatchMode }
@@ -525,6 +552,8 @@ export type MlsCriteria = {
   features?: Partial<Record<FeatureGroupKey, FeatureSelection>>
   // Public remarks keywords
   keywords?: string
+  // Repliers AI photo quality: param → qualitative values (OR'd)
+  quality?: Partial<Record<QualityKey, QualityValue[]>>
 }
 
 // ---------------------------------------------------------------------------
@@ -689,6 +718,17 @@ export function sanitizeMlsCriteria(input: unknown): MlsCriteria {
   }
   if (Object.keys(features).length) c.features = features
 
+  const qualityIn = (src['quality'] && typeof src['quality'] === 'object' ? src['quality'] : {}) as Record<
+    string,
+    unknown
+  >
+  const quality: Partial<Record<QualityKey, QualityValue[]>> = {}
+  for (const { key } of MLS_QUALITY_KEYS) {
+    const values = cleanQualityValues(qualityIn[key])
+    if (values.length) quality[key] = values
+  }
+  if (Object.keys(quality).length) c.quality = quality
+
   return c
 }
 
@@ -814,6 +854,9 @@ export function mlsCriteriaToParams(input: MlsCriteria): Record<string, unknown>
     p['search'] = c.keywords
     p['searchFields'] = 'description'
   }
+  for (const [key, values] of Object.entries(c.quality || {})) {
+    if (values?.length) p[key] = values
+  }
   if (operators.length) p['operator'] = operators
   return p
 }
@@ -905,6 +948,12 @@ export function describeMlsCriteria(input: MlsCriteria): string[] {
   }
   if (c.listOfficeId || c.listOfficeName) parts.push(`Listed by ${c.listOfficeName || c.listOfficeId}`)
   if (c.keywords) parts.push(`Remarks: "${c.keywords}"`)
+  for (const { key, label } of MLS_QUALITY_KEYS) {
+    const values = c.quality?.[key]
+    if (!values?.length) continue
+    const names = values.map((v) => MLS_QUALITY_VALUES.find((q) => q.value === v)?.label || v)
+    parts.push(`${label} quality: ${names.join(' or ')}`)
+  }
   return parts.filter(Boolean)
 }
 
@@ -930,6 +979,9 @@ export function mirrorSiteFilters(c: MlsCriteria): Record<string, unknown> {
   if (c.flags?.privatePool === 'Y') f['pool'] = 'Y'
   if (c.flags?.senior) f['senior55'] = c.flags.senior
   if (c.flags?.membership === 'Y') f['membership'] = 'Y'
+  for (const [key, values] of Object.entries(c.quality || {})) {
+    if (values?.length) f[key] = values
+  }
   return f
 }
 

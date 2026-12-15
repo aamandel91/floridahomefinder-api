@@ -165,3 +165,26 @@ test('map areas: everything excluded matches nothing', () => {
   assert.equal(p['map'], undefined)
   assert.deepEqual(p['mlsNumber'], ['NO-AREA-LEFT'])
 })
+
+test('quality rows: known values only, sent as Repliers params, summarized', () => {
+  const c = sanitizeMlsCriteria({
+    quality: {
+      overallQuality: ['excellent', 'above average', 'bogus'],
+      kitchenQuality: 'excellent',
+      madeUpQuality: ['excellent'],
+      bathroomQuality: [],
+    },
+  })
+  assert.deepEqual(c.quality, {
+    overallQuality: ['excellent', 'above average'],
+    kitchenQuality: ['excellent'],
+  })
+  const p = mlsCriteriaToParams(c)
+  assert.deepEqual(p['overallQuality'], ['excellent', 'above average'])
+  assert.deepEqual(p['kitchenQuality'], ['excellent'])
+  assert.equal(p['madeUpQuality'], undefined)
+  const text = describeMlsCriteria(c)
+  assert.ok(text.includes('Overall quality: Excellent or Good'))
+  assert.ok(text.includes('Kitchen quality: Excellent'))
+  assert.deepEqual(mirrorSiteFilters(c)['kitchenQuality'], ['excellent'])
+})
