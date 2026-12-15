@@ -201,6 +201,23 @@ router.post('/runs', requireCronSecret, async (req: Request, res: Response) => {
   res.status(204).end()
 })
 
+/**
+ * The jobs key shares its Repliers rate limit with every other background
+ * call, so a long walk will meet a 429 now and then. Wait it out and ask
+ * again (paced, at most 5 times) instead of dropping the rest of the range.
+ */
+async function after429<T>(call: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await call()
+    } catch (err: unknown) {
+      const status = (err as { status?: number } | null)?.status
+      if (status !== 429 || attempt >= 5) throw err
+      await new Promise((r) => setTimeout(r, 10_000 * (attempt + 1)))
+    }
+  }
+}
+
 router.post('/listings-sync', requireCronSecret, async (req: Request, res: Response) => {
   const startedAt = Date.now()
   const full =
@@ -263,12 +280,12 @@ router.post('/listings-sync', requireCronSecret, async (req: Request, res: Respo
     let ranges: PriceRange[]
     try {
       ranges = await priceSegments(async (range) => {
-        const probe = await repliersListings.search({
+        const probe = await after429(() => repliersListings.search({
           ...baseQuery,
           ...range,
           listings: false,
           resultsPerPage: 1,
-        } as unknown as Parameters<typeof repliersListings.search>[0])
+        } as unknown as Parameters<typeof repliersListings.search>[0]))
         // Same pacing as the page walk: back-to-back probes hit 429.
         await new Promise((r) => setTimeout(r, 300))
         return probe.count ?? 0
@@ -285,7 +302,7 @@ router.post('/listings-sync', requireCronSecret, async (req: Request, res: Respo
 
       while (hasMore) {
         try {
-          const result = await repliersListings.search({
+          const result = await after429(() => repliersListings.search({
             ...baseQuery,
             ...range,
             pageNum: page,
@@ -297,7 +314,7 @@ router.post('/listings-sync', requireCronSecret, async (req: Request, res: Respo
               'address', 'details', 'images', 'history', 'office', 'timestamps',
               'boardId', 'map', 'permissions'
             ].join(',')
-          } as unknown as Parameters<typeof repliersListings.search>[0])
+          } as unknown as Parameters<typeof repliersListings.search>[0]))
 
           const listings = (result.listings || []) as Array<RplListingsSingle>
 
