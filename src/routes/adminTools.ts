@@ -27,6 +27,7 @@ export const BACKEND_RUNNABLE_JOBS = [
   'club-listings-warm',
   'home-value-updates',
   'saved-search-digest',
+  'reverse-prospecting',
 ]
 
 router.get('/jobs', async (_req: Request, res: Response, next: NextFunction) => {

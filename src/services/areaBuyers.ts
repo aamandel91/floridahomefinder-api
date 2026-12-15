@@ -17,8 +17,8 @@ import { pointInRing, type LngLat } from '../lib/clubBoundary.js'
 
 export const MIN_PUBLIC_BUYERS = 3
 export const PRICE_TOLERANCE = 0.05
-const VIEW_LOOKBACK_DAYS = 60
-const MIN_ZIP_VIEWS = 2
+export const VIEW_LOOKBACK_DAYS = 60
+export const MIN_ZIP_VIEWS = 2
 
 export type AreaBuyersHome = {
   zip?: string

@@ -23,6 +23,7 @@ import { processSavedHomeAlerts } from '../services/savedHomeAlerts.js'
 import { processOpenHouseEmails } from '../services/openHouseEmail.js'
 import { processSoldAlerts } from '../services/soldAlerts.js'
 import { getListingSitemapPage } from '../services/listingSitemap.js'
+import { runReverseProspecting } from '../services/reverseProspecting.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
@@ -253,6 +254,22 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'sold-listing-index', noOverlap: true },
     )
     logger.info('[cron] sold-listing-index scheduled hourly at :50')
+
+    // Reverse prospecting: yesterday's new listings and price drops matched to
+    // leads, 7:30 AM ET. Dry run unless REVERSE_PROSPECTING_LIVE=1.
+    cron.schedule(
+      '30 7 * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('reverse-prospecting', () => runReverseProspecting())
+          logger.info({ data: result }, '[cron] reverse-prospecting done')
+        } catch (err) {
+          logger.error({ err }, '[cron] reverse-prospecting failed')
+        }
+      },
+      { name: 'reverse-prospecting', timezone: 'America/New_York', noOverlap: true },
+    )
+    logger.info('[cron] reverse-prospecting scheduled daily at 7:30 AM ET')
 
     // /team roster follows the SureSend user list, nightly at midnight ET.
     cron.schedule(

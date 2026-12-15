@@ -33,6 +33,7 @@ import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
 import { syncZipProfiles } from '../services/zipProfiles.js'
 import { listingsService, statsService } from '../services/instances.js'
 import { clubMarketStatsScope } from '../lib/clubMarketStatsScope.js'
+import { runReverseProspecting, latestReverseProspectReport } from '../services/reverseProspecting.js'
 import { repliersHeaders } from '../lib/repliersContext.js'
 
 /** Convert an as-listed HOA amount to a monthly equivalent using MLS frequency. */
@@ -2243,6 +2244,42 @@ router.post('/listings-bulk-cache', requireCronSecret, (req: Request, res: Respo
       ` ${grandCached.toLocaleString()} total cached, ${grandErrors} total errors, ${grandElapsed}s`,
     )
   })()
+})
+
+/**
+ * POST /cron/reverse-prospecting
+ *
+ * Daily at 7:30 AM ET (in-process cron; this route is the admin Run now):
+ * match yesterday's new listings and price drops to FHF
+ * (and Ruuster, when RUUSTER_API_KEY is set) leads. Dry run unless
+ * REVERSE_PROSPECTING_LIVE=1. Detached: replies 202; with Ruuster on it can
+ * run ~30 min because Ruuster allows 20 lookups a minute.
+ *
+ * GET /cron/reverse-prospecting/latest returns the latest run's matches.
+ * Auth (both): x-cron-secret: <CRON_SECRET>
+ */
+router.post('/reverse-prospecting', requireCronSecret, async (_req: Request, res: Response) => {
+  if (inFlightCronJobs.has('reverse-prospecting')) {
+    return res.status(409).json({ ok: false, error: 'reverse-prospecting already running' })
+  }
+  inFlightCronJobs.add('reverse-prospecting')
+  res.status(202).json({ ok: true, started: true, job: 'reverse-prospecting' })
+  try {
+    const summary = await runReverseProspecting()
+    console.log('[cron/reverse-prospecting]', JSON.stringify(summary))
+  } catch (err) {
+    console.error('[cron/reverse-prospecting] failed:', err instanceof Error ? err.message : err)
+  } finally {
+    inFlightCronJobs.delete('reverse-prospecting')
+  }
+})
+
+router.get('/reverse-prospecting/latest', requireCronSecret, async (_req: Request, res: Response) => {
+  try {
+    res.json(await latestReverseProspectReport())
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) })
+  }
 })
 
 /**

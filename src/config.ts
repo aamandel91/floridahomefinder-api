@@ -310,6 +310,13 @@ export interface AppConfig {
     /** Optional buyer-drip automation UUID — enroll after tags when set. */
     leadAutomationId: string
   }
+  reverseProspecting: {
+    /** Off (dry run) unless REVERSE_PROSPECTING_LIVE=1: then SureSend tasks + notes are written. */
+    live: boolean
+    /** Ruuster API key + owner/admin email; Ruuster saved searches are skipped when unset. */
+    ruusterApiKey: string
+    ruusterEmail: string
+  }
   /** Texts to agents (tour requests). Off until all three are set. */
   twilio: {
     accountSid: string
@@ -733,6 +740,11 @@ const config: AppConfig = {
     defaultLeadStage: process.env['SURESEND_DEFAULT_LEAD_STAGE'] || 'Lead',
     defaultAssignedUserId: process.env['SURESEND_DEFAULT_ASSIGNED_USER_ID'] || '',
     leadAutomationId: process.env['SURESEND_LEAD_AUTOMATION_ID'] || '',
+  },
+  reverseProspecting: {
+    live: process.env['REVERSE_PROSPECTING_LIVE'] === '1',
+    ruusterApiKey: process.env['RUUSTER_API_KEY'] || '',
+    ruusterEmail: process.env['RUUSTER_API_EMAIL'] || '',
   },
   twilio: {
     accountSid: process.env['TWILIO_ACCOUNT_SID'] || '',
