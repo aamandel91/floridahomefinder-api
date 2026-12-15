@@ -18,6 +18,8 @@ export type CrmListingPreview = {
   sqft?: string | number
   imageUrl?: string
   urlPath: string
+  /** "Move-In Ready" / "Updated Kitchen" / "Updated Bathrooms" (Repliers AI). */
+  condition?: string
 }
 
 export type CrmSavedSearchNotifyInput = {

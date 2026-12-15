@@ -18,6 +18,7 @@ import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
 import type ListingsService from './listings.js'
 import type MagicLinkService from './magicLink.js'
 import type SendGridService from './sendgrid.js'
+import { CONDITION_FIELDS, conditionTagLabel } from './listingCondition.js'
 import type { CrmListingPreview } from './crmSavedSearchEmail.js'
 import { openPixelTag, trackedListingUrl } from './emailEngagement.js'
 import { brandEmail, button, esc, homeCard, paragraph } from './emailLayout.js'
@@ -91,6 +92,7 @@ function listingPreview(raw: Record<string, unknown>): CrmListingPreview | null 
     sqft: (details['sqft'] as string | number) ?? undefined,
     imageUrl,
     urlPath: `/listing/${mlsNumber}`,
+    condition: conditionTagLabel(raw),
   }
 }
 
@@ -643,6 +645,7 @@ export class CrmSavedSearchBatchService {
           status: [RplStatus.A, RplStatus.U],
           resultsPerPage: chunk.length,
           listings: true,
+          fields: CONDITION_FIELDS,
         } as RplListingsSearchDto)) as {
           listings?: Record<string, unknown>[]
         }
@@ -760,6 +763,7 @@ export class CrmSavedSearchBatchService {
         return homeCard({
           url: href,
           imageUrl: l.imageUrl,
+          ...(l.condition ? { badges: [l.condition] } : {}),
           headline: formatPrice(l.listPrice) || 'Price on request',
           details,
           addressLine: l.addressLine,
