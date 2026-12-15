@@ -12,6 +12,9 @@ import {
   TAG_SPECIFIC_HOME,
   TAG_VIEWING_RENTALS,
   browsingNewAreaReached,
+  buildFixerUpperNote,
+  isFixerCondition,
+  isFixerSearch,
   buildBrowsingNewAreaNote,
   buildSpecificHomeNote,
   isReengagement,
@@ -107,5 +110,22 @@ const tourTags = resolveTags({ email: 'l@x.com', formType: 'tour_request' })
 assert.ok(tourTags.includes('Website Tour Requested'))
 const offerTags = resolveTags({ email: 'l@x.com', formType: 'offer_request' })
 assert.ok(offerTags.includes('Website Start An Offer'))
+
+// Fixer-upper investor tag
+assert.equal(isFixerCondition('poor'), true)
+assert.equal(isFixerCondition('below average'), true)
+assert.equal(isFixerCondition('average'), false)
+assert.equal(isFixerCondition(undefined), false)
+assert.equal(isFixerSearch({ kitchenQuality: ['below average', 'average'] }), true)
+assert.equal(isFixerSearch({ overallQuality: 'poor' }), true)
+assert.equal(isFixerSearch({ overallQuality: ['excellent'] }), false)
+assert.equal(isFixerSearch({ mls: { quality: { bathroomQuality: ['poor'] } } }), true)
+assert.equal(isFixerSearch({ city: 'Weston' }), false)
+const viewNote = buildFixerUpperNote({ homes: [{ mlsNumber: 'A1', label: '1 Main St' }, { mlsNumber: 'A2' }, { mlsNumber: 'A3' }] })
+assert.match(viewNote.subject, /3 homes needing work/)
+assert.match(viewNote.body, /1 Main St \(MLS# A1\)/)
+assert.match(viewNote.body, /MLS# A2 \(MLS# A2\)/)
+const searchNote = buildFixerUpperNote({ homes: [], fromSearch: 'Weston fixers' })
+assert.match(searchNote.body, /"Weston fixers"/)
 
 console.log('leadTags.test.ts: all assertions passed')

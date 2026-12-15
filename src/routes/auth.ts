@@ -1018,6 +1018,11 @@ router.post('/site-search-history', requireAuth, async (req, res, next) => {
         ? filters['zip'].trim()
         : undefined
       const forRent = filters['forRent'] === true
+      const condition = ['excellent', 'above average', 'average', 'below average', 'poor'].includes(
+        String(filters['condition']),
+      )
+        ? String(filters['condition'])
+        : undefined
 
       // View pipeline (fire-and-forget, order matters — rules read the event
       // log this writes):
@@ -1033,6 +1038,7 @@ router.post('/site-search-history', requireAuth, async (req, res, next) => {
           mlsNumber,
           ...(label ? { label } : {}),
           ...(zip ? { zip } : {}),
+          ...(condition ? { condition } : {}),
           forRent,
         })
         await evaluateViewRules({
@@ -1040,6 +1046,7 @@ router.post('/site-search-history', requireAuth, async (req, res, next) => {
           email: user.email,
           mlsNumber,
           ...(zip ? { zip } : {}),
+          ...(condition ? { condition } : {}),
           forRent,
           ...(label ? { label } : {}),
           previousActivityAt: user.lastActivityAt ?? null,

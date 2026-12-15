@@ -6,6 +6,7 @@ import { isSiteDigestSearchId } from '../services/siteSavedSearchDigest.js'
 import { siteAlertFrequency } from '../services/siteAlertFrequency.js'
 import type { IPolygonZone } from '../models/SavedSearch.js'
 import { tagSavedSearch } from '../services/alertTags.js'
+import { evaluateSavedSearchRules } from '../services/leadTags.js'
 
 const router = Router()
 
@@ -165,6 +166,7 @@ router.post('/', requireAuth, async (req: Request, res: Response, next: NextFunc
         })
       }
 
+      const filters = filtersFromCreateBody(body)
       const result = await siteSavedSearchDigestService.create({
         userId,
         email,
@@ -172,12 +174,15 @@ router.post('/', requireAuth, async (req: Request, res: Response, next: NextFunc
         alertFrequency: siteAlertFrequency(body['notificationFrequency']),
         fullName,
         phone: recipientPhone,
-        filters: filtersFromCreateBody(body),
+        filters,
         polygons: polygonsFromCreateBody(body),
       })
       refreshAutoSearchSoon(siteUserMongoId(req))
       // The lead saved it themselves (Ruuster appSavedSearch parity).
-      if (!recipientEmailRaw) void tagSavedSearch(email, name)
+      if (!recipientEmailRaw) {
+        void tagSavedSearch(email, name)
+        void evaluateSavedSearchRules({ email, userId, searchName: name, filters })
+      }
       return res.status(201).json(result)
     }
 

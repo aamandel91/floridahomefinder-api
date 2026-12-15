@@ -7,6 +7,7 @@ import {
   countDistinctListingsInZipSince,
   countViewsSince,
   hasViewsInZipBefore,
+  listingsViewedWithConditionSince,
 } from './viewEvents.js'
 
 /**
@@ -30,6 +31,7 @@ export const TAG_REENGAGED_BUYER = 'Reengaged Buyer'
 export const TAG_SPECIFIC_HOME = 'Specific Home Interest'
 export const TAG_BROWSING_NEW_AREA = 'Browsing New Area'
 export const TAG_VIEWING_RENTALS = 'Viewing Rentals'
+export const TAG_FIXER_UPPER_INVESTOR = 'Investor: Fixer-Upper Interest'
 
 export const REENGAGED_QUIET_DAYS = 14
 export const SPECIFIC_HOME_VIEW_THRESHOLD = 10
@@ -37,6 +39,10 @@ export const SPECIFIC_HOME_WINDOW_DAYS = 7
 export const NEW_AREA_LISTING_THRESHOLD = 3
 export const NEW_AREA_WINDOW_DAYS = 60
 export const RULE_TAG_TTL_DAYS = 30
+/** Repliers AI overall labels that read as "needs work" (Fair / Poor). */
+export const FIXER_CONDITIONS = ['below average', 'poor'] as const
+export const FIXER_LISTING_THRESHOLD = 3
+export const FIXER_WINDOW_DAYS = 30
 
 // ─── Pure predicates (unit-tested) ──────────────────────────────────────────
 
@@ -92,6 +98,45 @@ export function buildBrowsingNewAreaNote(input: {
   return {
     subject: `Browsing New Area — zip ${input.zip}`,
     body: `Viewed ${input.distinctListings} different listings in zip code ${input.zip} in the last ${windowDays} days — a new area for this lead.`,
+  }
+}
+
+export function isFixerCondition(condition: unknown): boolean {
+  return typeof condition === 'string' && (FIXER_CONDITIONS as readonly string[]).includes(condition)
+}
+
+/** A saved search that asks for Fair / Poor homes (More Filters quality rows). */
+export function isFixerSearch(filters: Record<string, unknown>): boolean {
+  const mls = filters['mls'] as { quality?: Record<string, unknown> } | undefined
+  const sources = [filters, mls?.quality || {}]
+  return sources.some((src) =>
+    Object.entries(src).some(([key, value]) => {
+      if (!/Quality$/.test(key)) return false
+      const list = Array.isArray(value) ? value : [value]
+      return list.some(isFixerCondition)
+    }),
+  )
+}
+
+export function buildFixerUpperNote(input: {
+  homes: Array<{ mlsNumber: string; label?: string }>
+  windowDays?: number
+  fromSearch?: string
+}): { subject: string; body: string } {
+  const windowDays = input.windowDays ?? FIXER_WINDOW_DAYS
+  if (input.fromSearch) {
+    return {
+      subject: 'Investor: Fixer-Upper Interest — saved search',
+      body: `Saved a search for homes rated Fair or Poor by AI photo scoring: "${input.fromSearch}".`,
+    }
+  }
+  const lines = input.homes.slice(0, 10).map((h) => `- ${h.label || `MLS# ${h.mlsNumber}`} (MLS# ${h.mlsNumber})`)
+  return {
+    subject: `Investor: Fixer-Upper Interest — ${input.homes.length} homes needing work`,
+    body: [
+      `Viewed ${input.homes.length} different homes rated Fair or Poor by AI photo scoring in the last ${windowDays} days:`,
+      ...lines,
+    ].join('\n'),
   }
 }
 
@@ -234,6 +279,8 @@ export async function evaluateViewRules(input: {
   zip?: string
   forRent?: boolean
   label?: string
+  /** Repliers AI overall quality of the listing (active listings only). */
+  condition?: string
   /** user.lastActivityAt read BEFORE this view. */
   previousActivityAt?: Date | null
 }): Promise<void> {
@@ -314,6 +361,29 @@ export async function evaluateViewRules(input: {
     logger.error({ err, data: { email, zip: input.zip } }, '[LeadTags] new-area rule failed')
   }
 
+  // "Investor: Fixer-Upper Interest" — 3+ different Fair/Poor homes in 30 days.
+  try {
+    if (isFixerCondition(input.condition) && !input.forRent) {
+      const homes = await listingsViewedWithConditionSince({
+        userId,
+        conditions: FIXER_CONDITIONS,
+        since: new Date(Date.now() - FIXER_WINDOW_DAYS * DAY_MS),
+      })
+      if (homes.length >= FIXER_LISTING_THRESHOLD) {
+        await applyLeadTagOnce({
+          email,
+          userId,
+          tag: TAG_FIXER_UPPER_INVESTOR,
+          note: buildFixerUpperNote({ homes }),
+          expiresInDays: RULE_TAG_TTL_DAYS,
+          metadata: { trigger: 'view', mlsNumbers: homes.map((h) => h.mlsNumber).join(',') },
+        })
+      }
+    }
+  } catch (err) {
+    logger.error({ err, data: { email } }, '[LeadTags] fixer-upper rule failed')
+  }
+
   // "Viewing Rentals" — any rental listing view (persistent action tag).
   try {
     if (input.forRent) {
@@ -348,5 +418,27 @@ export async function evaluateFavoriteRules(input: {
     }
   } catch (err) {
     logger.error({ err, data: { email: input.email } }, '[LeadTags] favorite reengagement rule failed')
+  }
+}
+
+/** Lead saved a search for Fair / Poor homes: tag as fixer-upper interest. */
+export async function evaluateSavedSearchRules(input: {
+  email: string
+  userId?: string
+  searchName: string
+  filters: Record<string, unknown>
+}): Promise<void> {
+  try {
+    if (!isFixerSearch(input.filters)) return
+    await applyLeadTagOnce({
+      email: input.email,
+      ...(input.userId ? { userId: input.userId } : {}),
+      tag: TAG_FIXER_UPPER_INVESTOR,
+      note: buildFixerUpperNote({ homes: [], fromSearch: input.searchName }),
+      expiresInDays: RULE_TAG_TTL_DAYS,
+      metadata: { trigger: 'saved_search', searchName: input.searchName },
+    })
+  } catch (err) {
+    logger.error({ err, data: { email: input.email } }, '[LeadTags] fixer-upper saved-search rule failed')
   }
 }
