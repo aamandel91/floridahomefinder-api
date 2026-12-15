@@ -4,7 +4,10 @@ import {
   PIXEL_GIF,
   buildClickActivityFromToken,
   claimEmailOpen,
+  isAllowedClickTarget,
 } from '../services/emailEngagement.js'
+import { tenant as backendTenant } from '../config/tenant.config.js'
+import { tenant as countryclubTenant } from '../config/tenants/countryclub.js'
 import { trackLeadActivitySafe } from '../services/leadActivity.js'
 import { leadRateLimit } from '../middleware/rateLimit.js'
 import { logger } from '../services/instances.js'
@@ -42,6 +45,8 @@ async function recordAlertEngagementSafe(input: {
  *   GET  /open/:token   — 1px tracking pixel embedded in listing emails.
  *   POST /click         — called by the site when a lead lands with an `le`
  *                         token + utm_medium=email in the URL.
+ *   GET  /click/:token?to=  — listing links to FloridaCountryClubHomes, which
+ *                         can't read `le`: records the click, then redirects.
  *
  * Both are unauthenticated by design: the HMAC-signed token is the credential
  * (same model as /unsubscribe). Clicks fire a SureSend `email_click` event
@@ -128,6 +133,29 @@ router.post('/click', leadRateLimit, async (req: Request, res: Response) => {
     '[emailEngagement] click recorded',
   )
   return res.json({ success: true, identified: true, email: activity.email })
+})
+
+router.get('/click/:token', async (req: Request, res: Response) => {
+  const to = typeof req.query['to'] === 'string' ? req.query['to'] : ''
+  const target = isAllowedClickTarget(to, [countryclubTenant.brand.domain])
+    ? to
+    : backendTenant.brand.siteUrl
+  try {
+    const activity = await buildClickActivityFromToken(req.params.token, target)
+    if (activity) {
+      await trackLeadActivitySafe(activity)
+      await recordAlertEngagementSafe({
+        kind: 'click',
+        email: activity.email,
+        campaign: activity.metadata?.['campaign'],
+        mlsNumber: activity.property?.mlsNumber,
+      })
+    }
+  } catch (err) {
+    // Never block the lead from the listing over tracking.
+    logger.warn({ err }, '[emailEngagement] redirect click recording failed')
+  }
+  res.redirect(302, target)
 })
 
 export default router

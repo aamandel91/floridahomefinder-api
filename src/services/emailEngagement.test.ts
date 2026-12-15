@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   buildEmailClickActivity,
   buildEmailOpenActivity,
+  isAllowedClickTarget,
   openPixelPath,
   trackedListingUrl,
 } from './emailEngagement.js'
@@ -81,3 +82,14 @@ assert.equal(openActivity.task, undefined)
 assert.equal(openActivity.note, undefined)
 
 console.log('emailEngagement.test.ts: all assertions passed')
+
+// ─── isAllowedClickTarget: redirect only to the allowed site over https ────────
+{
+  const allowed = ['floridacountryclubhomes.com']
+  assert.equal(isAllowedClickTarget('https://floridacountryclubhomes.com/listing/A1?utm_medium=email', allowed), true)
+  assert.equal(isAllowedClickTarget('https://www.floridacountryclubhomes.com/homes/x', allowed), true)
+  assert.equal(isAllowedClickTarget('https://evil.com/?floridacountryclubhomes.com', allowed), false)
+  assert.equal(isAllowedClickTarget('https://floridacountryclubhomes.com.evil.com/', allowed), false)
+  assert.equal(isAllowedClickTarget('http://floridacountryclubhomes.com/', allowed), false)
+  assert.equal(isAllowedClickTarget('not a url', allowed), false)
+}

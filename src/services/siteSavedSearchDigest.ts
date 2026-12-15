@@ -28,7 +28,7 @@ import {
   filtersToListingsSearchParams,
 } from './crmSavedSearchBatch.js'
 import { savedSearchCriteriaKey } from './savedSearchCriteria.js'
-import { openPixelTag, trackedListingUrl } from './emailEngagement.js'
+import { openPixelTag, redirectClickUrl, trackedListingUrl } from './emailEngagement.js'
 import { trackLeadActivitySafe } from './leadActivity.js'
 import {
   buildSavedSearchUpdateActivity,
@@ -1138,10 +1138,14 @@ export class SiteSavedSearchDigestService {
         ]
           .filter(Boolean)
           .join(' · ')
-        const href = trackedListingUrl(`${brand.siteUrl}${l.urlPath}`, {
-          ...engagement,
-          mlsNumber: l.mlsNumber,
-        })
+        // FloridaCountryClubHomes can't read the click token, so its links
+        // go through this backend, which records the click and redirects.
+        const href = cc
+          ? redirectClickUrl(baseUrl, { ...engagement, mlsNumber: l.mlsNumber }, `${brand.siteUrl}${l.urlPath}?utm_medium=email`)
+          : trackedListingUrl(`${baseUrl}${l.urlPath}`, {
+              ...engagement,
+              mlsNumber: l.mlsNumber,
+            })
         return homeCard({
           url: href,
           imageUrl: l.imageUrl,

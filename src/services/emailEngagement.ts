@@ -67,6 +67,32 @@ export function trackedListingUrl(
   return `${baseUrl}${joiner}${params.toString()}`
 }
 
+/**
+ * A listing link on a site that can't read the `le` token (FloridaCountryClubHomes):
+ * the click goes through this backend's /click/:token, which records it and
+ * redirects to `target`.
+ */
+export function redirectClickUrl(
+  siteUrl: string,
+  input: EngagementInput & { mlsNumber?: string },
+  target: string,
+): string {
+  const token = signEngagementToken({ ...input, purpose: 'click' })
+  return `${siteUrl}/backend/email-engagement/click/${encodeURIComponent(token)}?to=${encodeURIComponent(target)}`
+}
+
+/** Only these hosts may be a click redirect target (no open redirect). */
+export function isAllowedClickTarget(target: string, allowedDomains: string[]): boolean {
+  try {
+    const url = new URL(target)
+    if (url.protocol !== 'https:') return false
+    const host = url.hostname.toLowerCase()
+    return allowedDomains.some((d) => host === d || host === `www.${d}`)
+  } catch {
+    return false
+  }
+}
+
 /** Relative URL for the open pixel (serve same-origin through the site rewrite). */
 export function openPixelPath(input: EngagementInput): string {
   const token = signEngagementToken({ ...input, purpose: 'open' })
