@@ -90,6 +90,7 @@ export async function recordListingView(input: {
   label?: string
   zip?: string
   forRent?: boolean
+  condition?: string
 }): Promise<void> {
   try {
     await recordViewEvent({
@@ -98,6 +99,7 @@ export async function recordListingView(input: {
       mlsNumber: input.mlsNumber,
       ...(input.label ? { label: input.label } : {}),
       ...(input.zip ? { zip: input.zip } : {}),
+      ...(input.condition ? { condition: input.condition } : {}),
       forRent: input.forRent === true,
     })
     const count = await countViewsOnDay({

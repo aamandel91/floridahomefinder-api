@@ -45,6 +45,16 @@ export const MAP_PIN_UNSUPPORTED_KEYS = [
   'maxOpenHouseDate',
   'minSoldDate',
   'maxSoldDate',
+  // Repliers AI photo quality scores are not on pin docs.
+  'overallQuality',
+  'kitchenQuality',
+  'bathroomQuality',
+  'bedroomQuality',
+  'livingRoomQuality',
+  'diningRoomQuality',
+  'frontOfStructureQuality',
+  'minQuality',
+  'maxQuality',
 ] as const
 
 function hasFilterValue(value: unknown): boolean {

@@ -15,6 +15,15 @@ export interface ICityNeighborhoodStats {
   statsUpdatedAt?: Date
 }
 
+export interface IKitchenPremium {
+  updatedPricePerSqft: number
+  updatedCount: number
+  otherPricePerSqft: number
+  otherCount: number
+  /** Whole percent: updated vs other median $/sq ft. */
+  pctMore: number
+}
+
 export interface ICityNeighborhood {
   name: string
   activeCount: number
@@ -57,6 +66,12 @@ export interface ICity extends Document {
    * Populated by city-page-data-sync alongside subTypeCounts.
    */
   subTypeMedianPrices: Record<string, number>
+  /**
+   * Single-family sales in the last 12 months: median sold $/sq ft for homes
+   * whose kitchen was rated Excellent from photos vs Average or lower.
+   * Unset when either group has too few rated sales (see kitchenPremium.ts).
+   */
+  kitchenPremium?: IKitchenPremium | null
   /** Timestamp of last full page-data sync (zips + neighborhoods + subtype counts). */
   pageDataUpdatedAt?: Date
   featured: boolean
@@ -110,6 +125,7 @@ const CitySchema = new Schema<ICity>(
     neighborhoods: { type: [NeighborhoodSchema], default: [] },
     subTypeCounts:        { type: Schema.Types.Mixed, default: {} },
     subTypeMedianPrices:  { type: Schema.Types.Mixed, default: {} },
+    kitchenPremium:       { type: Schema.Types.Mixed, default: null },
     pageDataUpdatedAt: { type: Date },
     featured: { type: Boolean, default: false },
     orderIndex: { type: Number, default: 0 },

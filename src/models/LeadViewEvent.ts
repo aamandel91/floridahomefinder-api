@@ -23,6 +23,8 @@ export interface ILeadViewEvent extends Document {
   forRent: boolean
   /** Human-readable label ("123 Main St, City") for notes. */
   label?: string
+  /** Repliers AI overall quality of the (active) listing, when the client sent it. */
+  condition?: string
   /** YYYY-MM-DD in America/New_York — the site's market timezone. */
   day: string
   viewedAt: Date
@@ -38,6 +40,7 @@ const LeadViewEventSchema = new Schema<ILeadViewEvent>(
     zip: { type: String },
     forRent: { type: Boolean, default: false },
     label: { type: String },
+    condition: { type: String },
     day: { type: String, required: true },
     viewedAt: { type: Date, required: true, default: Date.now },
   },

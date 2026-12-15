@@ -20,6 +20,7 @@ export async function recordViewEvent(input: {
   zip?: string
   forRent?: boolean
   label?: string
+  condition?: string
   viewedAt?: Date
 }): Promise<void> {
   const viewedAt = input.viewedAt ?? new Date()
@@ -30,6 +31,7 @@ export async function recordViewEvent(input: {
     ...(input.zip ? { zip: input.zip } : {}),
     forRent: input.forRent === true,
     ...(input.label ? { label: input.label } : {}),
+    ...(input.condition ? { condition: input.condition } : {}),
     day: dayKeyET(viewedAt),
     viewedAt,
   })
@@ -87,4 +89,26 @@ export async function hasViewsInZipBefore(input: {
     viewedAt: { $lt: input.before },
   })
   return existing != null
+}
+
+/** Distinct listings with one of these conditions a lead viewed since `since`, newest first. */
+export async function listingsViewedWithConditionSince(input: {
+  userId: string
+  conditions: readonly string[]
+  since: Date
+}): Promise<Array<{ mlsNumber: string; label?: string }>> {
+  const rows = await LeadViewEventModel.aggregate<{ _id: string; label?: string; last: Date }>([
+    {
+      $match: {
+        userId: new mongoose.Types.ObjectId(input.userId),
+        condition: { $in: [...input.conditions] },
+        forRent: { $ne: true },
+        viewedAt: { $gte: input.since },
+      },
+    },
+    { $group: { _id: '$mlsNumber', label: { $last: '$label' }, last: { $max: '$viewedAt' } } },
+    { $sort: { last: -1 } },
+    { $limit: 20 },
+  ])
+  return rows.map((r) => ({ mlsNumber: r._id, ...(r.label ? { label: r.label } : {}) }))
 }
