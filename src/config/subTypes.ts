@@ -197,6 +197,53 @@ export const allSubTypes: SubTypeConfig[] = [
     filterType: 'condo',
     params: { 'raw.PetsAllowedYN': 'true' },
   },
+  // Repliers AI photo quality scores (1 to 6 per room, labels poor to excellent).
+  {
+    slug: 'move-in-ready-homes',
+    label: 'Move-In Ready Homes',
+    filterType: 'residential',
+    params: { overallQuality: ['excellent', 'above average'] },
+  },
+  {
+    slug: 'updated-kitchens',
+    label: 'Homes with Updated Kitchens',
+    filterType: 'residential',
+    params: { kitchenQuality: 'excellent' },
+  },
+  {
+    slug: 'fixer-upper-homes',
+    label: 'Fixer-Upper Homes',
+    filterType: 'residential',
+    params: { overallQuality: ['poor', 'below average'] },
+  },
   { slug: 'rentals', label: 'Rentals', filterType: 'rental' },
   { slug: 'land', label: 'Lots & Land', filterType: 'land' },
 ]
+
+/**
+ * Share of a city's active sale listings that must have Repliers photo scores
+ * before a niche filtered on them is counted (linked, in the sitemap).
+ * Mirrors PHOTO_SCORE_MIN_COVERAGE in the frontend page-generation config.
+ */
+export const PHOTO_SCORE_MIN_COVERAGE = 0.6
+
+const PHOTO_SCORE_PARAMS = [
+  'overallQuality',
+  'kitchenQuality',
+  'bathroomQuality',
+  'bedroomQuality',
+  'livingRoomQuality',
+  'diningRoomQuality',
+  'frontOfStructureQuality',
+  'backOfStructureQuality',
+  'minQuality',
+  'maxQuality',
+]
+
+/**
+ * True when a niche filters on Repliers photo quality scores. Repliers only
+ * scores some MLS boards (Miami MLS yes, Beaches MLS no, Dec 2026).
+ */
+export function usesPhotoScores(subType: SubTypeConfig): boolean {
+  return Object.keys(subType.params ?? {}).some((key) => PHOTO_SCORE_PARAMS.includes(key))
+}

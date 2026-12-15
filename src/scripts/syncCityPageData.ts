@@ -22,7 +22,12 @@ import config from '../config.js'
 import RepliersListings from '../services/repliers/listings.js'
 import { MlsCityModel } from '../models/City.js'
 import { activeCities, activeCounties, slugify } from '../config/activeMarkets.js'
-import { buildSubTypeFilters, type SubTypeConfig } from '../config/subTypes.js'
+import {
+  buildSubTypeFilters,
+  PHOTO_SCORE_MIN_COVERAGE,
+  type SubTypeConfig,
+  usesPhotoScores,
+} from '../config/subTypes.js'
 import { getNiches } from '../services/niches.js'
 import { RplStandardStatus, RplStatus, RplType } from '../types/repliers.js'
 import { repliersHeaders } from '../lib/repliersContext.js'
@@ -157,7 +162,34 @@ async function syncCity(
   const subTypeCounts: Record<string, number> = {}
   const subTypeErrors: string[] = []
 
+  // Niches filtered on Repliers photo scores only count where most of the
+  // city's listings are scored (Beaches MLS has none), so they stay unlinked
+  // and out of the sitemap elsewhere.
+  let photoScoresCovered = true
+  if (niches.some(usesPhotoScores) && totalCount > 0) {
+    try {
+      const scored = (await repliersClient.search(
+        {
+          city: [entry.name],
+          type: [RplType.Sale],
+          standardStatus: activeCs,
+          boardId: boardIds,
+          listings: false,
+          resultsPerPage: 1,
+          minQuality: 1,
+        } as unknown as Parameters<typeof repliersClient.search>[0],
+        false,
+      )) as unknown as { count?: number }
+      photoScoresCovered = (scored.count ?? 0) / totalCount >= PHOTO_SCORE_MIN_COVERAGE
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      subTypeErrors.push(`  photo score coverage: ${msg}`)
+      photoScoresCovered = false
+    }
+  }
+
   for (const subType of niches) {
+    if (!photoScoresCovered && usesPhotoScores(subType)) continue
     try {
       const filters = buildSubTypeFilters(subType)
       // buildSubTypeFilters supplies type (sale/lease) + style — spread last.
