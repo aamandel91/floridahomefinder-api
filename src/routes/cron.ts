@@ -269,6 +269,8 @@ router.post('/listings-sync', requireCronSecret, async (req: Request, res: Respo
           listings: false,
           resultsPerPage: 1,
         } as unknown as Parameters<typeof repliersListings.search>[0])
+        // Same pacing as the page walk: back-to-back probes hit 429.
+        await new Promise((r) => setTimeout(r, 300))
         return probe.count ?? 0
       })
     } catch (err: unknown) {
