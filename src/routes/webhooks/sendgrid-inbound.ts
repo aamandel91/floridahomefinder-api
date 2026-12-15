@@ -3,10 +3,11 @@ import config from '../../config.js'
 import SendGridService, { decodeAssignment } from '../../services/sendgrid.js'
 import { sendgridService, repliersClientsService, logger } from '../../services/instances.js'
 import { findAssignedAgentByEmail } from '../../services/suresend.js'
+import { inboundForm } from '../../lib/inboundForm.js'
 
 const router = Router()
 
-router.post('/', async (req, res, next) => {
+router.post('/', inboundForm, async (req, res, next) => {
   try {
     const expectedSecret = config.sendgrid.inbound_signing_secret
     if (expectedSecret) {
