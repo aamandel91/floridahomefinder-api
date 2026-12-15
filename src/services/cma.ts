@@ -368,7 +368,7 @@ function firstPhotoUrl(images: unknown): string | undefined {
 // ─── Repliers sold listings query ─────────────────────────────────────────────
 
 // Board IDs from env defaults
-const BOARD_IDS: number[] = (() => {
+export const CMA_BOARD_IDS: number[] = (() => {
   const raw = process.env['APP_DEFAULTS_BOARDIDS'] ?? '175,177'
   return raw.split(',').map(Number).filter(Boolean)
 })()
@@ -391,7 +391,7 @@ async function fetchComparables(
   const soldMinDate = minDate.toISOString().split('T')[0] as `${number}-${number}-${number}`
 
   const params: Record<string, unknown> = {
-    boardId: BOARD_IDS,
+    boardId: CMA_BOARD_IDS,
     type: 'sale',
     status: [RplStatus.U],
     lastStatus: [RplLastStatus.Sld],
