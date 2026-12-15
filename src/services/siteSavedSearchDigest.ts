@@ -9,6 +9,7 @@
 import type { Logger } from 'pino'
 import type { AppConfig } from '../config.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
+import { tenant as countryclubTenant } from '../config/tenants/countryclub.js'
 import {
   SavedSearchModel,
   type IPolygonZone,
@@ -27,7 +28,7 @@ import {
   filtersToListingsSearchParams,
 } from './crmSavedSearchBatch.js'
 import { savedSearchCriteriaKey } from './savedSearchCriteria.js'
-import { openPixelTag, trackedListingUrl } from './emailEngagement.js'
+import { openPixelTag, redirectClickUrl, trackedListingUrl } from './emailEngagement.js'
 import { trackLeadActivitySafe } from './leadActivity.js'
 import {
   buildSavedSearchUpdateActivity,
@@ -840,6 +841,7 @@ export class SiteSavedSearchDigestService {
       remainingCount: pending.length,
       picked: doc.autoManaged === true,
       first: !doc.lastDigestAt,
+      site: doc.site,
     })
     if (!doc.autoManaged) {
       void sendSmsAlert({
@@ -918,6 +920,7 @@ export class SiteSavedSearchDigestService {
           remainingCount: 0,
           copyFrom: displayFirstName(user?.name),
           copyRole: r.role,
+          site: doc.site,
         })
       } catch (err) {
         this.logger.warn({ err, data: { searchId: String(doc._id), role: r.role } }, '[SiteDigest] alert copy failed')
@@ -1083,11 +1086,21 @@ export class SiteSavedSearchDigestService {
     picked?: boolean
     /** First email of a new search: today's matches, not "new" listings. */
     first?: boolean
+    /** 'countryclub': a Country Club lead's search, sent as FloridaCountryClubHomes. */
+    site?: 'countryclub'
   }): Promise<void> {
     const baseUrl = backendTenant.brand.siteUrl.replace(/\/$/, '')
+    // Country Club leads (Andy 2026-12-14): their emails, listing links and
+    // buttons are FloridaCountryClubHomes. Stop links and the open pixel stay
+    // on this backend's site, which handles them.
+    const cc = opts.site === 'countryclub'
+    const brand = cc
+      ? { siteUrl: countryclubTenant.brand.siteUrl.replace(/\/$/, ''), domainDisplay: countryclubTenant.brand.domainDisplay }
+      : { siteUrl: baseUrl, domainDisplay: backendTenant.brand.domainDisplay }
     const copy = opts.copyFrom !== undefined
-    // A copy must not carry the lead's sign-in links.
-    const editUrl = copy
+    // A copy must not carry the lead's sign-in links; nor may a Country Club
+    // email (the search lives on this site, not theirs).
+    const editUrl = copy || cc
       ? ''
       : (
           await this.magicLink.generate({
@@ -1097,8 +1110,8 @@ export class SiteSavedSearchDigestService {
             ttlDays: MAGIC_TTL_DAYS,
           })
         ).url
-    const viewUrl = copy
-      ? `${baseUrl}/search`
+    const viewUrl = copy || cc
+      ? `${brand.siteUrl}/search`
       : (
           await this.magicLink.generate({
             userId: opts.userId,
@@ -1125,10 +1138,14 @@ export class SiteSavedSearchDigestService {
         ]
           .filter(Boolean)
           .join(' · ')
-        const href = trackedListingUrl(`${baseUrl}${l.urlPath}`, {
-          ...engagement,
-          mlsNumber: l.mlsNumber,
-        })
+        // FloridaCountryClubHomes can't read the click token, so its links
+        // go through this backend, which records the click and redirects.
+        const href = cc
+          ? redirectClickUrl(baseUrl, { ...engagement, mlsNumber: l.mlsNumber }, `${brand.siteUrl}${l.urlPath}?utm_medium=email`)
+          : trackedListingUrl(`${baseUrl}${l.urlPath}`, {
+              ...engagement,
+              mlsNumber: l.mlsNumber,
+            })
         return homeCard({
           url: href,
           imageUrl: l.imageUrl,
@@ -1158,22 +1175,23 @@ export class SiteSavedSearchDigestService {
           : `<strong>${n}</strong> new listing${n === 1 ? '' : 's'} match your saved search.`
     const body = [
       paragraph(intro),
-      `<p style="font-family:${SANS};margin:0 0 22px;font-size:14px;line-height:1.55;color:#555555;border-left:2px solid ${GOLD};padding:2px 0 2px 12px;">${copy ? `${esc(opts.copyFrom)}’s search` : 'Your search'}: ${esc(opts.criteria)}${copy ? '' : `<br /><a href="${esc(editUrl)}" style="color:${GOLD_TEXT};">Change my criteria</a>`}</p>`,
+      `<p style="font-family:${SANS};margin:0 0 22px;font-size:14px;line-height:1.55;color:#555555;border-left:2px solid ${GOLD};padding:2px 0 2px 12px;">${copy ? `${esc(opts.copyFrom)}’s search` : 'Your search'}: ${esc(opts.criteria)}${copy ? '' : cc ? '<br />To change it, contact your agent below.' : `<br /><a href="${esc(editUrl)}" style="color:${GOLD_TEXT};">Change my criteria</a>`}</p>`,
       cards,
       opts.remainingCount > 0
         ? paragraph(`We’ll send up to ${CRM_BATCH_SIZE} more tomorrow (${opts.remainingCount.toLocaleString()} still queued).`, true)
         : '',
-      button(copy ? 'Search homes' : 'See all my updates', viewUrl),
+      button(copy || cc ? 'Search homes' : 'See all my updates', viewUrl),
     ].join('')
     const agent = await agentForRecipient(opts.email)
     const html = brandEmail({
       headline,
       agent,
+      brand,
       unsubscribeAll: unsubscribeAllUrl(opts.email),
       body: body + openPixelTag(baseUrl, engagement),
       why: copy
-        ? `You get these copies because ${opts.copyFrom} added you to their home search on ${backendTenant.brand.domainDisplay}.`
-        : `You get this because you saved this search on ${backendTenant.brand.domainDisplay}.`,
+        ? `You get these copies because ${opts.copyFrom} added you to their home search on ${brand.domainDisplay}.`
+        : `You get this because you saved this search on ${brand.domainDisplay}.`,
       stop: { url: stopUrl, label: copy ? 'Stop these copies' : 'Stop this alert' },
     })
 
@@ -1186,8 +1204,8 @@ export class SiteSavedSearchDigestService {
       opts.remainingCount > 0
         ? `${opts.remainingCount} more will be emailed tomorrow.`
         : '',
-      `${copy ? 'Search homes' : 'View'}: ${viewUrl}`,
-      copy ? '' : `Change my criteria: ${editUrl}`,
+      `${copy || cc ? 'Search homes' : 'View'}: ${viewUrl}`,
+      copy ? '' : cc ? 'To change your search, contact your agent.' : `Change my criteria: ${editUrl}`,
       `${copy ? 'Stop these copies' : 'Stop this alert'}: ${stopUrl}`,
     ]
       .filter(Boolean)
@@ -1196,6 +1214,10 @@ export class SiteSavedSearchDigestService {
     const result = await this.sendgrid.send({
       to: { email: opts.email },
       fromName: agent.name,
+      ...(cc && this.config.sendgrid.countryclub_from_email
+        ? { fromEmail: this.config.sendgrid.countryclub_from_email }
+        : {}),
+      ...(cc ? { signInLinks: false } : {}),
       marketing: true,
       subject,
       html,

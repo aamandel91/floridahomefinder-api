@@ -747,6 +747,16 @@ export async function findAssignedAgentByEmail(
   return { email: user.email, ...(name ? { name } : {}), ...(user.phone ? { phone: user.phone } : {}) }
 }
 
+/** Source and custom fields of the person with this exact email (null = no match / not configured). */
+export async function findPersonOriginByEmail(
+  email: string,
+): Promise<{ source?: string; customFields?: Record<string, unknown> } | null> {
+  const normalized = email.trim().toLowerCase()
+  if (!normalized || !config.suresend.apiToken) return null
+  const hit = (await searchByEmail(normalized))[0]
+  return hit ? { source: hit.source, customFields: hit.customFields } : null
+}
+
 /** The person's SureSend stage by exact email, or undefined (no match / not configured). */
 export async function findPersonStageByEmail(email: string): Promise<string | undefined> {
   const normalized = email.trim().toLowerCase()

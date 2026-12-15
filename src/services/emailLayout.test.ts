@@ -25,3 +25,14 @@ test('no agent: team name and phone, no unsubscribe-all link unless asked', () =
   assert.match(html, /\(954\) 280-5673/)
   assert.doesNotMatch(html, /Unsubscribe from all/)
 })
+
+test('a Country Club brand links the footer to that site and keeps the team logo', () => {
+  const html = brandEmail({
+    headline: 'Hi',
+    body: '',
+    brand: { siteUrl: 'https://floridacountryclubhomes.com', domainDisplay: 'FloridaCountryClubHomes.com' },
+  })
+  assert.match(html, /href="https:\/\/floridacountryclubhomes\.com"[^>]*>FloridaCountryClubHomes\.com</)
+  assert.match(html, /<a href="https:\/\/floridacountryclubhomes\.com"><img src="[^"]*\/brand\/mandel-team-logo/)
+  assert.doesNotMatch(html, /floridacountryclubhomes\.com\/brand\//)
+})

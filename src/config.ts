@@ -225,6 +225,8 @@ export interface AppConfig {
     enabled: boolean
     api_key: string
     notifications_from_email: string
+    /** From address for FloridaCountryClubHomes-branded alerts; '' = use notifications_from_email. */
+    countryclub_from_email: string
     inbound_reply_domain: string
     fallback_agent_email: string
     inbound_signing_secret: string
@@ -633,6 +635,7 @@ const config: AppConfig = {
     notifications_from_email:
       process.env['SENDGRID_FROM_EMAIL'] ||
       backendTenant.contact.notificationsEmail,
+    countryclub_from_email: process.env['SENDGRID_COUNTRYCLUB_FROM_EMAIL'] || '',
     inbound_reply_domain:
       process.env['SENDGRID_INBOUND_REPLY_DOMAIN'] ||
       backendTenant.contact.inboundReplyDomain,
