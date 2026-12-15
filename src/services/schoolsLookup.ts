@@ -1,5 +1,6 @@
 import config from '../config.js'
 import _debug from 'debug'
+import { repliersHeaders } from '../lib/repliersContext.js'
 
 const debug = _debug('repliers:services:schoolsLookup')
 
@@ -146,7 +147,7 @@ export default class SchoolsLookupService {
     const url = `${config.repliers.base_url}/locations?${params}`
     const res = await fetch(url, {
       headers: {
-        'REPLIERS-API-KEY': config.repliers.api_key,
+        ...repliersHeaders(),
         'Content-Type': 'application/json',
       },
     })

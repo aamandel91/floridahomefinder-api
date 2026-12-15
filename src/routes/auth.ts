@@ -14,8 +14,10 @@ import { oauthUrlSchema } from '../validate/oauth.js'
 import { UserRole } from '../constants.js'
 import config from '../config.js'
 import { verifyGoogleIdToken } from '../services/oauth/googleIdToken.js'
+import { cleanPersonName } from '../services/personName.js'
 import { requireAuth, requireAdminApi, jwtKeys } from '../middleware/auth.js'
 import { loginRateLimit, registerRateLimit, magicLinkRateLimit } from '../middleware/rateLimit.js'
+import { blockSpamCountries } from '../middleware/spamGuard.js'
 import { toSiteUserRecord } from '../services/repliersClients.js'
 import { AdminUserModel } from '../models/AdminUser.js'
 import { OrganizationModel } from '../models/Organization.js'
@@ -29,16 +31,27 @@ import {
   favoritesService,
   sendgridService,
   logger,
+  listingsService,
+  siteSavedSearchDigestService,
 } from '../services/instances.js'
+import { fetchListing, listingAlertFilters } from '../services/listingAlertSignup.js'
 import { recordReturnVisit } from '../services/returnVisit.js'
+import { phoneMatchesPassword } from '../services/phoneLogin.js'
+import { isValidUsOrCanadaPhone } from '../services/usCanadaPhone.js'
+import { isSafeSitePath } from '../services/magicLink.js'
 import {
   evaluateFavoriteRules,
   evaluateViewRules,
   touchSiteUserActivity,
 } from '../services/leadTags.js'
 import { recordListingView } from '../services/repeatView.js'
+import { isValidVisitorId } from '../services/alsoViewed.js'
+import { linkVisitorToUser, refreshAutoSearch } from '../services/autoSearch.js'
 import { buildFavoriteActivity } from '../services/favoriteActivity.js'
+import { sanitizeNote } from '../services/coBuyers.js'
 import { trackLeadActivitySafe } from '../services/leadActivity.js'
+import { markLeadActivity } from '../services/suresendLeadFields.js'
+import { noteEmail } from '../services/emailLayout.js'
 
 const scryptAsync = promisify(crypto.scrypt)
 const router = Router()
@@ -115,8 +128,17 @@ async function registerSiteUser(req: Request, res: Response, next: NextFunction)
       name?: string
       phone?: string
     }
-    if (!email || !password) {
-      return res.status(400).json({ message: 'Email and password are required' })
+    // Sierra-style sign-up (Andy 2026-12-14): email, name and phone, no
+    // password. A password is still accepted when a caller sends one.
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ message: 'Enter a valid email address' })
+    }
+    if (password !== undefined && password !== '' && password.length < 6) {
+      return res.status(400).json({ message: 'Password must be at least 6 characters' })
+    }
+    // Andy 2026-12-14: a sign-up phone must be a valid US or Canadian number.
+    if (phone && !isValidUsOrCanadaPhone(phone)) {
+      return res.status(400).json({ message: 'Enter a valid US or Canadian phone number' })
     }
 
     const existing = await SiteUserModel.findOne({ email: email.toLowerCase() })
@@ -124,16 +146,11 @@ async function registerSiteUser(req: Request, res: Response, next: NextFunction)
       return res.status(409).json({ message: 'Email already registered' })
     }
 
-    const salt = crypto.randomBytes(16).toString('hex')
-    const derived = (await scryptAsync(password, salt, 64)) as Buffer
-    const passwordHash = `${salt}:${derived.toString('hex')}`
-
     const user = await SiteUserModel.create({
       email: email.toLowerCase(),
       name: name || undefined,
       phone: phone || undefined,
-      passwordHash,
-      passwordChangedAt: new Date(),
+      ...(password ? { passwordHash: await hashSitePassword(password), passwordChangedAt: new Date() } : {}),
     })
 
     try {
@@ -272,8 +289,10 @@ router.post('/check-email', loginRateLimit, async (req, res, next) => {
     if (!email || !email.includes('@')) {
       return res.status(400).json({ message: 'Enter a valid email address' })
     }
-    const user = await SiteUserModel.findOne({ email }).select('_id').lean()
-    res.json({ exists: Boolean(user) })
+    const user = await SiteUserModel.findOne({ email }).select('_id passwordHash').lean()
+    // hasPassword: a returning account made without one (Google or the
+    // no-password sign-up) gets an emailed link instead of a password box.
+    res.json({ exists: Boolean(user), hasPassword: Boolean(user?.passwordHash) })
   } catch (err) {
     next(err)
   }
@@ -339,9 +358,10 @@ async function googleSignIn(req: Request, res: Response, next: NextFunction) {
       })
     }
 
-    const name =
+    const name = cleanPersonName(
       identity.name?.trim() ||
-      [identity.givenName, identity.familyName].filter(Boolean).join(' ').trim()
+        [identity.givenName, identity.familyName].filter(Boolean).join(' ').trim(),
+    )
 
     const { user, created } = await findOrCreateSocialUser('google', identity.email, name)
     // SureSend return visit — only for existing accounts (new social signups
@@ -377,8 +397,8 @@ async function facebookSignIn(req: Request, res: Response, next: NextFunction) {
 }
 router.post('/social/facebook', loginRateLimit, (req, res, next) => void facebookSignIn(req, res, next))
 
-router.post('/register', registerRateLimit, registerSiteUser)
-router.post('/site-signup', registerRateLimit, registerSiteUser)
+router.post('/register', blockSpamCountries(), registerRateLimit, registerSiteUser)
+router.post('/site-signup', blockSpamCountries(), registerRateLimit, registerSiteUser)
 
 router.post('/site-login', loginRateLimit, async (req, res, next) => {
   try {
@@ -388,13 +408,17 @@ router.post('/site-login', loginRateLimit, async (req, res, next) => {
     }
 
     const user = await SiteUserModel.findOne({ email: email.toLowerCase() })
-    if (!user?.passwordHash) {
+    if (!user) {
       return res.status(401).json({ message: 'Invalid credentials' })
     }
 
-    const passwordValid = await verifySitePassword(password, user.passwordHash)
+    // Like Sierra (Andy 2026-12-14): the phone number on the account works as
+    // the password, so sign-ups made without a password can sign back in.
+    const passwordValid =
+      (user.passwordHash ? await verifySitePassword(password, user.passwordHash) : false) ||
+      phoneMatchesPassword(user.phone, password)
 
-    if (passwordValid && user.passwordHash.startsWith('$2')) {
+    if (passwordValid && user.passwordHash?.startsWith('$2')) {
       // Legacy bcrypt hash from the old frontend auth system — verify and migrate to scrypt
       const newSalt = crypto.randomBytes(16).toString('hex')
       const derived = (await scryptAsync(password, newSalt, 64)) as Buffer
@@ -414,6 +438,50 @@ router.post('/site-login', loginRateLimit, async (req, res, next) => {
       token: signSiteUserToken(user),
       user: publicSiteUser(user),
     })
+  } catch (err) {
+    next(err)
+  }
+})
+
+/**
+ * Emailed one-click sign-in link (Sierra-style). Always answers the same way,
+ * so it never says whether an email has an account.
+ */
+router.post('/site-login-link', loginRateLimit, async (req, res, next) => {
+  try {
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : ''
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ message: 'Enter a valid email address' })
+    }
+    const user = await SiteUserModel.findOne({ email })
+    if (user) {
+      const siteName = backendTenant.brand.siteName
+      const { url } = await magicLinkService.generate({
+        userId: String(user._id),
+        purpose: 'login_link',
+        destinationPath: isSafeSitePath(req.body?.destinationPath) ? req.body.destinationPath : '/',
+        ttlDays: 1,
+      })
+      try {
+        await sendgridService.send({
+          to: { email: user.email, name: user.name },
+          fromName: siteName,
+          replyTo: backendTenant.contact.notificationsEmail,
+          signInLinks: false,
+          subject: `Your ${siteName} sign-in link`,
+          text: `Click to sign in to ${siteName}: ${url}\n\nThis link works for 24 hours. If you didn't ask for it, you can ignore this email.`,
+          html: noteEmail({
+            headline: `Sign in to ${siteName}`,
+            paragraphs: ['Tap the button to sign in. No password needed.'],
+            button: { label: 'Sign me in', url },
+            after: ["This link works for 24 hours. If you didn't ask for it, you can ignore this email."],
+          }),
+        })
+      } catch (err) {
+        logger.error({ err }, '[site-login-link] failed to send sign-in email')
+      }
+    }
+    res.json({ message: 'If an account exists for that email, we sent a sign-in link.' })
   } catch (err) {
     next(err)
   }
@@ -452,9 +520,15 @@ router.post('/site-forgot-password', loginRateLimit, async (req, res, next) => {
           to: { email: user.email, name: user.name },
           fromName: siteName,
           replyTo: backendTenant.contact.notificationsEmail,
+          signInLinks: false,
           subject: `Reset your ${siteName} password`,
           text: `We received a request to reset the password for your ${siteName} account.\n\nReset your password: ${resetUrl}\n\nThis link expires in 1 hour. If you didn't ask for this, you can ignore this email.`,
-          html: `<p>We received a request to reset the password for your ${siteName} account.</p><p><a href="${resetUrl}">Reset your password</a></p><p>This link expires in 1 hour. If you didn't ask for this, you can ignore this email.</p>`,
+          html: noteEmail({
+            headline: 'Reset your password',
+            paragraphs: [`We received a request to reset the password for your ${siteName} account.`],
+            button: { label: 'Reset my password', url: resetUrl },
+            after: ["This link expires in 1 hour. If you didn't ask for this, you can ignore this email."],
+          }),
         })
       } catch (err) {
         logger.error({ err }, '[site-forgot-password] failed to send reset email')
@@ -526,6 +600,33 @@ router.get('/site-user/me', requireAuth, async (req, res, next) => {
   }
 })
 
+/**
+ * POST /auth/site-user/browse-link  { visitorId }
+ * Ties this browser's anonymous browsing (before and after sign-up) to the
+ * signed-in lead, then refreshes their auto-search in the background.
+ */
+router.post('/site-user/browse-link', requireAuth, async (req, res, next) => {
+  try {
+    if (req.user?.role !== 'site_user') {
+      return res.status(403).json({ message: 'Not a site user' })
+    }
+    const visitorId = (req.body as { visitorId?: unknown } | undefined)?.visitorId
+    if (!isValidVisitorId(visitorId)) {
+      return res.status(400).json({ message: 'Invalid visitor id' })
+    }
+    const userId = String(req.user.userId)
+    const linked = await linkVisitorToUser(userId, visitorId)
+    if (linked) {
+      void refreshAutoSearch(userId).catch((err) =>
+        logger.warn({ err }, '[auto-search] refresh after link failed'),
+      )
+    }
+    res.json({ ok: true, linked })
+  } catch (err) {
+    next(err)
+  }
+})
+
 router.patch('/site-user/me', requireAuth, async (req, res, next) => {
   try {
     if (req.user?.role !== 'site_user') {
@@ -544,8 +645,8 @@ router.patch('/site-user/me', requireAuth, async (req, res, next) => {
     if (email !== undefined) updates['email'] = email.toLowerCase()
     if (phone !== undefined) {
       // Item 29: a phone step may complete the account, never blank it out.
-      if (typeof phone !== 'string' || !phone.trim()) {
-        return res.status(400).json({ message: 'A valid phone number is required' })
+      if (typeof phone !== 'string' || !isValidUsOrCanadaPhone(phone)) {
+        return res.status(400).json({ message: 'Enter a valid US or Canadian phone number' })
       }
       updates['phone'] = phone.trim()
     }
@@ -721,6 +822,72 @@ router.post('/site-favorites', requireAuth, async (req, res, next) => {
   }
 })
 
+// A private note on a saved home ("loved the yard, roof is old"). Linked
+// co-buyers see it next to the home.
+router.patch('/site-favorites/:mlsNumber', requireAuth, async (req, res, next) => {
+  try {
+    if (req.user?.role !== 'site_user') {
+      return res.status(403).json({ message: 'Not a site user' })
+    }
+    const note = sanitizeNote((req.body as { note?: unknown })?.note)
+    if (note === null) {
+      return res.status(400).json({ message: 'note must be a string' })
+    }
+    const user = await SiteUserModel.findById(req.user.userId)
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' })
+    }
+    const favorites = [...(user.favorites || [])] as Array<Record<string, unknown>>
+    const index = favorites.findIndex((f) => f['mlsNumber'] === req.params.mlsNumber)
+    if (index === -1) {
+      return res.status(404).json({ message: 'Save this home first, then add a note' })
+    }
+    const updated = { ...favorites[index] }
+    if (note) updated['note'] = note
+    else delete updated['note']
+    favorites[index] = updated
+    user.favorites = favorites
+    user.markModified('favorites')
+    await user.save()
+    res.json({ favorites })
+  } catch (err) {
+    next(err)
+  }
+})
+
+/**
+ * POST /site-user/listing-alert  { mlsNumber }
+ * The sign-up popup's listing-alert offer: an instant new-listing search for
+ * homes like this one (same city and type, price within 20%). Idempotent:
+ * the same criteria returns the existing search. Needs a complete account.
+ */
+router.post('/site-user/listing-alert', requireAuth, async (req, res, next) => {
+  try {
+    if (req.user?.role !== 'site_user') {
+      return res.status(403).json({ message: 'Not a site user' })
+    }
+    const mlsNumber = String((req.body as { mlsNumber?: unknown })?.mlsNumber || '').trim()
+    if (!mlsNumber) return res.status(400).json({ message: 'mlsNumber is required' })
+    const user = await SiteUserModel.findById(req.user.userId).select('email phone').lean()
+    if (!user?.phone) {
+      return res.status(403).json({ message: 'A phone number is required', code: 'PHONE_REQUIRED' })
+    }
+    const listing = await fetchListing((q) => listingsService.search(q), mlsNumber)
+    const built = listing ? listingAlertFilters(listing) : null
+    if (!built) return res.status(404).json({ message: 'Listing not found' })
+    const search = await siteSavedSearchDigestService.create({
+      email: user.email,
+      userId: String(user._id),
+      name: built.name,
+      filters: built.filters,
+      alertFrequency: 'instant',
+    })
+    res.json({ search })
+  } catch (err) {
+    next(err)
+  }
+})
+
 router.delete('/site-favorites/:mlsNumber', requireAuth, async (req, res, next) => {
   try {
     if (req.user?.role !== 'site_user') {
@@ -796,6 +963,7 @@ router.post('/site-search-history', requireAuth, async (req, res, next) => {
       if (next.length > 50) next.length = 50
       user.searchHistory = next
       await user.save()
+      void markLeadActivity(user.email, { type: 'Viewed a home' })
 
       const zip = typeof filters['zip'] === 'string' && filters['zip'].trim()
         ? filters['zip'].trim()
@@ -835,11 +1003,21 @@ router.post('/site-search-history', requireAuth, async (req, res, next) => {
       return res.json({ search_history: next })
     }
 
-    history.unshift({ filters, label, timestamp })
-    if (history.length > 50) history.length = 50
-    user.searchHistory = history
+    // Searches (type 'search', sent by the search page): one entry per URL,
+    // most recent first, so map pans and re-runs don't flood history.
+    const isSearch = filters['type'] === 'search' && typeof filters['url'] === 'string'
+    const kept = isSearch
+      ? history.filter((entry) => {
+          const f = (entry['filters'] || {}) as Record<string, unknown>
+          return !(f['type'] === 'search' && f['url'] === filters['url'])
+        })
+      : history
+    kept.unshift({ filters, label, timestamp })
+    if (kept.length > 50) kept.length = 50
+    user.searchHistory = kept
     await user.save()
-    res.json({ search_history: history })
+    if (isSearch) void markLeadActivity(user.email, { type: 'Searched homes' })
+    res.json({ search_history: kept })
   } catch (err) {
     next(err)
   }
@@ -913,11 +1091,11 @@ router.post('/admin-login', loginRateLimit, async (req, res, next) => {
 
 router.post('/magic-link/redeem', magicLinkRateLimit, async (req, res, next) => {
   try {
-    const { token } = req.body as { token?: string }
+    const { token, next: nextPath } = req.body as { token?: string; next?: string }
     if (!token) {
       return res.status(400).json({ message: 'token is required' })
     }
-    const result = await magicLinkService.redeem(token)
+    const result = await magicLinkService.redeem(token, nextPath)
     if (!result) {
       return res.status(410).json({ error: 'invalid-or-expired-token' })
     }

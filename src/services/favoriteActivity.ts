@@ -19,7 +19,7 @@ export function buildFavoriteActivity(input: {
 }): LeadActivity {
   return {
     email: input.email,
-    eventType: 'saved_property',
+    eventType: 'property_save',
     ruusterEvent: 'lead.favorite',
     tags: ['Website Saved Property'],
     property: {

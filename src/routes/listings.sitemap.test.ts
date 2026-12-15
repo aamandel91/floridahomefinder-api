@@ -12,6 +12,7 @@ import listingsRouter from './listings.js'
 import { repliersListings } from '../services/instances.js'
 import { resetListingSitemapPlanCache } from '../services/listingSitemap.js'
 import { getElasticsearchClient } from '../providers/elasticsearch.js'
+import { tenant } from '../config/tenant.config.js'
 import { CURRENT_INQUIRY_MAX_RESULTS, SOLD_INQUIRY_MAX_RESULTS } from '../services/scrubber/soldGate.js'
 
 const BOARD = 901
@@ -148,6 +149,9 @@ repliersListings.search = (async (params: SearchParams) => {
 }) as typeof repliersListings.search
 
 let server: Server
+// The walk now reads one page at a time; with no Mongo here, the club tenant's
+// scope lookup would wait 10 s on every page, so walk as the all-listings site.
+const originalListingFilter = tenant.siteScope.listingFilter
 
 async function get(path: string): Promise<{ status: number; body: any }> {
   const address = server.address()
@@ -159,6 +163,7 @@ async function get(path: string): Promise<{ status: number; body: any }> {
 
 describe('listings sitemap and search regression', () => {
   before(async () => {
+    tenant.siteScope.listingFilter = 'all'
     resetListingSitemapPlanCache()
     const app = express()
     app.use('/listings', listingsRouter)
@@ -171,6 +176,7 @@ describe('listings sitemap and search regression', () => {
 
   after(async () => {
     repliersListings.search = originalSearch
+    tenant.siteScope.listingFilter = originalListingFilter
     resetListingSitemapPlanCache()
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()))
@@ -207,6 +213,14 @@ describe('listings sitemap and search regression', () => {
     resetListingSitemapPlanCache()
     // Pages are slices of one stable-sorted, globally deduped inventory:
     // fetch all three first, then assert across the whole sitemap.
+    // The first read only starts the background walk (503 + Retry-After);
+    // poll until the walk has finished.
+    const first = await get(`/listings/sitemap?page=1&limit=500&boardId=${BOARD}`)
+    assert.equal(first.status, 503)
+    for (let i = 0; i < 100; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      if ((await get(`/listings/sitemap?page=1&limit=500&boardId=${BOARD}`)).status === 200) break
+    }
     const bodies: any[] = []
     for (const page of [1, 2, 3]) {
       const res = await get(`/listings/sitemap?page=${page}&limit=500&boardId=${BOARD}`)

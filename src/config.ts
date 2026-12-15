@@ -118,6 +118,8 @@ export interface AppConfig {
   }
   repliers: {
     api_key: string
+    /** Key for crons, scripts and page builds (Repliers wants them apart from visitor traffic). */
+    jobs_api_key: string
     api_key_extra: string
     historical_data_key: string
     base_url: string
@@ -213,7 +215,6 @@ export interface AppConfig {
   xff: {
     ssr_token: string
     ssg_token: string
-    ssr_ipaddr_offset: number
   }
   smtp: {
     enabled: boolean
@@ -224,6 +225,8 @@ export interface AppConfig {
     enabled: boolean
     api_key: string
     notifications_from_email: string
+    /** From address for FloridaCountryClubHomes-branded alerts; '' = use notifications_from_email. */
+    countryclub_from_email: string
     inbound_reply_domain: string
     fallback_agent_email: string
     inbound_signing_secret: string
@@ -259,12 +262,30 @@ export interface AppConfig {
       /** Max expired tags removed per run. */
       limit: number
     }
+    searchInsights: {
+      /** When true, daily "What they're looking for" SureSend notes run in-process. */
+      enabled: boolean
+      schedule: string
+      timezone: string
+      /** Max buyers processed per run. */
+      limit: number
+    }
     homeValueUpdates: {
       /** When true, biweekly home-value emails run in-process. */
       enabled: boolean
       schedule: string
       timezone: string
       /** Max subscriptions processed per run. */
+      limit: number
+    }
+    leadFieldSync: {
+      /**
+       * When true (LEAD_FIELD_SYNC_LIVE=1), the "FHF | ..." SureSend field
+       * sync runs in-process and WRITES to live contacts. Off by default.
+       */
+      live: boolean
+      schedule: string
+      /** Max dirty leads per run. */
       limit: number
     }
   }
@@ -282,7 +303,7 @@ export interface AppConfig {
   suresend: {
     apiToken: string
     systemId: string
-    /** Pipeline stage for new website leads (SureSend `stage` field). */
+    /** Pipeline stage for new website leads (SureSend `stage` field). Must match a stage name in SureSend exactly; the CRM's first lead stage is "Lead" (there is no "New Lead", so that default left the stage empty). */
     defaultLeadStage: string
     /** Optional UUID; when unset, resolved from tenant fallbackAgentEmail via list users. */
     defaultAssignedUserId: string
@@ -295,6 +316,12 @@ export interface AppConfig {
     /** Ruuster API key + owner/admin email; Ruuster saved searches are skipped when unset. */
     ruusterApiKey: string
     ruusterEmail: string
+  }
+  /** Texts to agents (tour requests). Off until all three are set. */
+  twilio: {
+    accountSid: string
+    authToken: string
+    fromNumber: string
   }
 }
 const proximitySearchConfig = {
@@ -424,6 +451,7 @@ const config: AppConfig = {
   },
   repliers: {
     api_key: process.env['REPLIERS_API_KEY'] || '',
+    jobs_api_key: process.env['REPLIERS_JOBS_API_KEY'] || '',
     api_key_extra: process.env['REPLIERS_API_KEY_EXTRA'] || '',
     historical_data_key: process.env['REPLIERS_API_KEY_EXTRA'] || '',
     base_url: process.env['REPLIERS_BASE_URL'] || 'https://api.repliers.io',
@@ -566,10 +594,10 @@ const config: AppConfig = {
     scrubbing_force_display_public_yes:
       process.env['SETTINGS_SCRUBBING_FORCE_DISPLAY_PUBLIC_YES'] === 'true',
     defaults: {
-      boardId: (process.env['APP_DEFAULTS_BOARDIDS'] || '110')
+      boardId: (process.env['APP_DEFAULTS_BOARDIDS'] || '175,177')
         .split(',')
         .map((v) => parseInt(v)),
-      locations_boardId: parseInt(process.env['APP_LOCATIONS_BOARDID'] || '110')
+      locations_boardId: parseInt(process.env['APP_LOCATIONS_BOARDID'] || '175')
     },
     locations: {
       drop_coordinates:
@@ -579,7 +607,7 @@ const config: AppConfig = {
       allowed_areas: (process.env['SETTINGS_LOCATIONS_ALLOWED_AREAS'] || '')
         .split(',')
         .map((v) => v.toLowerCase()),
-      boardId: parseInt(process.env['APP_LOCATIONS_BOARDID'] || '110'),
+      boardId: parseInt(process.env['APP_LOCATIONS_BOARDID'] || '175'),
       active_count_limit: parseInt(
         process.env['SETTINGS_LOCATIONS_ACTIVE_COUNT_LIMIT'] || '5'
       )
@@ -601,7 +629,7 @@ const config: AppConfig = {
   xff: {
     ssr_token: process.env['XFF_SSR_TOKEN'] || '',
     ssg_token: process.env['XFF_SSG_TOKEN'] || '',
-    ssr_ipaddr_offset: parseInt(process.env['XFF_SSR_IPADDR_OFFSET'] || '2')
+
   },
   smtp: {
     enabled: process.env['SMTP_ENABLED'] === 'true',
@@ -614,6 +642,7 @@ const config: AppConfig = {
     notifications_from_email:
       process.env['SENDGRID_FROM_EMAIL'] ||
       backendTenant.contact.notificationsEmail,
+    countryclub_from_email: process.env['SENDGRID_COUNTRYCLUB_FROM_EMAIL'] || '',
     inbound_reply_domain:
       process.env['SENDGRID_INBOUND_REPLY_DOMAIN'] ||
       backendTenant.contact.inboundReplyDomain,
@@ -636,8 +665,8 @@ const config: AppConfig = {
       const rawLimit = Number(process.env['CRON_SAVED_SEARCH_DIGEST_LIMIT'] || 100)
       return {
         enabled,
-        // 8:00 AM Eastern by default
-        schedule: process.env['CRON_SAVED_SEARCH_DIGEST_SCHEDULE'] || '0 8 * * *',
+        // 6:30 AM Eastern by default (Andy 2026-12-14)
+        schedule: process.env['CRON_SAVED_SEARCH_DIGEST_SCHEDULE'] || '30 6 * * *',
         timezone:
           process.env['CRON_SAVED_SEARCH_DIGEST_TZ'] || 'America/New_York',
         limit: Math.min(100, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 100)),
@@ -657,6 +686,20 @@ const config: AppConfig = {
         limit: Math.min(1000, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 200)),
       }
     })(),
+    searchInsights: (() => {
+      const envEnabled = process.env['CRON_SEARCH_INSIGHTS_ENABLED']
+      const enabled =
+        envEnabled === 'true' ||
+        (envEnabled !== 'false' && process.env['NODE_ENV'] === 'production')
+      const rawLimit = Number(process.env['CRON_SEARCH_INSIGHTS_LIMIT'] || 300)
+      return {
+        enabled,
+        // 8:30 AM Eastern daily — covers buyers who viewed homes in the last 24h.
+        schedule: process.env['CRON_SEARCH_INSIGHTS_SCHEDULE'] || '30 8 * * *',
+        timezone: process.env['CRON_SEARCH_INSIGHTS_TZ'] || 'America/New_York',
+        limit: Math.min(1000, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 300)),
+      }
+    })(),
     homeValueUpdates: (() => {
       const envEnabled = process.env['CRON_HOME_VALUE_UPDATES_ENABLED']
       const enabled =
@@ -669,6 +712,14 @@ const config: AppConfig = {
         schedule: process.env['CRON_HOME_VALUE_UPDATES_SCHEDULE'] || '0 9 * * *',
         timezone: process.env['CRON_HOME_VALUE_UPDATES_TZ'] || 'America/New_York',
         limit: Math.min(100, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 50)),
+      }
+    })(),
+    leadFieldSync: (() => {
+      const rawLimit = Number(process.env['LEAD_FIELD_SYNC_LIMIT'] || 100)
+      return {
+        live: ['1', 'true'].includes(process.env['LEAD_FIELD_SYNC_LIVE'] || ''),
+        schedule: process.env['LEAD_FIELD_SYNC_SCHEDULE'] || '*/15 * * * *',
+        limit: Math.min(500, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 100)),
       }
     })(),
   },
@@ -686,7 +737,7 @@ const config: AppConfig = {
   suresend: {
     apiToken: process.env['SURESEND_API_TOKEN'] || '',
     systemId: process.env['SURESEND_SYSTEM_ID'] || '',
-    defaultLeadStage: process.env['SURESEND_DEFAULT_LEAD_STAGE'] || 'New Lead',
+    defaultLeadStage: process.env['SURESEND_DEFAULT_LEAD_STAGE'] || 'Lead',
     defaultAssignedUserId: process.env['SURESEND_DEFAULT_ASSIGNED_USER_ID'] || '',
     leadAutomationId: process.env['SURESEND_LEAD_AUTOMATION_ID'] || '',
   },
@@ -694,6 +745,11 @@ const config: AppConfig = {
     live: process.env['REVERSE_PROSPECTING_LIVE'] === '1',
     ruusterApiKey: process.env['RUUSTER_API_KEY'] || '',
     ruusterEmail: process.env['RUUSTER_API_EMAIL'] || '',
+  },
+  twilio: {
+    accountSid: process.env['TWILIO_ACCOUNT_SID'] || '',
+    authToken: process.env['TWILIO_AUTH_TOKEN'] || '',
+    fromNumber: process.env['TWILIO_FROM_NUMBER'] || '',
   },
 }
 

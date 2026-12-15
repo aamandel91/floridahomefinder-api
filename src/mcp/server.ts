@@ -29,7 +29,7 @@ export function createMcpServer(opts: CreateMcpServerOptions): McpServer {
   const auth: McpAuth = { scopes: opts.scopes, keyName: opts.keyName }
 
   const server = new McpServer({
-    name: 'florida-club-admin',
+    name: 'floridahomefinder-admin',
     version: '1.0.0',
   })
 

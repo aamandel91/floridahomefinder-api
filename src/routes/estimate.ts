@@ -122,6 +122,9 @@ router.post('/', optionalAuth, async (req, res, next) => {
     if (msg === 'NO_COMPS') {
       return res.status(422).json({ code: 'NO_COMPS', message: 'Not enough comparable sales found for this address.' })
     }
+    if (msg === 'COMPS_UNAVAILABLE') {
+      return res.status(503).json({ code: 'COMPS_UNAVAILABLE', message: 'Sales data is unavailable right now. Please try again shortly.' })
+    }
     if (msg === 'GEOCODE_FAILED') {
       return res.status(422).json({ message: 'Unable to locate this address. Please verify and try again.' })
     }

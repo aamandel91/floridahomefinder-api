@@ -10,6 +10,7 @@ import {
   applySellerFlagsToListing,
   filterIdxWithheldListings,
 } from './sellerFlags.js'
+import { hidePhotos, loadHiddenPhotos } from '../hiddenListingPhotos.js'
 import _debug from 'debug'
 import _ from 'lodash'
 const debug = _debug('repliers:scrubber:listings')
@@ -247,15 +248,14 @@ export const scrubbed = (key?: string) => {
         const wrapperFn = (
           ...args: any[] | [ScrubberFunctionParams, ...any[]]
         ) => {
-          return propertyDescriptor.value
-            .apply(this, args)
-            .then((result: any) => {
+          return Promise.all([propertyDescriptor.value.apply(this, args), loadHiddenPhotos()])
+            .then(([result]: [any, void]) => {
               let scrubbingArray = key ? result[key] : [result] // single or array
               const scrubber = new ListingsScrubber(args)
               scrubbingArray = scrubbingArray || []
-              let scrubbedData = scrubbingArray.map(
-                scrubber.scrub.bind(scrubber)
-              )
+              let scrubbedData = scrubbingArray
+                .map(scrubber.scrub.bind(scrubber))
+                .map(hidePhotos)
 
               // Search / similar arrays: IDX withhold only (sold gate removed).
               if (key && (key === 'listings' || key === 'similar')) {

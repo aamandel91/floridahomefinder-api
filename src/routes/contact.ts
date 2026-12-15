@@ -12,6 +12,7 @@ import { contactService } from '../services/instances.js'
 import { LeadsService } from '../services/leads.js'
 import { LeadsRepository } from '../repository/leads.js'
 import { OrganizationModel } from '../models/Organization.js'
+import { findOrCreateDefaultOrgId } from '../middleware/tenantContext.js'
 import { ApiError } from '../lib/errors.js'
 
 /** Resolves the organisation ID for public (unauthenticated) requests.
@@ -27,10 +28,8 @@ async function resolveOrgId(req: Request): Promise<string | undefined> {
     if (org) return String(org._id)
   }
 
-  // Fallback: default slug or first org in DB
-  const org = await OrganizationModel.findOne({ slug: 'default' }).select('_id').lean()
-    ?? await OrganizationModel.findOne({}).sort({ _id: 1 }).select('_id').lean()
-  return org ? String(org._id) : undefined
+  // Fallback: default slug or first org in DB (created when there is none)
+  return findOrCreateDefaultOrgId()
 }
 
 const router = Router()

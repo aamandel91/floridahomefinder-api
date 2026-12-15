@@ -13,6 +13,7 @@ import { optionalAuth } from '../middleware/auth.js'
 import { listingsService, elasticsearchListingsService, repliersListings, adminSettingsService } from '../services/instances.js'
 import { getListingSitemapPage } from '../services/listingSitemap.js'
 import { getSitemapEsChunk, getSitemapEsMeta } from '../lib/sitemapRedisCache.js'
+import { getStoredSoldSitemapPage } from '../services/soldListingIndex.js'
 import type { SearchAreaBounds } from '../types/searchArea.js'
 import { applyClubCommunityScope, getClubNeighborhoods } from '../lib/clubCommunityScope.js'
 import { handleExactSearch } from './exactSearch.js'
@@ -37,8 +38,10 @@ import {
   getInquiryMaxResults,
   isSoldSearchQuery,
 } from '../services/scrubber/soldGate.js'
+import { hidePhotos, loadHiddenPhotos } from '../services/hiddenListingPhotos.js'
 import { AssumableLoanDataService } from '../services/assumableLoanData.js'
 import { coViewRateLimit, requireSiteOrigin } from '../middleware/rateLimit.js'
+import { recordListingBrowse, type ListingSnapshotInput } from '../services/autoSearch.js'
 import {
   coViewedMlsNumbers,
   isValidVisitorId,
@@ -297,6 +300,8 @@ router.get('/by-slug', optionalAuth, async (req: Request, res: Response, next: N
       })
     }
 
+    await loadHiddenPhotos()
+    if (Array.isArray(listings)) listings.forEach((l: any) => hidePhotos(l))
     const gated = gateSoldPayload({ listings }, req.user)
     res.json(gated)
   } catch (err) {
@@ -316,6 +321,8 @@ router.get('/by-slug', optionalAuth, async (req: Request, res: Response, next: N
  * GET /listings/sitemap?page=1&limit=500&boardId=175&boardId=177
  *
  * One page of active sale listings for the public sitemap (Active + Coming Soon).
+ * With sold=1, sold homes from the stored sold index instead (back to 2016;
+ * limit up to 10,000). Before that index has rows: Repliers, last 3 years.
  * Leases are omitted so a rental at the same address cannot supply the photos.
  * `type` defaults to `sale`. Sale, public display, address display, and
  * street number are filtered in the query (hidden-address listings redirect
@@ -371,7 +378,12 @@ router.get('/sitemap/es-chunk/:chunk', async (req, res, next) => {
 router.get('/sitemap', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const page = Math.max(1, parseInt((req.query['page'] as string) || '1', 10))
-    const limit = Math.min(500, Math.max(1, parseInt((req.query['limit'] as string) || '500', 10)))
+    // sold=1: homes sold since SOLD_INDEX_SINCE (2016 by default), read from
+    // the stored sold index (services/soldListingIndex.ts). Those pages come
+    // from Mongo, so they may be a whole 10,000-URL sitemap chunk at once.
+    const sold = req.query['sold'] === '1' || req.query['sold'] === 'true'
+    const maxLimit = sold ? 10_000 : 500
+    const limit = Math.min(maxLimit, Math.max(1, parseInt((req.query['limit'] as string) || '500', 10)))
     const rawBoards = req.query['boardId']
     const boardList = Array.isArray(rawBoards) ? rawBoards : rawBoards ? [rawBoards] : []
     const requested = boardList
@@ -384,7 +396,12 @@ router.get('/sitemap', async (req: Request, res: Response, next: NextFunction) =
         ? RplType.Lease
         : RplType.Sale
 
-    const result = await getListingSitemapPage(page, limit, boardIds, metaOnly, listingType)
+    const stored =
+      sold && listingType === RplType.Sale ? await getStoredSoldSitemapPage(page, limit, metaOnly) : null
+    // Until the stored index has rows, sold falls back to the Repliers walk
+    // (last 3 years).
+    const result =
+      stored ?? (await getListingSitemapPage(page, limit, boardIds, metaOnly, listingType, sold))
     res.set('Cache-Control', 'public, max-age=900, stale-while-revalidate=3600')
     res.json(result)
   } catch (err) {
@@ -411,16 +428,20 @@ const PRICE_HISTOGRAM_CACHE_CONTROL =
 const HISTOGRAM_FANOUT_CONCURRENCY = 8
 /** Retry failed bucket counts at lower parallelism (avoids rate-limit zeros). */
 const HISTOGRAM_FANOUT_RETRY_CONCURRENCY = 3
-/** Page size when downloading listPrice for in-memory bucketing. */
-const HISTOGRAM_PRICE_PAGE_SIZE = 500
+/**
+ * Page size when downloading listPrice for in-memory bucketing. Repliers
+ * returns at most 100 rows a page (`pageNum` advances in 100-row pages), so
+ * a larger value made ceil(count/size) skip most of the market.
+ */
+const HISTOGRAM_PRICE_PAGE_SIZE = 100
 /**
  * Prefer listPrice paging when count fits in this many listings
- * (ceil(count/500) Repliers calls vs 57 bucket fan-out).
+ * (ceil(count/100) Repliers calls vs 57 bucket fan-out).
  */
 const HISTOGRAM_PRICE_PAGE_MAX_COUNT = 2500
 const HISTOGRAM_PRICE_PAGE_CONCURRENCY = 8
 /** Cache key version — bump when histogram semantics / reliability change. */
-const HISTOGRAM_CACHE_VERSION = 'v9'
+const HISTOGRAM_CACHE_VERSION = 'v10'
 
 /** Same stop table as the frontend PricePanel sale slider. */
 const SALE_PRICE_STOPS = [
@@ -1025,20 +1046,39 @@ router.post('/map-pins', async (req: Request, res: Response, next: NextFunction)
   }
 })
 
+// Filter dropdown values change slowly; one Repliers call per hour per query.
+const AGGREGATES_TTL_MS = 60 * 60 * 1000
+const aggregatesCache = new Map<string, { expiresAt: number; payload: unknown }>()
+
 router.get('/aggregates', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { aggregates, boardId, city } = req.query
+    const { aggregates } = req.query
     if (!aggregates || typeof aggregates !== 'string') {
       return res.status(400).json({ message: 'aggregates query param is required' })
     }
-    const boardIds = boardId
-      ? [parseInt(boardId as string, 10)]
+    // boardId and city may repeat (?city=A&city=B); repeated city is an OR.
+    const toList = (value: unknown) =>
+      (Array.isArray(value) ? value : value ? [value] : []).map(String).filter(Boolean)
+    const requestedBoards = toList(req.query['boardId'])
+      .map((value) => parseInt(value, 10))
+      .filter((id) => Number.isFinite(id) && id > 0)
+    const boardIds = requestedBoards.length
+      ? requestedBoards
       : config.settings.defaults.boardId
+    const cities = toList(req.query['city'])
+
+    const cacheKey = JSON.stringify([aggregates, boardIds, [...cities].sort()])
+    const cached = aggregatesCache.get(cacheKey)
+    if (cached && cached.expiresAt > Date.now()) {
+      res.set('Cache-Control', 'public, max-age=3600')
+      return res.json(cached.payload)
+    }
+
     // When no city scopes the query, restrict aggregates to the admin-configured
     // bounds so filter dropdowns never surface out-of-area values.
     let geoConstraint: Record<string, unknown>
-    if (city && typeof city === 'string') {
-      geoConstraint = { city: [city] }
+    if (cities.length) {
+      geoConstraint = { city: cities }
     } else {
       const { mapParam } = await getSearchAreaCache()
       geoConstraint = { map: mapParam }
@@ -1058,7 +1098,10 @@ router.get('/aggregates', async (req: Request, res: Response, next: NextFunction
       ...geoConstraint,
       ...scopeConstraint,
     } as any)
-    res.json({ aggregates: results.aggregates || {} })
+    const payload = { aggregates: results.aggregates || {} }
+    aggregatesCache.set(cacheKey, { expiresAt: Date.now() + AGGREGATES_TTL_MS, payload })
+    res.set('Cache-Control', 'public, max-age=3600')
+    res.json(payload)
   } catch (err) {
     next(err)
   }
@@ -1195,7 +1238,8 @@ router.post('/search', optionalAuth, async (req, res, next) => {
     }
 
     const tService = Date.now()
-    const result = await listingsService.search(value)
+    // The response is projected to the caller's fields below, so fetch only those.
+    const result = await listingsService.search({ ...value, fieldsOnly: true })
     searchLog('POST', 'service_done', { requestId, serviceMs: Date.now() - tService, totalMs: Date.now() - t0 })
 
     // SEO-08: honor the *caller's* fields list (snapshot before search expands
@@ -1250,7 +1294,8 @@ router.get('/search', optionalAuth, async (req, res, next) => {
     }
 
     const tService = Date.now()
-    const result = await listingsService.search(value)
+    // The response is projected to the caller's fields below, so fetch only those.
+    const result = await listingsService.search({ ...value, fieldsOnly: true })
     searchLog('GET', 'service_done', { requestId, serviceMs: Date.now() - tService, totalMs: Date.now() - t0 })
 
     // Allow browsers and CDN edges to cache unauthenticated map searches.
@@ -1302,8 +1347,10 @@ router.get('/:propertyId/similar', optionalAuth, async (req, res, next) => {
 })
 
 /**
- * POST /listings/:mlsNumber/co-view  { visitorId }
+ * POST /listings/:mlsNumber/co-view  { visitorId, listing? }
  * Anonymous view beacon from the listing page (for-sale homes only).
+ * `listing` (price, beds, baths, homeType, waterfront, city) also feeds the
+ * lead's auto-search profile (services/autoSearch.ts).
  */
 router.post('/:mlsNumber/co-view', requireSiteOrigin, coViewRateLimit, async (req, res, next) => {
   try {
@@ -1313,6 +1360,8 @@ router.post('/:mlsNumber/co-view', requireSiteOrigin, coViewRateLimit, async (re
       return res.status(400).json({ message: 'Invalid view' })
     }
     await recordCoView(visitorId, req.params.mlsNumber)
+    const listing = (req.body as { listing?: ListingSnapshotInput }).listing
+    if (listing) await recordListingBrowse(visitorId, req.params.mlsNumber, listing)
     res.status(204).end()
   } catch (err) {
     next(err)
@@ -1342,6 +1391,10 @@ router.get('/:mlsNumber/also-viewed', async (req, res, next) => {
         mlsNumber: l['mlsNumber'],
         boardId: l['boardId'],
         listPrice: l['listPrice'],
+        // Already stripped by the scrubber when the seller opted out of AVMs.
+        estimate: l['estimate']
+          ? { value: l['estimate'].value, confidence: l['estimate'].confidence }
+          : undefined,
         address: l['address'],
         permissions: l['permissions'],
         images: Array.isArray(l['images']) ? l['images'].slice(0, 1) : [],
@@ -1467,6 +1520,7 @@ router.get('/:mlsNumber', optionalAuth, async (req, res, next) => {
           mls: value.mlsNumber,
           boardId: value.boardId,
           fields: value.fields,
+          lean: value.lean,
           locations: value.locations,
           locationsSource: value.locationsSource,
           locationsType: value.locationsType,
@@ -1475,6 +1529,9 @@ router.get('/:mlsNumber', optionalAuth, async (req, res, next) => {
     if (guest) {
       const cached = await getListingSingleFromRedis<Record<string, unknown>>(cacheKey)
       if (cached) {
+        // Cached before an admin hid its photos? Apply the current list.
+        await loadHiddenPhotos()
+        hidePhotos(cached)
         res.set(
           'Cache-Control',
           'public, max-age=120, stale-while-revalidate=300'

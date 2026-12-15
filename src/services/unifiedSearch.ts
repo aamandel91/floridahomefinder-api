@@ -1,14 +1,20 @@
 import { AreaModel } from '../models/Area.js'
 import { ClubModel } from '../models/Club.js'
-import GoogleService from './google.js'
+import GoogleService, { type GooglePlaceDetailsResponse } from './google.js'
+import { activeCounties } from '../config/activeMarkets.js'
+import { DEFAULT_SEARCH_AREA_BOUNDS } from '../lib/searchAreaBounds.js'
 import _debug from 'debug'
 
 const debug = _debug('repliers:services:unifiedSearch')
 
-// Florida geographic center and search parameters
+// Florida geographic center (fallback pin for areas/clubs without a boundary)
 const FLORIDA_CENTER_LAT = 27.6648
 const FLORIDA_CENTER_LNG = -81.5158
-const FLORIDA_RADIUS_METERS = 450000
+// Google suggestions are limited to a circle over South Florida (Homestead to
+// Port St. Lucie), then to the five FHF counties below.
+const SOUTH_FLORIDA_CENTER_LAT = 26.35
+const SOUTH_FLORIDA_CENTER_LNG = -80.45
+const SOUTH_FLORIDA_RADIUS_METERS = 160000
 const FLORIDA_DEFAULT_ZOOM = 10
 const MAX_DB_RESULTS = 5
 const MAX_GOOGLE_RESULTS = 4
@@ -32,6 +38,27 @@ function computeCentroid(
   const lngSum = ring.reduce((s, p) => s + p[0], 0)
   const latSum = ring.reduce((s, p) => s + p[1], 0)
   return { lat: latSum / ring.length, lng: lngSum / ring.length }
+}
+
+const SERVED_COUNTIES = new Set(
+  activeCounties.map((c) => `${c} County`.toLowerCase())
+)
+
+/**
+ * True when Google places the result in one of the FHF counties (Miami-Dade,
+ * Broward, Palm Beach, Martin, St. Lucie). Without a county in the answer, falls
+ * back to the South Florida search box.
+ */
+export function isServedCounty(
+  result: GooglePlaceDetailsResponse['result']
+): boolean {
+  const county = result.address_components?.find((c) =>
+    c.types.includes('administrative_area_level_2')
+  )
+  if (county) return SERVED_COUNTIES.has(county.long_name.toLowerCase())
+  const { lat, lng } = result.geometry.location
+  const b = DEFAULT_SEARCH_AREA_BOUNDS
+  return lat >= b.minLat && lat <= b.maxLat && lng >= b.minLng && lng <= b.maxLng
 }
 
 function isFloridaResult(description: string): boolean {
@@ -134,8 +161,8 @@ export default class UnifiedSearchService {
     try {
       const sharedParams = {
         language: 'en',
-        location: `${FLORIDA_CENTER_LAT},${FLORIDA_CENTER_LNG}` as `${string},${string}`,
-        radius: FLORIDA_RADIUS_METERS,
+        location: `${SOUTH_FLORIDA_CENTER_LAT},${SOUTH_FLORIDA_CENTER_LNG}` as `${string},${string}`,
+        radius: SOUTH_FLORIDA_RADIUS_METERS,
         strictbounds: true,
         components: 'country:us',
         sessiontoken: `unified-${Date.now()}`
@@ -159,7 +186,6 @@ export default class UnifiedSearchService {
         addressResponse.value.status === 'OK'
           ? addressResponse.value.predictions
               .filter((p) => isFloridaResult(p.description))
-              .slice(0, MAX_GOOGLE_RESULTS)
           : []
 
       const cityPredictions =
@@ -167,7 +193,6 @@ export default class UnifiedSearchService {
         cityResponse.value.status === 'OK'
           ? cityResponse.value.predictions
               .filter((p) => isFloridaResult(p.description))
-              .slice(0, MAX_GOOGLE_RESULTS)
           : []
 
       const [addressResults, cityResults] = await Promise.all([
@@ -194,6 +219,7 @@ export default class UnifiedSearchService {
         if (details.status !== 'OK' || !details.result?.geometry?.location) {
           return null
         }
+        if (!isServedCounty(details.result)) return null
         const { lat, lng } = details.result.geometry.location
         return {
           type,
@@ -212,5 +238,6 @@ export default class UnifiedSearchService {
           r.status === 'fulfilled' && r.value !== null
       )
       .map((r) => (r as PromiseFulfilledResult<UnifiedSearchResult>).value)
+      .slice(0, MAX_GOOGLE_RESULTS)
   }
 }

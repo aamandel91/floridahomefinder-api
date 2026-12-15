@@ -13,6 +13,8 @@ export interface ITeamMember extends Document {
   bio: string | null
   phoneE164: string | null
   email: string | null
+  /** SureSend user this profile is synced from (null = added by hand). */
+  suresendUserId: string | null
   languages: string[]
   serviceAreaCitySlugs: string[]
   clubSlugs: string[]
@@ -40,6 +42,7 @@ const TeamMemberSchema = new Schema<ITeamMember>(
     bio: { type: String, default: null },
     phoneE164: { type: String, default: null },
     email: { type: String, default: null, lowercase: true },
+    suresendUserId: { type: String, default: null, index: true },
     languages: { type: [String], default: [] },
     serviceAreaCitySlugs: { type: [String], default: [] },
     clubSlugs: { type: [String], default: [] },

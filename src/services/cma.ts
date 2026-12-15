@@ -285,7 +285,10 @@ function similarityScore(
   if (subject.propertyType && comp.propertyType) {
     const sType = subject.propertyType.toLowerCase()
     const cType = comp.propertyType.toLowerCase()
-    if (sType === cType) score *= 1.0
+    // MLS comps say "Residential" (the umbrella) for every home, so also match
+    // the subject's label (e.g. "Single Family") against the comp's style.
+    const sameStyle = comp.style != null && (stylesForPropertyType(subject.propertyType)?.includes(comp.style) ?? false)
+    if (sType === cType || sameStyle) score *= 1.0
     else if (bothResidential(sType, cType)) score *= 0.85
     else score *= 0.4
   }
@@ -374,6 +377,8 @@ interface FetchParams {
   radiusMiles: number
   soldMonths: number
   livingAreaPct: number
+  /** Nearest sales first, so a wide search still holds every close sale. */
+  nearestFirst?: boolean
 }
 
 async function fetchComparables(
@@ -400,6 +405,7 @@ async function fetchComparables(
     fields: 'mlsNumber,soldPrice,listPrice,address,details,map,boardId,soldDate,lastStatus,images',
     displayInternetEntireListing: 'Y',
   }
+  if (fetch.nearestFirst) params.sortBy = 'distanceAsc'
 
   const styles = stylesForPropertyType(details.propertyType)
   if (styles?.length) {
@@ -430,7 +436,8 @@ async function fetchComparables(
     const listings = (resp as { listings?: unknown[] }).listings ?? []
     return dedupeComps(listings.map(mapComp).filter((c) => c.soldPrice > 0))
   } catch {
-    return []
+    // Not "no comps": the sales data could not be reached.
+    throw new Error('COMPS_UNAVAILABLE')
   }
 }
 
@@ -664,13 +671,28 @@ export async function runCma(input: CmaInput): Promise<CmaResult> {
     ? ladderFrom(opts.livingAreaPct, LIVING_AREA_LADDER)
     : [opts.livingAreaPct]
 
-  // 1) Widen radius at the starting sold/living bands
+  // 1) Widen radius at the starting sold/living bands. One search at the
+  // widest radius, nearest sales first, then each ladder step is a distance
+  // cut of it: the same comps as one search per step, in one round trip.
+  const widest = radiusSteps.length > 1
+    ? await fetchComparables(coords, input.details, {
+        radiusMiles: radiusSteps[radiusSteps.length - 1]!,
+        soldMonths,
+        livingAreaPct,
+        nearestFirst: true,
+      })
+    : null
   for (const r of radiusSteps) {
-    comps = await fetchComparables(coords, input.details, {
-      radiusMiles: r,
-      soldMonths,
-      livingAreaPct,
-    })
+    comps = widest
+      ? widest.filter((c) =>
+          c.lat != null && c.long != null
+            ? haversine(coords.lat, coords.long, c.lat, c.long) <= r
+            : r === radiusSteps[radiusSteps.length - 1])
+      : await fetchComparables(coords, input.details, {
+          radiusMiles: r,
+          soldMonths,
+          livingAreaPct,
+        })
     radiusMiles = r
     if (r !== opts.radiusMiles && !widened.includes(`radius:${r}`)) {
       widened.push(`radius:${r}`)

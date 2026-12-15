@@ -3,10 +3,15 @@ import sgMail from '@sendgrid/mail'
 import type { Logger } from 'pino'
 import type { AppConfig } from '../config.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
+import { signInEmailLinks } from './emailSignInLinks.js'
+import { brandEmail, paragraph, SANS } from './emailLayout.js'
+import { SiteUserModel } from '../models/SiteUser.js'
 
 export interface SendGridSendOpts {
   to: { email: string; name?: string }
   fromName: string
+  /** Sender address for this message; default the tenant's notifications sender. */
+  fromEmail?: string
   subject: string
   html: string
   text?: string
@@ -26,11 +31,19 @@ export interface SendGridSendOpts {
   templateId?: string
   dynamicTemplateData?: Record<string, unknown>
   customArgs?: Record<string, string>
+  /**
+   * Sierra-style: when the recipient is a site user, every link to our site
+   * signs them in (services/emailSignInLinks). Default true; false for staff
+   * and auth emails.
+   */
+  signInLinks?: boolean
+  /** Marketing email (alerts, open houses, home value): skipped for anyone who unsubscribed from all. */
+  marketing?: boolean
 }
 
 export interface SendGridSendResult {
   messageId: string | null
-  skipped?: 'sendgrid-disabled'
+  skipped?: 'sendgrid-disabled' | 'opted-out'
 }
 
 const ASSIGNMENT_HEADER = 'X-Mandel-Assignment-ID'
@@ -98,7 +111,22 @@ export default class SendGridService {
       return { messageId: null, skipped: 'sendgrid-disabled' }
     }
 
-    const fromEmail = this.config.sendgrid.notifications_from_email
+    if (opts.marketing) {
+      const optedOut = await SiteUserModel.exists({ email: opts.to.email.toLowerCase(), emailOptOut: true }).catch(() => null)
+      if (optedOut) return { messageId: null, skipped: 'opted-out' }
+    }
+
+    if (opts.signInLinks !== false && !opts.templateId) {
+      try {
+        const signed = await signInEmailLinks({ email: opts.to.email, html: opts.html, text: opts.text })
+        opts = { ...opts, html: signed.html, text: signed.text }
+      } catch (err) {
+        // Never block an email over sign-in links; send it as written.
+        this.logger.warn({ err }, '[SendGridService.send]: sign-in links failed; sending plain links')
+      }
+    }
+
+    const fromEmail = opts.fromEmail || this.config.sendgrid.notifications_from_email
     const replyTo =
       opts.replyTo ??
       (opts.assignment
@@ -180,10 +208,13 @@ export default class SendGridService {
       subject,
       replyTo: opts.fromClient.email,
       text: intro + opts.bodyText,
-      html:
-        `<p style="color:#666;font-size:13px">From: <strong>${escapeHtml(opts.fromClient.name || '')}</strong> &lt;${escapeHtml(opts.fromClient.email)}&gt;</p>` +
-        (opts.bodyHtml ||
-          `<pre style="white-space:pre-wrap;font-family:inherit">${escapeHtml(opts.bodyText)}</pre>`)
+      html: brandEmail({
+        headline: `Reply from ${opts.fromClient.name || opts.fromClient.email}`,
+        body:
+          paragraph(`From: <strong>${escapeHtml(opts.fromClient.name || '')}</strong> &lt;${escapeHtml(opts.fromClient.email)}&gt;. Hit Reply to answer them directly.`, true) +
+          (opts.bodyHtml ||
+            `<pre style="white-space:pre-wrap;font-family:${SANS};font-size:16px;line-height:1.55;color:#333333;margin:0;">${escapeHtml(opts.bodyText)}</pre>`),
+      })
     })
   }
 }

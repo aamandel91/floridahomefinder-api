@@ -5,6 +5,7 @@ import { ApiError } from '../lib/errors.js'
 import {
   adminService,
   adminSettingsService,
+  listingsService,
   mlsSubdivisionCurationService,
   repliersLocationsService,
 } from '../services/instances.js'
@@ -17,6 +18,16 @@ import {
 } from '../services/mlsSubdivisionCuration.js'
 import type { MlsSubdivisionConfidence } from '../types/mlsSubdivisionCuration.js'
 import { AdminUserModel } from '../models/AdminUser.js'
+import { buildEmailReport } from '../services/emailReport.js'
+import { findPersonIdByEmail } from '../services/suresend.js'
+import { listReferralAgents } from '../services/referralAgents.js'
+import {
+  getHiddenPhotoEntries,
+  normalizeMls,
+  saveHiddenPhotoEntries,
+  MAX_HIDDEN_PHOTOS,
+} from '../services/hiddenListingPhotos.js'
+import { RplStatus } from '../types/repliers.js'
 import { ApiKeyModel, API_KEY_SCOPES, type ApiKeyScope } from '../models/ApiKey.js'
 import { createApiKey } from '../mcp/apiKeys.js'
 import {
@@ -34,6 +45,18 @@ function getAdminService() {
 
 function getAdminSettingsService() {
   return adminSettingsService
+}
+
+const ADMIN_USER_ROLES = ['admin', 'root']
+
+/** Returns a message when admin-user input is not acceptable. Missing fields are allowed (PATCH). */
+export function adminUserInputProblem(input: { email?: string; password?: string; role?: string }): string | null {
+  if (input.email !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) return 'Enter a valid email'
+  if (input.password !== undefined && input.password !== '' && input.password.length < 12) return 'Password must be at least 12 characters'
+  if (input.role !== undefined && input.role !== '' && !ADMIN_USER_ROLES.includes(input.role)) {
+    return `role must be one of: ${ADMIN_USER_ROLES.join(', ')}`
+  }
+  return null
 }
 
 function formatAdminUser(doc: {
@@ -63,6 +86,22 @@ router.get('/me', (req: Request, res: Response) => {
     email: req.user?.email,
     role: req.user?.role,
   })
+})
+
+/**
+ * The SureSend contact page for a lead, found by exact email, so admin can
+ * link "Open in SureSend". Looked up on click: leads don't store the id.
+ */
+router.get('/suresend/person', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const email = typeof req.query.email === 'string' ? req.query.email.trim() : ''
+    if (!email) throw new ApiError('email is required', { status: 400 })
+    const id = await findPersonIdByEmail(email)
+    if (!id) throw new ApiError('No SureSend contact has this email.', { status: 404 })
+    res.json({ id, url: `https://suresend.ai/people/${encodeURIComponent(id)}` })
+  } catch (err) {
+    next(err)
+  }
 })
 
 router.get('/agents', async (req: Request, res: Response, next: NextFunction) => {
@@ -812,6 +851,8 @@ router.post('/users', async (req: Request, res: Response, next: NextFunction) =>
     if (!email || !password) {
       return res.status(400).json({ message: 'Email and password are required' })
     }
+    const problem = adminUserInputProblem({ email, password, role })
+    if (problem) return res.status(400).json({ message: problem })
 
     const existing = await AdminUserModel.findOne({
       email: email.toLowerCase(),
@@ -851,6 +892,9 @@ router.patch(
         role?: string
       }
 
+      const problem = adminUserInputProblem({ email, password, role })
+      if (problem) return res.status(400).json({ message: problem })
+
       const updates: Record<string, unknown> = {}
       if (email) updates.email = email.toLowerCase()
       if (first_name !== undefined) updates.firstName = first_name
@@ -885,6 +929,12 @@ router.delete(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { id } = req.params
+      if (req.user?.sub && String(req.user.sub) === String(id)) {
+        return res.status(400).json({ message: "You can't delete your own account" })
+      }
+      if ((await AdminUserModel.countDocuments()) <= 1) {
+        return res.status(400).json({ message: "Can't delete the last admin" })
+      }
       const deleted = await AdminUserModel.findByIdAndDelete(id)
       if (!deleted) {
         throw new ApiError('User not found', 404)
@@ -895,5 +945,81 @@ router.delete(
     }
   },
 )
+
+// Emails page: sends, opens and clicks for the automated emails.
+router.get('/email-report', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await buildEmailReport(Number(req.query.days) || 7))
+  } catch (err) {
+    next(err)
+  }
+})
+
+// Referral links page: active team members and whether SureSend knows them.
+router.get('/referral-agents', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json({ agents: await listReferralAgents() })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// Hide photos: closed listings whose MLS photos the site must not show.
+router.get('/hidden-photos', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json({ listings: await getHiddenPhotoEntries() })
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.post('/hidden-photos', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const mls = normalizeMls(req.body?.mlsNumber)
+    if (!mls) return res.status(400).json({ message: 'Enter an MLS number.' })
+    const entries = await getHiddenPhotoEntries()
+    if (entries.some((e) => e.mlsNumber === mls)) return res.json({ listings: entries })
+    if (entries.length >= MAX_HIDDEN_PHOTOS) {
+      return res.status(400).json({ message: `The list is full (${MAX_HIDDEN_PHOTOS}).` })
+    }
+    const found = (await listingsService.search({
+      mlsNumber: [mls],
+      status: [RplStatus.A, RplStatus.U],
+      resultsPerPage: 1,
+      listings: true,
+    } as never)) as { listings?: Array<{ address?: Record<string, unknown>; status?: string }> }
+    const listing = found.listings?.[0]
+    if (!listing) return res.status(404).json({ message: `No listing found for MLS# ${mls}.` })
+    const a = listing.address || {}
+    const address = [
+      [a['streetNumber'], a['streetName'], a['streetSuffix']].filter(Boolean).join(' '),
+      a['unitNumber'] ? `#${a['unitNumber']}` : '',
+      a['city'],
+    ]
+      .filter(Boolean)
+      .join(', ')
+    const listings = await saveHiddenPhotoEntries(
+      [{ mlsNumber: mls, address, addedAt: new Date().toISOString() }, ...entries],
+      req.user?.email,
+    )
+    res.json({ listings, active: listing.status === RplStatus.A })
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.delete('/hidden-photos/:mls', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const mls = normalizeMls(req.params['mls'])
+    const entries = await getHiddenPhotoEntries()
+    const listings = await saveHiddenPhotoEntries(
+      entries.filter((e) => e.mlsNumber !== mls),
+      req.user?.email,
+    )
+    res.json({ listings })
+  } catch (err) {
+    next(err)
+  }
+})
 
 export default router

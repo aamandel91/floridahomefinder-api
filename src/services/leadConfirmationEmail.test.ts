@@ -17,7 +17,7 @@ describe('formatLeadConfirmationSummary', () => {
       },
     })
     assert.match(summary, /123 Main St/)
-    assert.match(summary, /2026-03-20 · Afternoon/)
+    assert.match(summary, /Fri, Mar 20 · Afternoon/)
   })
 
   it('names the requested document', () => {

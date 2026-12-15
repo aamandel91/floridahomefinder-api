@@ -3,7 +3,7 @@ import type { AppConfig } from '../../config.js'
 import { ApiError } from '../../lib/errors.js'
 import _debug from 'debug'
 import pThrottle from 'p-throttle'
-import { XFFProvider } from '../../lib/xffprovider.js'
+import { currentVisitorIp, repliersKeyFor } from '../../lib/repliersContext.js'
 const debug = _debug('repliers:services:repliers')
 export type ApiMethod = 'POST' | 'GET' | 'PATCH' | 'DELETE'
 export interface ApiRequest extends Record<string, unknown> {}
@@ -18,31 +18,15 @@ export interface ApiBody extends Record<string, unknown> {}
 const MAX_QUEUE_DEPTH = parseInt(process.env['REPLIERS_MAX_QUEUE_DEPTH'] || '48')
 const MAX_QUEUE_WAIT_MS = parseInt(process.env['REPLIERS_MAX_QUEUE_WAIT_MS'] || '8000')
 const QUEUE_POLL_MS = 100
-/** Bounded wait when Repliers returns 429 with Retry-After (idempotent GET only). */
-const MAX_429_RETRY_MS = 5000
-
-function retryAfterMs(header: string | string[] | undefined): number {
-  if (header == null) return 0
-  const raw = Array.isArray(header) ? header[0] : header
-  if (!raw) return 0
-  const asSec = Number.parseInt(String(raw).trim(), 10)
-  if (Number.isFinite(asSec) && asSec > 0) return asSec * 1000
-  const asDate = Date.parse(String(raw))
-  if (Number.isFinite(asDate)) return Math.max(0, asDate - Date.now())
-  return 0
-}
 
 export default class RepliersBase {
   private throttledRequest
   private queueDepth = 0
+  private currentKey: string
 
-  constructor(
-    private config: AppConfig,
-    private xff: XFFProvider
-  ) {
-    const { axiosInstance, throttler } = this.createAxios(
-      this.config.repliers.api_key
-    )
+  constructor(private config: AppConfig) {
+    this.currentKey = this.config.repliers.api_key
+    const { axiosInstance, throttler } = this.createAxios(this.currentKey)
     this.throttledRequest = throttler(axiosInstance.request)
   }
 
@@ -76,6 +60,7 @@ export default class RepliersBase {
   // but this will require adding typings for private throttledRequest which is currently inferred perfectly
   // So this is just lazy way to avoid adding typings
   switchKey(key: string) {
+    this.currentKey = key
     const { axiosInstance, throttler } = this.createAxios(key)
     this.throttledRequest = throttler(axiosInstance.request)
     this.queueDepth = 0
@@ -133,16 +118,18 @@ export default class RepliersBase {
       data: body
     }
 
-    options.headers = this.xff.isEnabled()
-      ? {
-          'x-repliers-forwarded-for': this.xff.getHeader()
-        }
-      : {}
+    // Visitor calls carry the visitor IP ("protected" in Repliers); background
+    // calls on the main key move to the jobs key when one is set.
+    const visitorIp = currentVisitorIp()
+    options.headers = visitorIp ? { 'x-repliers-forwarded-for': visitorIp } : {}
+    if (this.currentKey === this.config.repliers.api_key) {
+      options.headers['REPLIERS-API-KEY'] = repliersKeyFor(visitorIp)
+    }
 
     const fullUrl = `${this.config.repliers.base_url}${url}`
     const tEnqueue = Date.now()
 
-    const dispatch = async (attempt: number): Promise<Response> => {
+    const dispatch = async (): Promise<Response> => {
       try {
         const axiosResponse = await this.throttledRequest(options)
         const totalMs = Date.now() - tEnqueue
@@ -150,23 +137,6 @@ export default class RepliersBase {
         return axiosResponse.data
       } catch (e: any) {
         const status = e.response?.status
-        if (
-          attempt === 0 &&
-          method === 'GET' &&
-          status === 429
-        ) {
-          const waitMs = Math.min(retryAfterMs(e.response?.headers?.['retry-after']), MAX_429_RETRY_MS)
-          if (waitMs > 0) {
-            console.warn(
-              '[repliers:http] 429 on %s %s — retrying once after %dms',
-              method,
-              url,
-              waitMs,
-            )
-            await new Promise<void>((resolve) => setTimeout(resolve, waitMs))
-            return dispatch(1)
-          }
-        }
         const totalMs = Date.now() - tEnqueue
         const body = e.response?.data
         const bodyText = body == null ? null : typeof body === 'string' ? body : JSON.stringify(body)
@@ -180,7 +150,6 @@ export default class RepliersBase {
           body: bodyText ? bodyText.slice(0, 400) : null,
           totalMs,
           queueDepth: this.queueDepth,
-          attempt,
         }))
         debug(e.response)
         throw new ApiError('Repliers API error', status, e.response?.data)
@@ -188,7 +157,7 @@ export default class RepliersBase {
     }
 
     try {
-      return await dispatch(0)
+      return await dispatch()
     } finally {
       this.queueDepth--
     }

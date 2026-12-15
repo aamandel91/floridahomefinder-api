@@ -8,6 +8,7 @@ import router from './routes/index.js'
 import { errorHandler } from './middleware/errorHandler.js'
 import { ApiError } from './lib/errors.js'
 import config from './config.js'
+import { repliersContextMiddleware } from './lib/repliersContext.js'
 
 const app = express()
 
@@ -47,7 +48,15 @@ app.use(cors({
 }))
 
 // Body parsing
-app.use(express.json({ limit: '10mb' }))
+app.use(
+  express.json({
+    limit: '10mb',
+    // Signed webhooks (SendGrid events) verify the exact bytes received.
+    verify: (req, _res, buf) => {
+      if (req.url?.includes('/webhooks/sendgrid-events')) (req as unknown as { rawBody?: Buffer }).rawBody = buf
+    },
+  }),
+)
 app.use(express.urlencoded({ extended: true }))
 app.use(cookieParser())
 
@@ -68,7 +77,8 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
   next()
 })
 
-// Routes
+// Routes (each request gets its own Repliers visitor context)
+app.use(repliersContextMiddleware)
 app.use('/api', router)
 
 // 404 handler

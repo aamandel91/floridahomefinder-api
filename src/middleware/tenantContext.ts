@@ -1,5 +1,24 @@
 import { Request, Response, NextFunction } from 'express'
 import { OrganizationModel } from '../models/Organization.js'
+import { tenant } from '../config/tenant.config.js'
+
+/**
+ * The 'default' org, else the first org; creates the 'default' org when the
+ * database has none. Single-site installs never create one by hand, and without
+ * it admin Leads answered "Organization context required" and home-estimate
+ * leads were not saved.
+ */
+export async function findOrCreateDefaultOrgId(): Promise<string> {
+  const existing = await OrganizationModel.findOne({ slug: 'default' }).select('_id').lean()
+    ?? await OrganizationModel.findOne({}).sort({ _id: 1 }).select('_id').lean()
+  if (existing) return existing._id.toString()
+  const created = await OrganizationModel.findOneAndUpdate(
+    { slug: 'default' },
+    { $setOnInsert: { slug: 'default', name: tenant.brand.siteName } },
+    { upsert: true, new: true },
+  ).select('_id').lean()
+  return created!._id.toString()
+}
 
 export async function tenantContext(req: Request, _res: Response, next: NextFunction): Promise<void> {
   try {
@@ -23,11 +42,7 @@ export async function tenantContext(req: Request, _res: Response, next: NextFunc
 
     // Fallback to default org, then first available org
     if (!req.orgId) {
-      const defaultOrg = await OrganizationModel.findOne({ slug: 'default' }).select('_id').lean()
-        ?? await OrganizationModel.findOne({}).select('_id').lean()
-      if (defaultOrg) {
-        req.orgId = defaultOrg._id.toString()
-      }
+      req.orgId = await findOrCreateDefaultOrgId()
     }
 
     next()

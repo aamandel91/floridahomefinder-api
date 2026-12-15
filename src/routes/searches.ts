@@ -3,9 +3,19 @@ import { requireAuth, optionalAuth } from '../middleware/auth.js'
 import { siteSavedSearchDigestService } from '../services/instances.js'
 import { SiteUserModel } from '../models/SiteUser.js'
 import { isSiteDigestSearchId } from '../services/siteSavedSearchDigest.js'
+import { siteAlertFrequency } from '../services/siteAlertFrequency.js'
 import type { IPolygonZone } from '../models/SavedSearch.js'
+import { tagSavedSearch } from '../services/alertTags.js'
 
 const router = Router()
+
+/** A saved-search change can pause or resume the lead's auto-search. */
+function refreshAutoSearchSoon(userId: string | null): void {
+  if (!userId) return
+  void import('../services/autoSearch.js')
+    .then((m) => m.refreshAutoSearch(userId))
+    .catch(() => {})
+}
 
 function siteUserMongoId(req: Request): string | null {
   if (req.user?.role !== 'site_user') return null
@@ -60,7 +70,27 @@ function filtersFromCreateBody(body: Record<string, unknown>): Record<string, un
   return filters
 }
 
+function zoneName(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const name = value.trim().slice(0, 60)
+  return name || undefined
+}
+
 function polygonsFromCreateBody(body: Record<string, unknown>): IPolygonZone[] {
+  // Site saves send the full zone list (with names) as `polygons`.
+  if (Array.isArray(body['polygons'])) {
+    const zones: IPolygonZone[] = []
+    for (const z of body['polygons'] as Record<string, unknown>[]) {
+      if (!z || !Array.isArray(z['coords']) || !(z['coords'] as unknown[]).length) continue
+      const name = zoneName(z['name'])
+      zones.push({
+        type: z['type'] === 'exclude' ? 'exclude' : 'include',
+        coords: z['coords'] as number[][],
+        ...(name ? { name } : {}),
+      })
+    }
+    if (zones.length) return zones
+  }
   const zones: IPolygonZone[] = []
   const map = body['map']
   if (Array.isArray(map)) {
@@ -139,11 +169,15 @@ router.post('/', requireAuth, async (req: Request, res: Response, next: NextFunc
         userId,
         email,
         name,
+        alertFrequency: siteAlertFrequency(body['notificationFrequency']),
         fullName,
         phone: recipientPhone,
         filters: filtersFromCreateBody(body),
         polygons: polygonsFromCreateBody(body),
       })
+      refreshAutoSearchSoon(siteUserMongoId(req))
+      // The lead saved it themselves (Ruuster appSavedSearch parity).
+      if (!recipientEmailRaw) void tagSavedSearch(email, name)
       return res.status(201).json(result)
     }
 
@@ -180,6 +214,7 @@ router.patch(
           userId,
           {
             name: typeof body['name'] === 'string' ? body['name'] : undefined,
+            alertFrequency: siteAlertFrequency(body['notificationFrequency']),
             deliveryStatus:
               body['status'] === false
                 ? 'paused'
@@ -197,6 +232,7 @@ router.patch(
         if (!updated) {
           return res.status(404).json({ message: 'Saved search not found' })
         }
+        refreshAutoSearchSoon(userId)
         return res.json(updated)
       }
 
@@ -252,6 +288,7 @@ router.delete(
         if (!ok) {
           return res.status(404).json({ message: 'Saved search not found' })
         }
+        refreshAutoSearchSoon(userId)
         return res.json({ ok: true })
       }
 

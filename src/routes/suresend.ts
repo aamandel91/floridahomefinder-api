@@ -11,7 +11,11 @@ import {
 import { buildShareActivity, isShareMethod } from '../services/shareActivity.js'
 import { applyClickTag, listUsers, syncLead, type SureSendLeadInput } from '../services/suresend.js'
 import { applyHomeownerTagIfMatched } from '../services/homeownerLookup.js'
+import { addSellerSignalsNote } from '../services/sellerSignals.js'
 import { sendLeadConfirmationEmail } from '../services/leadConfirmationEmail.js'
+import { markLeadActivity } from '../services/suresendLeadFields.js'
+import { logLeadForm } from '../services/adminStatsReport.js'
+import { textAgentAboutTour } from '../services/tourRequestText.js'
 
 const router = Router()
 
@@ -207,6 +211,7 @@ router.post(
           ? body.tags.map(String).filter(Boolean)
           : undefined,
         assignedUserId: asString(body.assignedUserId),
+        referralAgent: asString(body.referralAgent),
         propertyAddress: asString(body.propertyAddress),
         mlsNumber: asString(body.mlsNumber),
         customFields:
@@ -228,6 +233,16 @@ router.post(
       }
 
       const result = await syncLead(input)
+      if (input.intent !== 'identify') {
+        const tour = input.formType === 'tour_request'
+          ? input.propertyAddress || (input.mlsNumber ? `MLS# ${input.mlsNumber}` : 'A home')
+          : undefined
+        void markLeadActivity(email, {
+          type: tour ? 'Requested a tour' : 'Submitted a form',
+          ...(tour ? { tourRequest: tour } : {}),
+        })
+        void logLeadForm(input.formType).catch((err) => console.error('[LeadFormLog] failed:', err))
+      }
       // Home value estimate → check county property appraiser records and
       // apply "Homeowner (Public Record)" only on an exact owner-name match.
       // Fire-and-forget: never blocks or fails the lead submission.
@@ -235,11 +250,21 @@ router.post(
         void applyHomeownerTagIfMatched(input).catch((err) =>
           console.error('[HomeownerLookup] failed:', err),
         )
+        void addSellerSignalsNote(input).catch((err) =>
+          console.error('[SellerSignals] failed:', err),
+        )
       }
       void sendLeadConfirmationEmail(input).catch((err) =>
         console.error('[LeadConfirmationEmail] failed:', err),
       )
-      res.json({ success: true, ...result })
+      // Ruuster parity: text the agent right away. Never blocks the lead.
+      if (input.formType === 'tour_request' && input.intent !== 'identify') {
+        void textAgentAboutTour(input, result.assignedUserId).catch((err) =>
+          console.error('[TourText] failed:', err),
+        )
+      }
+      const { assignedUserId: _assignee, ...publicResult } = result
+      res.json({ success: true, ...publicResult })
     } catch (err) {
       next(err)
     }

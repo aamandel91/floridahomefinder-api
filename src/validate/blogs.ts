@@ -4,13 +4,16 @@ export const createBlogSchema = Joi.object({
   title: Joi.string().required().min(3).max(200),
   description: Joi.string().required().min(10).max(500),
   content: Joi.string().required().min(50),
-  featured_image_url: Joi.string().uri().optional().allow(null),
+  // The admin editor always sends these; '' means "not set".
+  slug: Joi.string().max(200).optional().allow('', null),
+  author_name: Joi.string().max(100).optional().allow('', null),
+  featured_image_url: Joi.string().uri().optional().allow('', null),
   featured_image_cloudinary_id: Joi.string().optional().allow(null),
   status: Joi.string().valid('draft', 'published').default('draft'),
   tags: Joi.array().items(Joi.string()).optional(),
   categories: Joi.array().items(Joi.string()).optional(),
-  meta_title: Joi.string().max(60).optional().allow(null),
-  meta_description: Joi.string().max(160).optional().allow(null),
+  meta_title: Joi.string().max(60).optional().allow('', null),
+  meta_description: Joi.string().max(160).optional().allow('', null),
   meta_keywords: Joi.array().items(Joi.string()).optional(),
   published_at: Joi.date().optional().allow(null)
 })
@@ -20,13 +23,15 @@ export const updateBlogSchema = Joi.object({
   title: Joi.string().min(3).max(200).optional(),
   description: Joi.string().min(10).max(500).optional(),
   content: Joi.string().min(50).optional(),
-  featured_image_url: Joi.string().uri().optional().allow(null),
+  slug: Joi.string().max(200).optional().allow('', null),
+  author_name: Joi.string().max(100).optional().allow('', null),
+  featured_image_url: Joi.string().uri().optional().allow('', null),
   featured_image_cloudinary_id: Joi.string().optional().allow(null),
   status: Joi.string().valid('draft', 'published').optional(),
   tags: Joi.array().items(Joi.string()).optional(),
   categories: Joi.array().items(Joi.string()).optional(),
-  meta_title: Joi.string().max(60).optional().allow(null),
-  meta_description: Joi.string().max(160).optional().allow(null),
+  meta_title: Joi.string().max(60).optional().allow('', null),
+  meta_description: Joi.string().max(160).optional().allow('', null),
   meta_keywords: Joi.array().items(Joi.string()).optional(),
   published_at: Joi.date().optional().allow(null)
 })

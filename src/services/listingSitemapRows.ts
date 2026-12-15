@@ -18,6 +18,10 @@ import { maxSegmentCount } from './listingSitemapPlan.js'
 export type ListingSitemapRow = {
   mlsNumber: string
   updatedOn: string | null
+  /** MLS neighborhood (address.neighborhood); kept for the sold index's neighborhood stats. */
+  neighborhood?: string
+  /** Sold rows only. */
+  soldPrice?: number
   images: string[]
   hideAddress: boolean
   address: {
@@ -260,4 +264,14 @@ export async function collectSitemapRows(
   // Global dedupe (slug twins may sit on different upstream pages), then the
   // stable sort that sitemap pages are sliced from.
   return sortSitemapRowsStable(dedupeSitemapRows(batches.flat()))
+}
+
+/**
+ * Sitemap lastmod source. A closed sale uses its sale date: the MLS keeps
+ * re-touching old records (updatedOn moves years after the sale), and a
+ * moving lastmod makes Google recrawl sold pages that did not change.
+ * Active listings keep updatedOn (price and status changes).
+ */
+export function sitemapLastmod(listing: { soldDate?: unknown; updatedOn?: unknown }): unknown {
+  return listing.soldDate || listing.updatedOn
 }

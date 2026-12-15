@@ -8,6 +8,7 @@ import type {
 } from '../types/aiContent.js'
 import { getMarketContext } from '../utils/aiPromptContext.js'
 import { tenant } from '../config/tenant.config.js'
+import { repliersHeaders } from '../lib/repliersContext.js'
 
 export class AIContentService {
   private anthropic: Anthropic
@@ -62,8 +63,8 @@ Respond with a JSON object containing:
 }`
 
     const message = await this.anthropic.messages.create({
-      model: 'claude-3-5-sonnet-20241022',
-      max_tokens: 4000,
+      model: 'claude-opus-5-5',
+      max_tokens: 16000,
       system: marketContext,
       messages: [
         {
@@ -73,7 +74,7 @@ Respond with a JSON object containing:
       ]
     })
 
-    const block = message.content[0]
+    const block = message.content.find((b) => b.type === 'text')
     const responseText = block && block.type === 'text' ? block.text : ''
 
     try {
@@ -127,8 +128,8 @@ Focus on:
 Respond with a JSON array of keyword objects.`
 
     const message = await this.anthropic.messages.create({
-      model: 'claude-3-5-sonnet-20241022',
-      max_tokens: 2000,
+      model: 'claude-opus-5-5',
+      max_tokens: 16000,
       system: getMarketContext('south-florida'),
       messages: [
         {
@@ -138,7 +139,7 @@ Respond with a JSON array of keyword objects.`
       ]
     })
 
-    const block = message.content[0]
+    const block = message.content.find((b) => b.type === 'text')
     const responseText = block && block.type === 'text' ? block.text : ''
 
     try {
@@ -218,8 +219,8 @@ Rules for the body 'text' module:
 - Engaging, valuable, and SEO-optimized`
 
     const message = await this.anthropic.messages.create({
-      model: 'claude-3-5-sonnet-20241022',
-      max_tokens: 3000,
+      model: 'claude-opus-5-5',
+      max_tokens: 16000,
       system: marketContext,
       messages: [
         {
@@ -229,7 +230,7 @@ Rules for the body 'text' module:
       ]
     })
 
-    const block = message.content[0]
+    const block = message.content.find((b) => b.type === 'text')
     const responseText = block && block.type === 'text' ? block.text : ''
 
     try {
@@ -309,7 +310,7 @@ Rules for the body 'text' module:
     if (!apiKey || !locationId) return null
     try {
       const url = `https://api.repliers.io/locations?locationId=${encodeURIComponent(locationId)}`
-      const res = await fetch(url, { headers: { 'REPLIERS-API-KEY': apiKey } })
+      const res = await fetch(url, { headers: repliersHeaders() })
       if (!res.ok) return null
       const json = await res.json() as { locations?: Array<{ demographics?: Record<string, unknown> }> }
       return json.locations?.[0]?.demographics ?? null
@@ -334,7 +335,7 @@ Rules for the body 'text' module:
       })
       if (city) params.set('city', city)
       const url = `https://csr-api.repliers.io/locations/autocomplete?${params}`
-      const res = await fetch(url, { headers: { 'REPLIERS-API-KEY': apiKey } })
+      const res = await fetch(url, { headers: repliersHeaders() })
       if (!res.ok) return null
       const data = await res.json() as Array<{ locationId?: string; name?: string }>
       const results = Array.isArray(data) ? data : []

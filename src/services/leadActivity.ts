@@ -1,6 +1,7 @@
 import { tenant } from '../config/tenant.config.js'
 import { logger } from './instances.js'
 import { enqueueFailedActivity } from './leadActivityQueue.js'
+import { markFromRuusterEvent } from './suresendLeadFields.js'
 import {
   applyTagsToPerson,
   createEventRaw,
@@ -164,6 +165,7 @@ export async function trackLeadActivity(
 export async function trackLeadActivitySafe(
   activity: LeadActivity,
 ): Promise<void> {
+  void markFromRuusterEvent(activity.email, activity.ruusterEvent)
   try {
     await trackLeadActivity(activity)
   } catch (err) {

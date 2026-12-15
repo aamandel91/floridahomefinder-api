@@ -126,3 +126,12 @@ export function slugify(value: string): string {
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
 }
+
+/**
+ * The name this MLS uses for a city or county. Repliers city and area filters
+ * are exact, and the feed spells St. Lucie without the period:
+ * "Port St. Lucie" has 0 listings, "Port St Lucie" has ~2,500.
+ */
+export function mlsPlaceName(name: string): string {
+  return name.replace(/\./g, '').trim()
+}

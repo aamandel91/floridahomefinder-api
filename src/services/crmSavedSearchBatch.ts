@@ -9,6 +9,7 @@
  */
 
 import type { Logger } from 'pino'
+import { alertEmailHistory, alertEmailStats } from './alertEmailLog.js'
 import type { AppConfig } from '../config.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
 import { SavedSearchModel, type ISavedSearch } from '../models/SavedSearch.js'
@@ -19,7 +20,9 @@ import type MagicLinkService from './magicLink.js'
 import type SendGridService from './sendgrid.js'
 import type { CrmListingPreview } from './crmSavedSearchEmail.js'
 import { openPixelTag, trackedListingUrl } from './emailEngagement.js'
+import { brandEmail, button, esc, homeCard, paragraph } from './emailLayout.js'
 import { savedSearchCriteriaKey } from './savedSearchCriteria.js'
+import { mlsCriteriaToParams, type MlsCriteria } from './mlsCriteria.js'
 import {
   RplClass,
   RplSortBy,
@@ -31,18 +34,7 @@ import type { RplListingsSearchDto } from '../validate/listings.js'
 export const CRM_BATCH_SIZE = 100
 export const CRM_MAX_SNAPSHOT = 2000
 
-const GOLD = '#7d6824'
-const NAVY = '#0F1621'
 const MAGIC_TTL_DAYS = 30
-
-function escapeHtml(s: string | undefined | null): string {
-  if (!s) return ''
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
 
 function formatPrice(n?: number): string | null {
   if (n == null || n <= 0) return null
@@ -106,6 +98,13 @@ function listingPreview(raw: Record<string, unknown>): CrmListingPreview | null 
 export function filtersToListingsSearchParams(
   filters: Record<string, unknown>,
 ): Partial<RplListingsSearchDto> {
+  // Agent-built MLS criteria define the whole search on their own.
+  if (filters['mls'] && typeof filters['mls'] === 'object') {
+    return {
+      ...mlsCriteriaToParams(filters['mls'] as MlsCriteria),
+      sortBy: RplSortBy.createdOnDesc,
+    } as Partial<RplListingsSearchDto>
+  }
   const listingStatus = String(filters['listingStatus'] || 'active')
   const type =
     listingStatus === 'rent' ? [RplType.Lease] : [RplType.Sale]
@@ -176,6 +175,18 @@ export function filtersToListingsSearchParams(
   }
   if (typeof filters['maxMaintenanceFee'] === 'number') {
     params.maxMaintenanceFee = filters['maxMaintenanceFee'] as number
+  }
+
+  // MLS yes/no features (auto-search "Homes picked for you"; same raw
+  // fields the site's filter bar and niche pages use).
+  if (typeof filters['zip'] === 'string' && filters['zip']) params.zip = filters['zip']
+  if (filters['pool'] === 'Y') params['raw.PoolPrivateYN'] = 'true'
+  if (filters['senior55'] === 'Y') params['raw.SeniorCommunityYN'] = 'true'
+  if (filters['senior55'] === 'N') params['raw.SeniorCommunityYN'] = 'false'
+  if (filters['membership'] === 'Y') params['raw.CustomProperty_MembershipRequiredYN'] = 'True'
+  if (filters['gated'] === 'Y') params['raw.CommunityFeatures'] = 'contains:Gated'
+  if (filters['golf'] === 'Y') {
+    params.amenities = [...new Set([...(params.amenities || []), 'Golf Course'])]
   }
 
   return params
@@ -400,7 +411,7 @@ export class CrmSavedSearchBatchService {
     Array<{
       searchId: string
       name: string
-      source: 'site_batch'
+      source: 'site_batch' | 'site_digest'
       deliveryStatus: string
       totalMatchCount?: number
       pendingCount: number
@@ -408,23 +419,83 @@ export class CrmSavedSearchBatchService {
       notificationFrequency?: string
       filters?: Record<string, unknown>
       createdAt?: Date
+      pausedReason?: string
+      sendTier?: string
+      emailsSent?: number
+      opens?: number
+      clicks?: number
+      lastOpenedAt?: Date
+      lastClickedAt?: Date
+      recentEmails?: Array<{
+        sentAt: Date
+        subject: string
+        homes: number
+        opens: number
+        clicks: number
+        clickedMlsNumbers: string[]
+      }>
     }>
   > {
+    const email = opts.email?.trim().toLowerCase()
     const query: Record<string, unknown> = {
       source: 'crm_widget',
       deliveryMode: 'site_batch',
     }
-    if (opts.email) query['email'] = opts.email.trim().toLowerCase()
+    if (email) query['email'] = email
     else if (opts.repliersClientId)
       query['repliersClientId'] = opts.repliersClientId
     else return []
 
-    const docs = await SavedSearchModel.find(query)
-      .sort({ createdAt: -1 })
-      .limit(100)
-      .lean()
+    // The lead's own site searches (daily digests) show in the widget too,
+    // with their email history, so the agent sees what alerts the lead gets.
+    const [batchDocs, digestDocs] = await Promise.all([
+      SavedSearchModel.find(query).sort({ createdAt: -1 }).limit(100).lean(),
+      email
+        ? SavedSearchModel.find({ email, deliveryMode: 'site_digest' })
+            .sort({ createdAt: -1 })
+            .limit(50)
+            .lean()
+        : Promise.resolve([]),
+    ])
 
-    return docs.map((d) => ({
+    const digestIds = digestDocs.map((d) => String(d._id))
+    const stats = await alertEmailStats(digestIds).catch(() => new Map())
+    const histories = await Promise.all(
+      digestIds.map((id) => alertEmailHistory(id, 10).catch(() => [])),
+    )
+
+    const digests = digestDocs.map((d, i) => {
+      const st = stats.get(String(d._id))
+      return {
+        searchId: String(d._id),
+        name: d.name,
+        source: 'site_digest' as const,
+        deliveryStatus: d.deliveryStatus,
+        totalMatchCount: d.totalMatchCount,
+        pendingCount: (d.pendingMlsNumbers || []).length,
+        sentCount: (d.sentMlsNumbers || []).length,
+        notificationFrequency: d.sendTier || 'daily',
+        filters: d.filters,
+        createdAt: d.createdAt,
+        ...(d.pausedReason ? { pausedReason: d.pausedReason } : {}),
+        ...(d.sendTier ? { sendTier: d.sendTier } : {}),
+        emailsSent: st?.emailsSent ?? 0,
+        opens: st?.opens ?? 0,
+        clicks: st?.clicks ?? 0,
+        ...(st?.lastOpenedAt ? { lastOpenedAt: st.lastOpenedAt } : {}),
+        ...(st?.lastClickedAt ? { lastClickedAt: st.lastClickedAt } : {}),
+        recentEmails: (histories[i] || []).map((h) => ({
+          sentAt: h.sentAt,
+          subject: h.subject,
+          homes: (h.mlsNumbers || []).length,
+          opens: h.opens,
+          clicks: h.clicks,
+          clickedMlsNumbers: h.clickedMlsNumbers || [],
+        })),
+      }
+    })
+
+    const batches = batchDocs.map((d) => ({
       searchId: String(d._id),
       name: d.name,
       source: 'site_batch' as const,
@@ -436,6 +507,7 @@ export class CrmSavedSearchBatchService {
       filters: d.filters,
       createdAt: d.createdAt,
     }))
+    return [...digests, ...batches]
   }
 
   async deleteForClient(
@@ -663,64 +735,50 @@ export class CrmSavedSearchBatchService {
 
     const remainingNote =
       opts.remainingCount > 0
-        ? `<p style="margin:12px 0 0;color:#555;font-size:14px;">We’ll send up to ${CRM_BATCH_SIZE} more matching homes tomorrow (${opts.remainingCount.toLocaleString()} still queued).</p>`
-        : `<p style="margin:12px 0 0;color:#555;font-size:14px;">That’s all the matching homes we have for this search right now.</p>`
+        ? `We’ll send up to ${CRM_BATCH_SIZE} more matching homes tomorrow (${opts.remainingCount.toLocaleString()} still queued).`
+        : 'That’s all the matching homes we have for this search right now.'
 
-    const cards = opts.listings.length
-      ? opts.listings
-          .map((l) => {
-            const price = formatPrice(l.listPrice)
-            const details = [
-              l.beds != null ? `${l.beds} bed` : null,
-              l.baths != null ? `${l.baths} bath` : null,
-              l.sqft != null ? `${l.sqft} sqft` : null,
-            ]
-              .filter(Boolean)
-              .join(' · ')
-            const href = trackedListingUrl(`${baseUrl}${l.urlPath}`, {
-              ...engagement,
-              mlsNumber: l.mlsNumber,
-            })
-            const img = l.imageUrl
-              ? `<img src="${escapeHtml(l.imageUrl)}" alt="" width="280" style="display:block;width:100%;max-width:280px;height:160px;object-fit:cover;border-radius:8px 8px 0 0;" />`
-              : ''
-            return `<a href="${escapeHtml(href)}" style="display:block;text-decoration:none;color:${NAVY};border:1px solid #ebe7db;border-radius:8px;overflow:hidden;margin:0 0 12px;">
-              ${img}
-              <div style="padding:12px 14px;">
-                <div style="font-weight:700;font-size:16px;">${escapeHtml(price || 'Price on request')}</div>
-                <div style="font-size:13px;color:#444;margin-top:4px;">${escapeHtml(l.addressLine)}</div>
-                <div style="font-size:12px;color:#777;">${escapeHtml(l.cityLine)}</div>
-                ${details ? `<div style="font-size:12px;color:#666;margin-top:4px;">${escapeHtml(details)}</div>` : ''}
-              </div>
-            </a>`
-          })
-          .join('')
-      : ''
+    const cards = opts.listings
+      .map((l) => {
+        const details = [
+          l.beds != null ? `${l.beds} bd` : null,
+          l.baths != null ? `${l.baths} ba` : null,
+          l.sqft != null ? `${Number(l.sqft).toLocaleString('en-US')} sqft` : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+        const href = trackedListingUrl(`${baseUrl}${l.urlPath}`, {
+          ...engagement,
+          mlsNumber: l.mlsNumber,
+        })
+        return homeCard({
+          url: href,
+          imageUrl: l.imageUrl,
+          headline: formatPrice(l.listPrice) || 'Price on request',
+          details,
+          addressLine: l.addressLine,
+          cityLine: l.cityLine,
+        })
+      })
+      .join('')
 
-    const html = `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#f7f5ef;font-family:Georgia,serif;">
-      <div style="max-width:560px;margin:24px auto;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #ebe7db;">
-        <div style="background:${NAVY};color:#fff;padding:20px 24px;">
-          <div style="font-size:13px;letter-spacing:0.08em;text-transform:uppercase;color:${GOLD};">${escapeHtml(team)}</div>
-          <div style="font-size:22px;font-weight:700;margin-top:6px;">${escapeHtml(opts.searchName)}</div>
-        </div>
-        <div style="padding:24px;">
-          <p style="margin:0 0 12px;font-size:16px;color:${NAVY};">${greeting}</p>
-          <p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#333;">
-            ${
-              opts.isWelcome
-                ? `We saved a search matching <strong>${opts.totalMatchCount.toLocaleString()}</strong> homes. Here are the first <strong>${opts.listings.length}</strong>.`
-                : `Here are the next <strong>${opts.listings.length}</strong> homes from your saved search.`
-            }
-          </p>
-          ${cards}
-          ${remainingNote}
-          <p style="margin:20px 0 0;">
-            <a href="${escapeHtml(viewUrl)}" style="display:inline-block;background:${GOLD};color:#fff;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:8px;">View saved searches</a>
-          </p>
-        </div>
-      </div>
-      ${openPixelTag(baseUrl, engagement)}
-    </body></html>`
+    const body = [
+      paragraph(
+        opts.isWelcome
+          ? `${esc(greeting)} we set up <strong>${esc(opts.searchName)}</strong> for you. <strong>${opts.totalMatchCount.toLocaleString()}</strong> homes match. Here are the first <strong>${opts.listings.length}</strong>.`
+          : `${esc(greeting)} here are the next <strong>${opts.listings.length}</strong> homes from <strong>${esc(opts.searchName)}</strong>.`,
+      ),
+      cards,
+      paragraph(remainingNote, true),
+      button('See my saved searches', viewUrl),
+    ].join('')
+    const html = brandEmail({
+      headline: opts.isWelcome
+        ? `We found ${opts.totalMatchCount.toLocaleString()} homes for you`
+        : `${opts.listings.length} more homes for you`,
+      body: body + openPixelTag(baseUrl, engagement),
+      why: `You get this because ${team} set up this search for you on ${backendTenant.brand.domainDisplay}.`,
+    })
 
     const text = [
       greeting,

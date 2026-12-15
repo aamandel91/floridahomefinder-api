@@ -21,10 +21,14 @@ import {
   shouldEnrollBuyerAutomation,
   type PersonLeadRoutingState,
 } from './suresendLeadDefaults.js'
+import { resolveReferralAgent } from './referralAgents.js'
 import {
   personHasEmail,
+  primaryEmail,
+  readRelationships,
   phonesForUpdate,
   readPersonPhones,
+  readTagNames,
   type PersonPhone,
 } from './suresendPersonMatch.js'
 
@@ -61,6 +65,8 @@ export type SureSendLeadInput = {
   source?: string
   tags?: string[]
   assignedUserId?: string
+  /** Team member slug from an agent referral link (?ref=). */
+  referralAgent?: string
   propertyAddress?: string
   mlsNumber?: string
   customFields?: Record<string, string | number | boolean>
@@ -96,6 +102,7 @@ const TAG_MAP: Record<string, string[]> = {
   pricing_request: ['website_lead', 'Website Pricing Question'],
   // Lender follow-up only. `website_lead` starts the standard buyer drip.
   financing_request: ['Website Financing Requested', 'Requested Financing'],
+  insurance_request: ['website_lead', 'Website Insurance Quote Requested'],
   open_house: ['website_lead', 'open_house', 'in_person', 'openhouse-attendee'],
   offer: ['website_lead', 'offer_interest', 'hot_lead'],
   offer_request: ['website_lead', 'offer_interest', 'hot_lead', 'Website Start An Offer'],
@@ -105,6 +112,35 @@ const TAG_MAP: Record<string, string[]> = {
 }
 
 const PARTIAL_TAG = 'incomplete-registration'
+
+// SureSend's built-in event types (developers.suresend.ai/docs/events-guide).
+// Built-in types get SureSend's own labels and property-activity handling
+// (e.g. the propertyInquiry trigger); formType stays in metadata.
+const PROPERTY_INQUIRY_FORMS = new Set([
+  'tour_request', 'contact', 'contact_request', 'documents_request', 'history_request',
+  'cma_request', 'prequalification_request', 'hoa_request', 'pricing_request',
+  'financing_request', 'offer', 'offer_request',
+])
+const SEARCH_ALERT_SOURCES = new Set([
+  'site_save_search', 'city_page_alerts', 'neighborhood_alert', 'neighborhood_monthly_snapshot',
+])
+
+/** SureSend event type for a lead form. Exported for unit tests. */
+export function leadEventType(input: SureSendLeadInput): string {
+  const formType = input.formType || ''
+  const source = input.source || ''
+  if (formType === 'registration') return 'registration'
+  if (formType === 'open_house') return 'visited_open_house'
+  if (formType === 'estimate' || source === 'sell_page') return 'seller_inquiry'
+  if (formType === 'notification') {
+    return SEARCH_ALERT_SOURCES.has(source) ? 'saved_property_search' : 'form_submission'
+  }
+  if (PROPERTY_INQUIRY_FORMS.has(formType)) {
+    return input.mlsNumber || input.propertyAddress ? 'property_inquiry' : 'general_inquiry'
+  }
+  return 'form_submission'
+}
+
 
 const CLICK_TAGS = new Set(['Website Call Clicked', 'Website Text Clicked'])
 
@@ -391,6 +427,10 @@ function personBody(input: {
 function noteSubject(input: SureSendLeadInput): string {
   const address = input.propertyAddress || 'Website'
   switch (input.formType) {
+    case 'registration':
+      return input.propertyAddress
+        ? `Website Sign-Up — viewing ${input.propertyAddress}`
+        : 'Website Sign-Up'
     case 'tour_request':
       return `Tour Request — ${address}`
     case 'open_house':
@@ -409,6 +449,8 @@ function noteSubject(input: SureSendLeadInput): string {
       return `Prequalification Request — ${address}`
     case 'financing_request':
       return `Financing Request — ${address}`
+    case 'insurance_request':
+      return `Insurance Quote Request — ${address}`
     case 'hoa_request':
       return `HOA Information Request — ${address}`
     case 'pricing_request':
@@ -468,6 +510,9 @@ type PersonSearchHit = PersonLeadRoutingState & {
   phones?: PersonPhone[]
   source?: string
   customFields?: Record<string, unknown>
+  tags?: string[]
+  /** SureSend pond the person sits in (assignedPondId), if any. */
+  pondId?: string
 }
 
 let cachedDefaultAssignedUserId: string | null = null
@@ -549,6 +594,8 @@ async function searchByEmail(email: string): Promise<PersonSearchHit[]> {
       phones: Array.isArray(row?.phones) ? readPersonPhones(row) : undefined,
       source: typeof row?.source === 'string' ? row.source : undefined,
       customFields: readCustomFieldsRecord(row?.customFields),
+      tags: readTagNames(row?.tags),
+      pondId: row?.assignedPondId != null && row.assignedPondId !== '' ? String(row.assignedPondId) : undefined,
     }))
     .filter((row) => row.id)
 }
@@ -681,6 +728,123 @@ export async function findPersonRoutingByEmail(
   return hit ? { id: hit.id, stage: hit.stage, assignedUserId: hit.assignedUserId } : null
 }
 
+let relationshipsLogged = false
+
+/**
+ * The lead's spouse / partner in SureSend (contact relationships), with
+ * emails. Empty when SureSend is not configured, the lead is not found, or
+ * the API returns no relationships. Logs once whether the field came back.
+ */
+export async function findHouseholdContactsByEmail(
+  email: string,
+): Promise<Array<{ email: string; name?: string }>> {
+  const normalized = email.trim().toLowerCase()
+  if (!normalized || !config.suresend.apiToken) return []
+  const hit = (await searchByEmail(normalized))[0]
+  if (!hit) return []
+  const raw = await request<Record<string, unknown>>(`/people/${hit.id}`)
+  const { present, list } = readRelationships(raw)
+  if (!relationshipsLogged) {
+    relationshipsLogged = true
+    console.info(`[SureSend] person record ${present ? 'includes' : 'has no'} relationships field`)
+  }
+  const out: Array<{ email: string; name?: string }> = []
+  for (const rel of list.slice(0, 3)) {
+    let relEmail = rel.emails[0]
+    if (!relEmail && rel.personId) {
+      try {
+        relEmail = primaryEmail(await request<Record<string, unknown>>(`/people/${rel.personId}`))
+      } catch (err) {
+        console.error('[SureSend] Failed to load related person:', err)
+      }
+    }
+    if (relEmail) out.push({ email: relEmail, ...(rel.name ? { name: rel.name } : {}) })
+  }
+  return out
+}
+
+/**
+ * Email and name of the SureSend user assigned to the person with this exact
+ * email, or null (no match, no agent, agent has no email, not configured).
+ */
+let usersCache: { at: number; users: SureSendUser[] } | null = null
+
+/**
+ * Email, name and phone of the SureSend user assigned to the person with this
+ * exact email, or null (no match, no agent, agent has no email, not configured).
+ */
+export async function findAssignedAgentByEmail(
+  email: string,
+): Promise<{ email: string; name?: string; phone?: string } | null> {
+  const normalized = email.trim().toLowerCase()
+  if (!normalized || !config.suresend.apiToken) return null
+  const userId = (await searchByEmail(normalized))[0]?.assignedUserId
+  if (!userId) return null
+  if (!usersCache || Date.now() - usersCache.at > 10 * 60_000) {
+    usersCache = { at: Date.now(), users: await listUsers() }
+  }
+  const user = usersCache.users.find((u) => u.id === String(userId))
+  if (!user?.email) return null
+  const name = `${user.firstName} ${user.lastName}`.trim()
+  return { email: user.email, ...(name ? { name } : {}), ...(user.phone ? { phone: user.phone } : {}) }
+}
+
+/** Source and custom fields of the person with this exact email (null = no match / not configured). */
+export async function findPersonOriginByEmail(
+  email: string,
+): Promise<{ source?: string; customFields?: Record<string, unknown> } | null> {
+  const normalized = email.trim().toLowerCase()
+  if (!normalized || !config.suresend.apiToken) return null
+  const hit = (await searchByEmail(normalized))[0]
+  return hit ? { source: hit.source, customFields: hit.customFields } : null
+}
+
+/** The person's SureSend stage by exact email, or undefined (no match / not configured). */
+export async function findPersonStageByEmail(email: string): Promise<string | undefined> {
+  const normalized = email.trim().toLowerCase()
+  if (!normalized || !config.suresend.apiToken) return undefined
+  const existing = await searchByEmail(normalized)
+  return existing[0]?.stage || undefined
+}
+
+/**
+ * Ids of the SureSend ponds named like "Do Not Contact" / "DNC" (Andy's is
+ * "DNC Pond"). GET /ponds; people carry assignedPondId.
+ */
+export async function doNotContactPondIds(): Promise<Set<string>> {
+  const raw = await request<{ ponds?: any[]; data?: any[] } | any[]>('/ponds')
+  const rows = Array.isArray(raw) ? raw : raw.ponds || raw.data || []
+  return new Set(
+    rows
+      .filter((p) => /do\s*not\s*contact|\bdnc\b/i.test(String(p?.name || '')))
+      .map((p) => String(p.id)),
+  )
+}
+
+/** Stage and pond of the person with this exact email ({} = no match). */
+export async function findPersonStageAndPondByEmail(email: string): Promise<{ stage?: string; pondId?: string }> {
+  const normalized = email.trim().toLowerCase()
+  if (!normalized || !config.suresend.apiToken) return {}
+  const hits = await searchByEmail(normalized)
+  return {
+    stage: hits[0]?.stage || undefined,
+    pondId: hits.find((h) => h.pondId)?.pondId,
+  }
+}
+
+/**
+ * Whether the person with this exact email has the tag (case-insensitive).
+ * undefined = SureSend not configured or no person found.
+ */
+export async function personHasTag(email: string, tag: string): Promise<boolean | undefined> {
+  const normalized = email.trim().toLowerCase()
+  if (!normalized || !config.suresend.apiToken) return undefined
+  const existing = await searchByEmail(normalized)
+  if (!existing.length) return undefined
+  const want = tag.trim().toLowerCase()
+  return existing.some((p) => (p.tags || []).some((t) => t.trim().toLowerCase() === want))
+}
+
 export type SureSendActivityProperty = {
   mlsNumber?: string
   address?: string
@@ -750,7 +914,7 @@ export async function createTaskForPerson(
 
 export async function syncLead(
   raw: SureSendLeadInput,
-): Promise<{ personId: string; submissionId: string }> {
+): Promise<{ personId: string; submissionId: string; assignedUserId?: string }> {
   const input =
     raw.formType === 'financing_request' ? await withLenderFollowUp(raw) : raw
   const email = String(input.email || '').trim()
@@ -770,6 +934,17 @@ export async function syncLead(
   let personCrmSource = resolveSureSendPersonSource(input)
   let omitPersonSource = false
   let sessionNote = input.websiteSessionNote?.trim()
+  // Keep an existing contact's original source (first touch, e.g. Zillow or
+  // another website). Only new contacts get this site's source.
+  if (personId && !chatGptVisit && (await resolveExistingPersonSource(existing[0]))) {
+    omitPersonSource = true
+  }
+  // A nickname from the name, e.g. "Robert Smith (Bob)": note it once, when the
+  // contact is created, instead of keeping it in the last name.
+  if (isNewPerson && providedName?.nickname) {
+    const line = `Goes by: ${providedName.nickname}`
+    sessionNote = sessionNote ? `${sessionNote}\n\n${line}` : line
+  }
 
   if (chatGptVisit) {
     if (!personId) {
@@ -822,7 +997,20 @@ export async function syncLead(
     }
   }
 
-  const defaultAssignedUserId = await resolveDefaultAssignedUserId()
+  // Agent referral link: that agent replaces the default assignee, so it
+  // never overrides an explicit assignee or an existing lead's agent.
+  const referral = input.referralAgent
+    ? await resolveReferralAgent(input.referralAgent).catch((err) => {
+        console.error('[SureSend] referral agent lookup failed:', err)
+        return null
+      })
+    : null
+  if (referral) {
+    const line = `Came through ${referral.name}'s referral link.`
+    sessionNote = sessionNote ? `${sessionNote}\n\n${line}` : line
+  }
+  const defaultAssignedUserId =
+    referral?.crmUserId ?? (await resolveDefaultAssignedUserId())
   const routing = mergeLeadRoutingFields({
     isNew: isNewPerson,
     inputAssignedUserId: input.assignedUserId,
@@ -912,7 +1100,7 @@ export async function syncLead(
     submissionEvent = await request('/events', {
       method: 'POST',
       body: JSON.stringify({
-        type: 'form_submission',
+        type: leadEventType(input),
         personId,
         ...(input.propertyAddress || input.mlsNumber
           ? {
@@ -987,23 +1175,52 @@ export async function syncLead(
     }
   }
 
-  if (input.consentText) {
-    try {
-      const dateLine = input.consentPolicyDate
-        ? `\n\nPolicy dated: ${input.consentPolicyDate}`
-        : ''
-      await request('/notes', {
-        method: 'POST',
-        body: JSON.stringify({
-          personId,
-          subject: 'TCPA Consent',
-          body: `${input.consentText}${dateLine}`,
-        }),
-      })
-    } catch (err) {
-      console.error('[SureSend] Failed to create TCPA consent note:', err)
-    }
+  return {
+    personId,
+    submissionId: submissionIdForLead(submissionEvent, personId),
+    // The lead's agent: a new assignee, else the one they already had.
+    assignedUserId: routing.assignedUserId || existingRouting?.assignedUserId?.trim() || undefined,
   }
+}
 
-  return { personId, submissionId: submissionIdForLead(submissionEvent, personId) }
+// ─── "FHF | ..." lead-activity fields (services/suresendLeadFields.ts) ────
+
+export type SureSendCustomFieldDef = { key: string; label: string; type?: string }
+
+/** Account custom-field definitions (GET /customFields, every page). */
+export async function listCustomFields(): Promise<SureSendCustomFieldDef[]> {
+  const out: SureSendCustomFieldDef[] = []
+  for (let page = 1; page <= 50; page++) {
+    const raw = await request<{
+      customFields?: Array<Record<string, unknown>>
+      meta?: { total_pages?: number }
+    }>(`/customFields?limit=100&page=${page}`)
+    for (const row of raw.customFields ?? []) {
+      const key = String(row['name'] ?? '')
+      const label = String(row['label'] ?? '')
+      if (!key || !label) continue
+      out.push({
+        key,
+        label,
+        ...(typeof row['fieldType'] === 'string' ? { type: row['fieldType'] } : {}),
+      })
+    }
+    if (page >= (raw.meta?.total_pages ?? 1)) break
+  }
+  return out
+}
+
+/**
+ * Update only custom fields on a person. The PUT carries nothing else, so
+ * phones, emails, source and assignee are left untouched (PUT phones/emails
+ * would replace all values).
+ */
+export async function updatePersonCustomFields(
+  personId: string,
+  customFields: Record<string, string | number>,
+): Promise<void> {
+  await request(`/people/${personId}`, {
+    method: 'PUT',
+    body: JSON.stringify({ customFields }),
+  })
 }

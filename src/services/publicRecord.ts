@@ -4,6 +4,7 @@
  */
 
 import config from '../config.js'
+import { repliersHeaders } from '../lib/repliersContext.js'
 
 const REPLIERS_BASE = config.repliers.base_url || 'https://api.repliers.io'
 const API_KEY = config.repliers.api_key || ''
@@ -36,7 +37,7 @@ async function fetchLocations(
   const res = await fetch(`${REPLIERS_BASE}/locations?${params}`, {
     headers: {
       Accept: 'application/json',
-      'REPLIERS-API-KEY': API_KEY,
+      ...repliersHeaders(),
     },
     signal: AbortSignal.timeout(20_000),
   })

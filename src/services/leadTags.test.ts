@@ -97,6 +97,11 @@ assert.ok(financingTags.includes('Requested Financing'))
 assert.ok(financingTags.includes('Website Financing Requested'), 'existing tag kept')
 assert.ok(!financingTags.includes('website_lead'), 'buyer drip still suppressed')
 
+// ─── Insurance quote form (broker CTA on the listing page) ─────
+const insuranceTags = resolveTags({ email: 'l@x.com', formType: 'insurance_request' })
+assert.ok(insuranceTags.includes('Website Insurance Quote Requested'))
+assert.ok(insuranceTags.includes('website_lead'), 'insurance requester is still a buyer lead')
+
 // ─── Tour / offer already tagged (no duplicates added) ─────────
 const tourTags = resolveTags({ email: 'l@x.com', formType: 'tour_request' })
 assert.ok(tourTags.includes('Website Tour Requested'))

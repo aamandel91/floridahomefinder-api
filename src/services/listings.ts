@@ -201,12 +201,19 @@ export default class ListingsService {
     private config: AppConfig
   ) {}
 
-  private ensureRequiredFields(params: { fields?: string }) {
+  private ensureRequiredFields(params: { fields?: string }, lean = false, fieldsOnly = false) {
     let { fields = '' } = params
     // Item 44 — never pass bare `raw` (or confidential raw.*) upstream.
     fields = sanitizeRepliersFieldsParam(fields) ?? ''
     const fieldsArr = fields.split(',')
-    fieldsArr.push('status', 'lastStatus', 'permissions', 'address', 'duplicates', 'boardId', 'images', 'imagesScore', 'mlsNumber', 'details', 'map', 'class', 'type', 'listPrice', 'listDate', 'soldPrice', 'soldDate', 'timestamps', 'history', 'office')
+    // Fields the scrubber reads. Lean (search-bar typeahead) stops here so
+    // Repliers does not send photos, history and details nobody shows.
+    fieldsArr.push('status', 'lastStatus', 'permissions', 'address', 'duplicates', 'boardId', 'mlsNumber', 'map', 'class', 'type', 'listPrice', 'soldPrice', 'soldDate')
+    // fieldsOnly: the caller's own field list is all it will receive, so do
+    // not ask Repliers for photos, history and details it would drop.
+    if (!lean && !(fieldsOnly && fields.trim())) {
+      fieldsArr.push('images', 'imagesScore', 'photoCount', 'details', 'listDate', 'timestamps', 'history', 'office')
+    }
     // Item 45 — seller-controlled RESO flags (Delayed Marketing / internet opt-out / AVM).
     fieldsArr.push(...SELLER_FLAG_RAW_FIELDS)
     fields = [...new Set(fieldsArr.filter(Boolean))].join(',')
@@ -257,8 +264,10 @@ export default class ListingsService {
   @scrubbed('listings')
   async search(params: RplListingsSearchDto) {
     const t0 = Date.now()
-    const { app_state: _state, ...rplParams } = params
+    const { app_state: _state, lean, fieldsOnly, ...rplParams } = params
     rplParams.displayInternetEntireListing = RplYesNo.Y
+    const trimToCallerFields =
+      fieldsOnly === true && Boolean(sanitizeRepliersFieldsParam(rplParams.fields ?? '')?.trim())
 
     // ── Club-communities-only tenant scope ────────────────────────────────────
     // For the `countryclub` tenant (`siteScope.listingFilter ===
@@ -275,7 +284,7 @@ export default class ListingsService {
     if (!hasNonMapGeoConstraint(rplParams)) {
       ;(rplParams as any).map = clampMapToSouthFl(rplParams.map as any)
     }
-    this.ensureRequiredFields(rplParams)
+    this.ensureRequiredFields(rplParams, lean === true, trimToCallerFields)
     // Full baths, not total. Rewrite before the cache key so a stored
     // minBaths=3 response (which included 2 full + 1 half) is not reused.
     const fullBathParams = rewriteZeroResultRawFilters(
@@ -292,7 +301,13 @@ export default class ListingsService {
     // Also strip `pageNum` from the key so page-1 and page-2 are separate keys
     // but `fields` variance doesn't fragment the cache unnecessarily.
     const { fields: _cacheFields, displayInternetEntireListing: _diel, ...cacheParams } = rplParams as any
-    const cacheKey = JSON.stringify(cacheParams)
+    // Lean results lack photos/history, so they never share a full result's key.
+    // A caller-trimmed result holds only its own fields, so its key includes them.
+    const cacheKey = JSON.stringify(
+      trimToCallerFields
+        ? { ...cacheParams, fields: _cacheFields }
+        : lean === true ? { ...cacheParams, lean: true } : cacheParams,
+    )
 
     // ── 1a. Redis L1 cache (sub-ms lookup, 1-hour TTL) ────────────────────────
     const tRedis = Date.now()
@@ -480,10 +495,11 @@ export default class ListingsService {
   }
   @scrubbed()
   async single(params: RplListingsSingleDto) {
-    const rplParams = { ...params }
+    const { lean, ...rplParams } = params
     // Item 45 — always request seller-controlled RESO flags so validateAvailability
     // can 404 internet-opt-out / Delayed Marketing listings for guests.
-    this.ensureRequiredFields(rplParams)
+    // Lean: card photo carousels fetch only the photo list (no details/history).
+    this.ensureRequiredFields(rplParams, lean === true)
     // Repliers expects repeated locationsType params, not a comma-joined string.
     if (Array.isArray(rplParams.locationsType)) {
       rplParams.locationsType = rplParams.locationsType.flatMap((entry) =>

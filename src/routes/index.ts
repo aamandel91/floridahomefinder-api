@@ -1,9 +1,12 @@
 import { Router } from 'express'
 import { requireAdminApi } from '../middleware/auth.js'
 import { requireSiteOrigin } from '../middleware/rateLimit.js'
+import { blockSpamCountries, contactFormRateLimit } from '../middleware/spamGuard.js'
 import authRouter from './auth.js'
 import blogsRouter from './blogs.js'
 import adminRouter from './admin.js'
+import adminMediaRouter from './adminMedia.js'
+import adminToolsRouter from './adminTools.js'
 import listingsRouter from './listings.js'
 import favoritesRouter from './favorites.js'
 import searchesRouter from './searches.js'
@@ -19,6 +22,7 @@ import marketReportsRouter, {
 import statsRouter from './stats.js'
 import vtourRouter from './vtour.js'
 import agentRouter from './agent.js'
+import smsAlertsRouter from './smsAlerts.js'
 import webhooksRouter from './webhooks/index.js'
 import organizationRouter from './organization.js'
 import leadsRouter from './leads.js'
@@ -30,6 +34,9 @@ import contactRouter from './contact.js'
 import autosuggestRouter from './autosuggest.js'
 import searchWithSchoolsRouter from './searchWithSchools.js'
 import seoMetaTemplatesRouter from './seoMetaTemplates.js'
+import nichesRouter from './niches.js'
+import neighborhoodPagesRouter from './neighborhoodPages.js'
+import zipsRouter from './zips.js'
 import relatedBlogPostsRouter from './relatedBlogPosts.js'
 import areasRouter from './areas.js'
 import citiesAdminRouter from './citiesAdmin.js'
@@ -44,24 +51,36 @@ import publicSettingsRouter from './publicSettings.js'
 import unsubscribeRouter from './unsubscribe.js'
 import communitiesRouter from './communities.js'
 import walkScoresRouter from './walkScores.js'
+import googleReviewsRouter from './googleReviews.js'
 import exactSearchRouter from './exactSearch.js'
 import suresendRouter from './suresend.js'
 import emailEngagementRouter from './emailEngagement.js'
+import savedSearchAlertsRouter from './savedSearchAlerts.js'
+import pushRouter from './push.js'
 import teamRouter from './team.js'
 import aiAssistantRouter from './aiAssistant.js'
 import mcpRouter from './mcp.js'
 import seoPagesRouter from './seoPages.js'
+import siteCoBuyersRouter from './siteCoBuyers.js'
+import browseRouter from './browse.js'
+import agentSearchesRouter from './agentSearches.js'
 
 const router = Router()
 
+// Before /auth so its routes win over /auth/site-favorites/:mlsNumber.
+router.use('/auth/site-favorites/co-buyers', siteCoBuyersRouter)
 router.use('/auth', authRouter)
 router.use('/blogs', blogsRouter)
 router.use('/admin', requireAdminApi, adminRouter)
+router.use('/admin', requireAdminApi, adminMediaRouter)
+router.use('/admin', requireAdminApi, adminToolsRouter)
 router.use('/admin/home-value', requireAdminApi, homeValueAdminRouter)
 router.use('/admin/cma', requireAdminApi, cmaAdminRouter)
 router.use('/admin/market-reports', requireAdminApi, marketReportsAdminRouter)
 router.use('/admin/market-comparisons', requireAdminApi, marketComparisonsAdminRouter)
 router.use('/listings', listingsRouter)
+router.use('/browse', browseRouter)
+router.use('/agent-searches', agentSearchesRouter)
 router.use('/ai-assistant', aiAssistantRouter)
 router.use('/favorites', favoritesRouter)
 router.use('/searches', searchesRouter)
@@ -81,13 +100,23 @@ router.use('/content-pages', contentPagesRouter)
 router.use('/navigation', navigationRouter)
 router.use('/ai-content', aiContentRouter)
 router.use('/places', placesRouter)
-router.use('/contact', contactRouter)
+router.use(
+  '/contact',
+  blockSpamCountries((req, res) => {
+    res.json(req.path === '/estimate-lead' ? { id: '0' } : 'OK')
+  }),
+  contactFormRateLimit,
+  contactRouter,
+)
 router.use('/autosuggest', autosuggestRouter)
 router.use('/search', requireSiteOrigin, exactSearchRouter)
 router.use('/searches-with-schools', requireSiteOrigin, searchWithSchoolsRouter)
 // Alias matching the frontend client path (APISearch.searchWithSchools).
 router.use('/search', requireSiteOrigin, searchWithSchoolsRouter)
 router.use('/seo-meta-templates', seoMetaTemplatesRouter)
+router.use('/niches', nichesRouter)
+router.use('/neighborhood-pages', neighborhoodPagesRouter)
+router.use('/zips', zipsRouter)
 router.use('/related-blog-posts', relatedBlogPostsRouter)
 router.use('/areas', areasRouter)
 // Admin-managed cities live under /cities-admin so they cannot shadow the
@@ -108,8 +137,12 @@ router.use('/public-settings', publicSettingsRouter)
 router.use('/unsubscribe', unsubscribeRouter)
 router.use('/communities', communitiesRouter)
 router.use('/walk-scores', walkScoresRouter)
+router.use('/google-reviews', googleReviewsRouter)
 router.use('/suresend', suresendRouter)
 router.use('/email-engagement', emailEngagementRouter)
+router.use('/saved-search-alerts', savedSearchAlertsRouter)
+router.use('/push', pushRouter)
+router.use('/sms-alerts', smsAlertsRouter)
 router.use('/team', teamRouter)
 // MCP (Model Context Protocol) — API-key auth handled inside the router.
 router.use('/mcp', mcpRouter)

@@ -1,10 +1,14 @@
 import { Router, Request, Response } from 'express'
 import dayjs from 'dayjs'
 import config from '../config.js'
+import { trackCronRequests, recordCronRun } from '../lib/cronRuns.js'
 import { repliersListings, listingAlertsService, adminSettingsService, crmSavedSearchEmailService, crmSavedSearchBatchService, siteSavedSearchDigestService, mlsSubdivisionCurationService } from '../services/instances.js'
 import { elasticsearchListingsService, elasticsearchSeoPagesService } from '../services/instances.js'
 import { syncSeoPages } from '../services/seoPagesSync.js'
 import { removeExpiredLeadTags } from '../services/leadTags.js'
+import { processSavedHomeAlerts } from '../services/savedHomeAlerts.js'
+import { processOpenHouseEmails } from '../services/openHouseEmail.js'
+import { queueAllSiteUsers, syncLeadFields } from '../services/suresendLeadFields.js'
 import { RplStandardStatus, RplStatus, RplType } from '../types/repliers.js'
 import type { RplListingsSingle } from '../services/repliers/listings.js'
 import { MlsCityModel } from '../models/City.js'
@@ -14,16 +18,22 @@ import type { IMarketTimelineEntry } from '../models/CityMarketStats.js'
 import { ClubModel } from '../models/Club.js'
 import { CommunityAliasModel } from '../models/CommunityAlias.js'
 import type { MergeType } from '../models/CommunityAlias.js'
-import { activeCities, activeCounties, slugify } from '../config/activeMarkets.js'
+import { activeCities, activeCounties, mlsPlaceName, slugify } from '../config/activeMarkets.js'
 import { countyIsSelected } from '../lib/countyName.js'
-import { allSubTypes, buildSubTypeFilters } from '../config/subTypes.js'
+import { buildSubTypeFilters } from '../config/subTypes.js'
+import { getNiches } from '../services/niches.js'
 import type { SearchAreaBounds } from '../types/searchArea.js'
 import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
+import { priceSegments, type PriceRange } from '../lib/repliersPriceSegments.js'
 import { setInRedis, invalidatePattern, getFromRedis, setListingSingleInRedis } from '../lib/listingsRedisCache.js'
 import { refreshListingSitemapEsCache } from '../services/listingSitemapEs.js'
+import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
+import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
+import { syncZipProfiles } from '../services/zipProfiles.js'
 import { listingsService, statsService } from '../services/instances.js'
 import { clubMarketStatsScope } from '../lib/clubMarketStatsScope.js'
 import { runReverseProspecting, latestReverseProspectReport } from '../services/reverseProspecting.js'
+import { repliersHeaders } from '../lib/repliersContext.js'
 
 /** Convert an as-listed HOA amount to a monthly equivalent using MLS frequency. */
 function hoaToMonthly(amount: number, frequency?: string | null): number {
@@ -102,7 +112,7 @@ async function fetchCountyNeighborhoodMap(
   county: string,
 ): Promise<Map<string, string[]>> {
   const headers = {
-    'REPLIERS-API-KEY': config.repliers.api_key,
+    ...repliersHeaders(),
     'Content-Type': 'application/json',
   }
   const collected: RepliersLocationEntry[] = []
@@ -135,6 +145,9 @@ async function fetchCountyNeighborhoodMap(
 
 const router = Router()
 
+// Jobs page: log every authorized run.
+router.use(trackCronRequests)
+
 /**
  * Middleware: require CRON_SECRET header to protect this route.
  */
@@ -155,23 +168,57 @@ function requireCronSecret(req: Request, res: Response, next: () => void) {
  * POST /cron/listings-sync
  *
  * Fetches listings from every configured board and upserts them into
- * Elasticsearch (powers /listings/map-pins). Default: last 48 hours.
- * Body `{ "full": true }` (or `?full=1`) pulls all active/unavailable
- * listings for a cold start / weekly rebuild.
+ * Elasticsearch (powers /listings/map-pins). Default: active and
+ * unavailable listings updated since yesterday. Body `{ "full": true }`
+ * (or `?full=1`) pulls every active listing for a cold start / weekly
+ * rebuild.
  *
  * Auth: x-cron-secret: <CRON_SECRET>
  */
+/**
+ * POST /cron/runs — the website's Vercel crons report their runs here.
+ * Body: { job, status: 'ok'|'failed', startedAt, finishedAt?, httpStatus?, error?, trigger? }
+ */
+router.post('/runs', requireCronSecret, async (req: Request, res: Response) => {
+  const b = (req.body ?? {}) as Record<string, unknown>
+  const job = typeof b['job'] === 'string' ? b['job'].trim() : ''
+  const startedAt = new Date(String(b['startedAt'] ?? ''))
+  if (!/^[a-z0-9-]{1,64}$/.test(job) || Number.isNaN(startedAt.getTime())) {
+    res.status(400).json({ error: 'job and startedAt are required' })
+    return
+  }
+  const finishedAt = b['finishedAt'] ? new Date(String(b['finishedAt'])) : undefined
+  await recordCronRun({
+    job,
+    source: 'website',
+    status: b['status'] === 'failed' ? 'failed' : 'ok',
+    httpStatus: typeof b['httpStatus'] === 'number' ? b['httpStatus'] : undefined,
+    trigger: b['trigger'] === 'manual' ? 'manual' : 'schedule',
+    error: typeof b['error'] === 'string' ? b['error'].slice(0, 500) : undefined,
+    startedAt,
+    finishedAt: finishedAt && !Number.isNaN(finishedAt.getTime()) ? finishedAt : undefined,
+    durationMs: finishedAt ? finishedAt.getTime() - startedAt.getTime() : undefined,
+  })
+  res.status(204).end()
+})
+
 router.post('/listings-sync', requireCronSecret, async (req: Request, res: Response) => {
   const startedAt = Date.now()
   const full =
     req.query['full'] === '1' ||
     req.query['full'] === 'true' ||
     (req.body && typeof req.body === 'object' && (req.body as { full?: unknown }).full === true)
+  // minUpdatedOn is a date, so "since yesterday" already covers every hourly
+  // run (48h re-copied ~24k listings every hour).
   const updatedOnMin = full
     ? undefined
-    : dayjs().subtract(48, 'hours').format('YYYY-MM-DD')
+    : dayjs().subtract(1, 'day').format('YYYY-MM-DD')
+  // Full = every active listing (~90k). Off-market (U) history is 1.1M+ per
+  // board, so it only enters through the incremental run (listings that left
+  // the market since yesterday) and PDP views (/listings/sync-view).
+  const statuses = full ? [RplStatus.A] : [RplStatus.A, RplStatus.U]
   const boardIds = config.settings.defaults.boardId
-  const pageSize = 500
+  const pageSize = 100 // Repliers max per page
 
   let totalIndexed = 0
   let totalSkipped = 0
@@ -205,55 +252,80 @@ router.post('/listings-sync', requireCronSecret, async (req: Request, res: Respo
   await applyClubCommunityScope(esScopeParams)
 
   for (const boardId of boardIds) {
-    let page = 1
-    let hasMore = true
-
-    while (hasMore) {
-      try {
-        const result = await repliersListings.search({
-          boardId: [boardId],
-          status: [RplStatus.A, RplStatus.U],
-          ...(updatedOnMin ? { minUpdatedOn: updatedOnMin } : {}),
-          pageNum: page,
-          resultsPerPage: pageSize,
-          listings: true,
-          ...(mapParam ? { map: mapParam } : {}),
-          ...esScopeParams,
-          fields: [
-            'mlsNumber', 'status', 'lastStatus', 'standardStatus', 'listDate',
-            'soldPrice', 'listPrice', 'daysOnMarket', 'type', 'class',
-            'address', 'details', 'images', 'history', 'office', 'timestamps',
-            'boardId', 'map', 'permissions'
-          ].join(',')
+    const baseQuery = {
+      boardId: [boardId],
+      status: statuses,
+      ...(updatedOnMin ? { minUpdatedOn: updatedOnMin } : {}),
+      ...(mapParam ? { map: mapParam } : {}),
+      ...esScopeParams,
+    }
+    // One Repliers search stops at ~10,000 rows, so walk price ranges that
+    // each fit (board 175 alone has ~16k A+U updates in 48h and ~40k actives).
+    let ranges: PriceRange[]
+    try {
+      ranges = await priceSegments(async (range) => {
+        const probe = await repliersListings.search({
+          ...baseQuery,
+          ...range,
+          listings: false,
+          resultsPerPage: 1,
         } as unknown as Parameters<typeof repliersListings.search>[0])
+        return probe.count ?? 0
+      })
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      errors.push(`board ${boardId} count: ${msg}`)
+      continue
+    }
 
-        const listings = (result.listings || []) as Array<RplListingsSingle>
+    for (const range of ranges) {
+      let page = 1
+      let hasMore = true
 
-        if (listings.length === 0) {
+      while (hasMore) {
+        try {
+          const result = await repliersListings.search({
+            ...baseQuery,
+            ...range,
+            pageNum: page,
+            resultsPerPage: pageSize,
+            listings: true,
+            fields: [
+              'mlsNumber', 'status', 'lastStatus', 'standardStatus', 'listDate',
+              'soldPrice', 'listPrice', 'daysOnMarket', 'type', 'class',
+              'address', 'details', 'images', 'history', 'office', 'timestamps',
+              'boardId', 'map', 'permissions'
+            ].join(',')
+          } as unknown as Parameters<typeof repliersListings.search>[0])
+
+          const listings = (result.listings || []) as Array<RplListingsSingle>
+
+          if (listings.length === 0) {
+            hasMore = false
+            break
+          }
+
+          // Drop listings that fall inside the admin-configured exclude polygon.
+          const kept = listings.filter((l) => {
+            if (isListingExcluded(l, excludePolygon)) { totalExcluded++; return false }
+            return true
+          })
+
+          const withBoard = kept.map((l) => ({ ...l, boardId }))
+          const { indexed, skipped } = await elasticsearchListingsService.bulkUpsert(withBoard)
+          totalIndexed += indexed
+          totalSkipped += skipped
+
+          hasMore = page < result.numPages
+          page++
+          // Throttle between pages to avoid hitting the Repliers rate limit,
+          // especially when other crons are firing simultaneously.
+          if (hasMore) await new Promise((r) => setTimeout(r, 300))
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err)
+          errors.push(`board ${boardId} price ${range.minPrice ?? 0}-${range.maxPrice ?? 'max'} page ${page}: ${msg}`)
           hasMore = false
-          break
         }
-
-        // Drop listings that fall inside the admin-configured exclude polygon.
-        const kept = listings.filter((l) => {
-          if (isListingExcluded(l, excludePolygon)) { totalExcluded++; return false }
-          return true
-        })
-
-        const withBoard = kept.map((l) => ({ ...l, boardId }))
-        const { indexed, skipped } = await elasticsearchListingsService.bulkUpsert(withBoard)
-        totalIndexed += indexed
-        totalSkipped += skipped
-
-        hasMore = page < result.numPages
-        page++
-        // Throttle between pages to avoid hitting the Repliers rate limit,
-        // especially when other crons are firing simultaneously.
-        if (hasMore) await new Promise((r) => setTimeout(r, 300))
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err)
-        errors.push(`board ${boardId} page ${page}: ${msg}`)
-        hasMore = false
       }
     }
   }
@@ -322,12 +394,25 @@ router.post('/listings-sitemap-es-refresh', requireCronSecret, async (_req, res)
  * instead of fanning out to Repliers.
  */
 router.post('/city-stats-warm', requireCronSecret, async (req: Request, res: Response) => {
-  const { warmCityMarketStats } = await import('../lib/warmCityMarketStats.js')
-  const limit = Number(req.query.limit)
-  const result = await warmCityMarketStats({
-    limit: Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : undefined,
-  })
-  res.json({ ok: true, ...result })
+  if (inFlightCronJobs.has('city-stats-warm')) {
+    return res.status(409).json({ ok: false, error: 'city-stats-warm already running' })
+  }
+  inFlightCronJobs.add('city-stats-warm')
+  // Detached: ~75 cities x 8 Repliers calls runs for minutes, past the
+  // Vercel cron proxy's timeout. Respond now, keep warming.
+  res.status(202).json({ ok: true, started: true, job: 'city-stats-warm' })
+  try {
+    const { warmCityMarketStats } = await import('../lib/warmCityMarketStats.js')
+    const limit = Number(req.query.limit)
+    const result = await warmCityMarketStats({
+      limit: Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : undefined,
+    })
+    console.log(`[city-stats-warm] warmed=${result.warmed} errors=${result.errors} ms=${result.durationMs}`)
+  } catch (err: unknown) {
+    console.error('[city-stats-warm] failed:', err instanceof Error ? err.message : err)
+  } finally {
+    inFlightCronJobs.delete('city-stats-warm')
+  }
 })
 
 /**
@@ -382,6 +467,29 @@ router.post('/club-stats-warm', requireCronSecret, async (req: Request, res: Res
  * Fills the 15-minute club listings cache (and its 6-hour last-good copy) so
  * a page view does not call Repliers. One club at a time.
  */
+/**
+ * POST /cron/auto-search
+ * Refreshes "Homes picked for you" for leads who browsed in the last 48h.
+ * Dry run unless AUTO_SEARCH_LIVE=1.
+ */
+router.post('/auto-search', requireCronSecret, async (_req: Request, res: Response) => {
+  const { refreshRecentAutoSearches } = await import('../services/autoSearch.js')
+  const result = await refreshRecentAutoSearches()
+  res.json({ ok: true, ...result })
+})
+
+/**
+ * POST /cron/admin-stats  body: { kind?: 'weekly' | 'monthly', send?: true }
+ * Returns the admin stats email for the last full week or month. Sends it to
+ * every admin user only with send: true.
+ */
+router.post('/admin-stats', requireCronSecret, async (req: Request, res: Response) => {
+  const { sendAdminStatsReport } = await import('../services/adminStatsReport.js')
+  const kind = req.body?.kind === 'monthly' ? 'monthly' : 'weekly'
+  const result = await sendAdminStatsReport(kind, { dryRun: req.body?.send !== true })
+  res.json({ ok: true, kind, ...result })
+})
+
 router.post('/club-listings-warm', requireCronSecret, async (_req: Request, res: Response) => {
   const { warmClubListings } = await import('../lib/warmClubListings.js')
   const result = await warmClubListings()
@@ -629,7 +737,19 @@ router.post(
       }
     }
 
-    for (const entry of targetCities) {
+    // Admin-edited niche list (built-in defaults + saved changes), enabled only.
+    const niches = (await getNiches()).filter((n) => n.enabled)
+
+    // A city that fails goes to the back of the queue for one more try after a
+    // pause. On 2026-12-13, 27 of 70 cities had no City doc after the nightly
+    // run (failures came in consecutive runs, Boca Raton among them), and a
+    // city without a doc 404s its city page.
+    const queue = targetCities.map((entry) => ({ entry, retry: false }))
+    for (let q = 0; q < queue.length; q++) {
+      const { entry, retry } = queue[q]
+      if (retry && !queue[q - 1]?.retry) {
+        await new Promise((resolve) => setTimeout(resolve, 30_000))
+      }
       const slug = slugify(entry.name)
 
       try {
@@ -640,27 +760,14 @@ router.post(
         // Default type=sale so city totals / zip aggs exclude leases; rental
         // subtypes override via buildSubTypeFilters (type=lease).
         const cityBaseScope: Record<string, unknown> = {
-          city: [entry.name],
+          city: [mlsPlaceName(entry.name)],
           type: [RplType.Sale],
         }
         await applyClubCommunityScope(cityBaseScope)
         // One live count site-wide: Active + Coming Soon only.
         const activeCs = [RplStandardStatus.Active, RplStandardStatus.ComingSoon]
 
-        // 1. Total listing count
-        const countResult = (await repliersListings.search(
-          {
-            ...cityBaseScope,
-            standardStatus: activeCs,
-            boardId: boardIds,
-            listings: false,
-            resultsPerPage: 1,
-          } as unknown as Parameters<typeof repliersListings.search>[0],
-          false,
-        )) as unknown as { count?: number }
-        const totalCount = countResult.count ?? 0
-
-        // 2. Zip codes via aggregates
+        // 1+2. Total count, zip codes and neighborhood counts in one aggregates call
         const zipResult = (await repliersListings.search(
           {
             ...cityBaseScope,
@@ -668,15 +775,17 @@ router.post(
             boardId: boardIds,
             listings: false,
             resultsPerPage: 1,
-            aggregates: 'address.zip',
+            aggregates: 'address.zip,address.neighborhood',
           } as unknown as Parameters<typeof repliersListings.search>[0],
           false,
         )) as unknown as {
+          count?: number
           aggregates?: {
             'address.zip'?: Record<string, number>
-            address?: { zip?: Record<string, number> }
+            address?: { zip?: Record<string, number>; neighborhood?: Record<string, number> }
           }
         }
+        const totalCount = zipResult.count ?? 0
 
         const zipAgg = zipResult.aggregates ?? {}
         const zipData =
@@ -686,15 +795,25 @@ router.post(
         const zipCodes = Object.keys(zipData as Record<string, number>)
           .filter((z) => /^\d{5}$/.test(z))
           .sort()
+        const zipCounts = Object.fromEntries(
+          zipCodes.map((z) => [z, Number((zipData as Record<string, number>)[z]) || 0]),
+        )
+
+        // Active counts per neighborhood, matched by name (case-insensitive).
+        const hoodCounts = new Map(
+          Object.entries(zipAgg.address?.neighborhood ?? {}).map(
+            ([name, count]) => [name.toLowerCase(), Number(count) || 0] as const,
+          ),
+        )
 
         // 3. Neighborhoods from pre-fetched /locations data.
         // Repliers `/locations?type=neighborhood` often omits whole cities
         // (e.g. Parkland — communities never tagged with address.city=Parkland).
         // Fall back to admin-curated MLS subdivision groups for that city.
         const hoodNames =
-          neighborhoodsByCity.get(entry.name.toLowerCase()) ?? []
+          neighborhoodsByCity.get(mlsPlaceName(entry.name).toLowerCase()) ?? []
         let neighborhoods = hoodNames
-          .map((name) => ({ name, activeCount: 0 }))
+          .map((name) => ({ name, activeCount: hoodCounts.get(name.toLowerCase()) ?? 0 }))
           .sort((a, b) => a.name.localeCompare(b.name))
         if (neighborhoods.length === 0) {
           try {
@@ -720,7 +839,7 @@ router.post(
         // 4. Per-subtype counts and median prices
         const subTypeCounts: Record<string, number> = {}
         const subTypeMedianPrices: Record<string, number> = {}
-        for (const subType of allSubTypes) {
+        for (const subType of niches) {
           try {
             const filters = buildSubTypeFilters(subType)
             // buildSubTypeFilters supplies type (sale/lease) + style etc. —
@@ -765,6 +884,7 @@ router.post(
               listingCount: totalCount,
               listingCountUpdatedAt: new Date(),
               zipCodes,
+              zipCounts,
               neighborhoods,
               subTypeCounts,
               subTypeMedianPrices,
@@ -796,9 +916,14 @@ router.post(
         })
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err)
+        if (!retry) {
+          queue.push({ entry, retry: true })
+          continue
+        }
         errors.push(`${entry.name}: ${msg}`)
       }
     }
+    if (errors.length) console.error('[city-page-data-sync] failed cities:', errors)
 
     const totalListings = results.reduce((sum, r) => sum + r.count, 0)
 
@@ -813,6 +938,49 @@ router.post(
     })
   },
 )
+
+/**
+ * POST /cron/sold-listing-index[?months=N]
+ *
+ * Fills the stored sold-homes index behind the sold sitemap: the last 14
+ * days once a day, then N older months (default 4) back to 2016. Also runs
+ * hourly in-process (lib/inProcessCrons.ts); this route is for a manual
+ * kick. Replies 202 and keeps working.
+ */
+router.post('/sold-listing-index', requireCronSecret, (req: Request, res: Response) => {
+  const months = Math.min(240, Math.max(0, parseInt(String(req.query['months'] ?? ''), 10) || 4))
+  res.status(202).json({ ok: true, started: true, job: 'sold-listing-index', months })
+  runSoldListingIndexSync({ months })
+    .then((result) => console.log('[cron] sold-listing-index done', JSON.stringify(result)))
+    .catch((err) => console.error('[cron] sold-listing-index failed', err))
+})
+
+/**
+ * POST /cron/neighborhood-pages-sync
+ *
+ * Groups new MLS neighborhood spellings into suggested pages and refreshes
+ * homes-for-sale and 12-month sold stats. Also runs nightly in-process.
+ */
+router.post('/neighborhood-pages-sync', requireCronSecret, (_req: Request, res: Response) => {
+  res.status(202).json({ ok: true, started: true, job: 'neighborhood-pages-sync' })
+  syncAllNeighborhoodPages()
+    .then((result) => console.log('[cron] neighborhood-pages-sync done', JSON.stringify(result)))
+    .catch((err) => console.error('[cron] neighborhood-pages-sync failed', err))
+})
+
+/**
+ * POST /cron/zip-profiles-sync[?hazards=1]
+ *
+ * Refreshes the ZIP code hub's market numbers (nightly in-process). With
+ * hazards=1 it also redoes each ZIP's flood share (weekly in-process).
+ */
+router.post('/zip-profiles-sync', requireCronSecret, (req: Request, res: Response) => {
+  const hazards = req.query['hazards'] === '1'
+  res.status(202).json({ ok: true, started: true, job: 'zip-profiles-sync', hazards })
+  syncZipProfiles({ hazards })
+    .then((result) => console.log('[cron] zip-profiles-sync done', JSON.stringify(result)))
+    .catch((err) => console.error('[cron] zip-profiles-sync failed', err))
+})
 
 // Long-running syncs run detached: handler replies 202 immediately and the
 // job finishes in-process, so callers (Vercel Cron proxies) never time out.
@@ -1632,7 +1800,8 @@ router.post(
  * Auth: x-cron-secret
  *
  * Production schedule: in-process via `startInProcessCrons` (same web service).
- * Default: 0 8 * * * America/New_York (8:00 AM Eastern).
+ * Default: 30 6 * * * America/New_York (6:30 AM Eastern). Instant searches
+ * run every 10 minutes instead (processInstantDigests).
  * Manual / HTTP: still available; `npm run cron:saved-search-digest` for one-shot.
  */
 router.post(
@@ -1645,6 +1814,45 @@ router.post(
     )
     const result = await siteSavedSearchDigestService.processDueDigests(limit)
     res.json({ ok: true, ...result })
+  },
+)
+
+/**
+ * POST /cron/open-house-emails  { dryRun?: boolean, email?: string }
+ *
+ * Friday open house email. dryRun counts buyers who would get one without
+ * sending; email limits the run to one buyer. Sends only when
+ * OPEN_HOUSE_EMAILS_LIVE=1 and SureSend is configured. Auth: x-cron-secret.
+ * Production: in-process, Fridays 9 AM Eastern.
+ */
+router.post(
+  '/open-house-emails',
+  requireCronSecret,
+  async (req: Request, res: Response) => {
+    const body = (req.body || {}) as { dryRun?: boolean; email?: string }
+    const result = await processOpenHouseEmails({
+      dryRun: body.dryRun === true,
+      onlyEmail: typeof body.email === 'string' && body.email ? body.email : undefined,
+    })
+    res.json({ ok: true, ...result })
+  },
+)
+
+/**
+ * POST /cron/saved-home-alerts  { dryRun?: boolean }
+ *
+ * Emails buyers whose saved homes dropped in price, went under contract,
+ * sold or came back on the market. dryRun counts changes without sending or
+ * moving baselines. Auth: x-cron-secret. Production: in-process, hourly
+ * at :40 from 8 AM to 8 PM Eastern.
+ */
+router.post(
+  '/saved-home-alerts',
+  requireCronSecret,
+  async (req: Request, res: Response) => {
+    const dryRun = (req.body as { dryRun?: boolean })?.dryRun === true
+    const result = await processSavedHomeAlerts({ dryRun })
+    res.json({ ok: true, dryRun, ...result })
   },
 )
 
@@ -2022,7 +2230,8 @@ router.post('/listings-bulk-cache', requireCronSecret, (req: Request, res: Respo
 /**
  * POST /cron/reverse-prospecting
  *
- * Daily (7:30 AM ET): match yesterday's new listings and price drops to FHF
+ * Daily at 7:30 AM ET (in-process cron; this route is the admin Run now):
+ * match yesterday's new listings and price drops to FHF
  * (and Ruuster, when RUUSTER_API_KEY is set) leads. Dry run unless
  * REVERSE_PROSPECTING_LIVE=1. Detached: replies 202; with Ruuster on it can
  * run ~30 min because Ruuster allows 20 lookups a minute.
@@ -2051,6 +2260,40 @@ router.get('/reverse-prospecting/latest', requireCronSecret, async (_req: Reques
     res.json(await latestReverseProspectReport())
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) })
+  }
+})
+
+/**
+ * POST /cron/lead-field-sync
+ *
+ * "FHF | ..." SureSend custom fields. DRY RUN by default: returns the field
+ * values it would write (first 25 leads) plus any field labels missing in
+ * SureSend, and changes nothing.
+ * Body: { emails?: string[], limit?: number, backfill?: boolean, live?: boolean }
+ *   backfill — queue every site user (state only, no SureSend writes)
+ *   live     — write to SureSend; also requires LEAD_FIELD_SYNC_LIVE=1
+ * Auth: x-cron-secret
+ */
+router.post('/lead-field-sync', requireCronSecret, async (req: Request, res: Response) => {
+  try {
+    const body = (req.body || {}) as {
+      emails?: unknown
+      limit?: number
+      backfill?: boolean
+      live?: boolean
+    }
+    const queued = body.backfill === true ? await queueAllSiteUsers() : undefined
+    const emails = Array.isArray(body.emails) ? body.emails.map(String).filter(Boolean) : undefined
+    const live = body.live === true && config.cron.leadFieldSync.live
+    const result = await syncLeadFields({
+      live,
+      ...(emails ? { emails } : {}),
+      ...(body.limit ? { limit: Number(body.limit) } : {}),
+    })
+    res.json({ ok: true, ...(queued !== undefined ? { queued } : {}), ...result })
+  } catch (err) {
+    console.error('[cron/lead-field-sync]', err)
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) })
   }
 })
 

@@ -8,12 +8,152 @@ import type { AppConfig } from '../config.js'
 import { siteSavedSearchDigestService } from '../services/instances.js'
 import { removeExpiredLeadTags } from '../services/leadTags.js'
 import { processDueHomeValueUpdates } from '../services/homeValueSubscription.js'
+import { processSearchInsights } from '../services/searchInsightJob.js'
+import { processPushAlerts } from '../services/pushAlerts.js'
 import { warmClubListings } from './warmClubListings.js'
+import { syncLeadFields } from '../services/suresendLeadFields.js'
+import { trackScheduledJob } from './cronRuns.js'
+import { refreshRecentAutoSearches } from '../services/autoSearch.js'
+import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
+import { sendAdminStatsReport, type ReportKind } from '../services/adminStatsReport.js'
+import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
+import { syncZipProfiles, zipHazardsMissing } from '../services/zipProfiles.js'
+import { syncTeamFromSureSend } from '../services/teamSureSendSync.js'
+import { processSavedHomeAlerts } from '../services/savedHomeAlerts.js'
+import { processOpenHouseEmails } from '../services/openHouseEmail.js'
+import { getListingSitemapPage } from '../services/listingSitemap.js'
+import { runReverseProspecting } from '../services/reverseProspecting.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
   const tagSweep = config.cron.leadTagSweep
   const homeValue = config.cron.homeValueUpdates
+  const insights = config.cron.searchInsights
+
+  // Start the listing sitemap walk a minute after boot, so /all-listings and
+  // the sitemap have an inventory before visitors ask (the first read only
+  // starts the walk and answers 503 until it finishes).
+  if (process.env.NODE_ENV === 'production') {
+    setTimeout(() => {
+      getListingSitemapPage(1, 500, config.settings.defaults.boardId).catch(() => {
+        logger.info('[cron] listing sitemap walk started')
+      })
+    }, 60_000)
+  }
+
+  // Push alerts: every 5 minutes; the job itself sends only 7 AM to 10 PM ET
+  // and only once VAPID keys are set on the service.
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_PUSH_ALERTS_ENABLED'] !== 'false') {
+    cron.schedule(
+      '*/5 * * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('push-alerts', () => processPushAlerts())
+          logger.info({ data: result }, '[cron] push-alerts done')
+        } catch (err) {
+          logger.error({ err }, '[cron] push-alerts failed')
+        }
+      },
+      { name: 'push-alerts', noOverlap: true },
+    )
+    logger.info('[cron] push-alerts scheduled every 5 minutes')
+  }
+
+  // Instant saved-search alerts: every 10 minutes.
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_INSTANT_SEARCH_ALERTS_ENABLED'] !== 'false') {
+    cron.schedule(
+      '*/10 * * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('instant-search-alerts', () =>
+            siteSavedSearchDigestService.processInstantDigests(),
+          )
+          logger.info({ data: result }, '[cron] instant-search-alerts done')
+        } catch (err) {
+          logger.error({ err }, '[cron] instant-search-alerts failed')
+        }
+      },
+      { name: 'instant-search-alerts', noOverlap: true },
+    )
+    logger.info('[cron] instant-search-alerts scheduled every 10 minutes')
+  }
+
+  // Saved-home alerts (price drop, under contract, sold, back on market):
+  // hourly at :40, 8 AM to 8 PM Eastern, so nobody gets one overnight.
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_SAVED_HOME_ALERTS_ENABLED'] !== 'false') {
+    cron.schedule(
+      '40 8-20 * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('saved-home-alerts', () => processSavedHomeAlerts())
+          logger.info({ data: result }, '[cron] saved-home-alerts done')
+        } catch (err) {
+          logger.error({ err }, '[cron] saved-home-alerts failed')
+        }
+      },
+      { name: 'saved-home-alerts', timezone: 'America/New_York', noOverlap: true },
+    )
+    logger.info('[cron] saved-home-alerts scheduled hourly at :40, 8 AM-8 PM ET')
+  }
+
+  // Friday open house email, 9 AM Eastern. Counts only until
+  // OPEN_HOUSE_EMAILS_LIVE=1 and SureSend is configured (see openHouseEmail.ts).
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_OPEN_HOUSE_EMAILS_ENABLED'] !== 'false') {
+    cron.schedule(
+      '0 9 * * 5',
+      async () => {
+        try {
+          const result = await trackScheduledJob('open-house-emails', () => processOpenHouseEmails())
+          logger.info({ data: result }, '[cron] open-house-emails done')
+        } catch (err) {
+          logger.error({ err }, '[cron] open-house-emails failed')
+        }
+      },
+      { name: 'open-house-emails', timezone: 'America/New_York', noOverlap: true },
+    )
+    logger.info('[cron] open-house-emails scheduled Fridays 9 AM ET')
+  }
+
+  // Admin stats email: weekly on Monday and monthly on the 1st, 8 AM ET.
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_ADMIN_STATS_ENABLED'] !== 'false') {
+    const reports: [ReportKind, string][] = [
+      ['weekly', '0 8 * * 1'],
+      ['monthly', '0 8 1 * *'],
+    ]
+    for (const [kind, schedule] of reports) {
+      cron.schedule(
+        schedule,
+        async () => {
+          try {
+            const result = await trackScheduledJob(`admin-stats-${kind}`, () => sendAdminStatsReport(kind))
+            logger.info({ data: result }, `[cron] admin-stats-${kind} done`)
+          } catch (err) {
+            logger.error({ err }, `[cron] admin-stats-${kind} failed`)
+          }
+        },
+        { name: `admin-stats-${kind}`, timezone: 'America/New_York', noOverlap: true },
+      )
+    }
+    logger.info('[cron] admin stats emails scheduled (Mon 8 AM, 1st 8 AM ET)')
+  }
+
+  if (insights.enabled && cron.validate(insights.schedule)) {
+    cron.schedule(
+      insights.schedule,
+      async () => {
+        try {
+          const result = await trackScheduledJob('search-insights', () => processSearchInsights(insights.limit))
+          logger.info({ data: result }, '[cron] search-insights done')
+        } catch (err) {
+          logger.error({ err }, '[cron] search-insights failed')
+        }
+      },
+      { name: 'search-insights', timezone: insights.timezone, noOverlap: true },
+    )
+    logger.info({ data: { schedule: insights.schedule } }, '[cron] search-insights scheduled')
+  } else {
+    logger.info('[cron] search-insights disabled')
+  }
 
   if (tagSweep.enabled) {
     if (cron.validate(tagSweep.schedule)) {
@@ -22,7 +162,7 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
         async () => {
           try {
             logger.info('[cron] lead-tag-sweep starting')
-            const result = await removeExpiredLeadTags(tagSweep.limit)
+            const result = await trackScheduledJob('lead-tag-sweep', () => removeExpiredLeadTags(tagSweep.limit))
             logger.info({ data: result }, '[cron] lead-tag-sweep done')
           } catch (err) {
             logger.error({ err }, '[cron] lead-tag-sweep failed')
@@ -57,12 +197,15 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   // One club at a time, production only. A dev server warm stampedes Repliers
   // and the listings route then hangs. Local warming is the HTTP cron.
   if (process.env.NODE_ENV === 'production') {
+    // Hourly, not every 15 min: the 15-min club cache expired between runs,
+    // so every run re-fetched every club from Repliers whether or not anyone
+    // visited. Visitors still refresh a club on demand after 15 minutes.
     cron.schedule(
-      '*/15 * * * *',
+      '5 * * * *',
       async () => {
         try {
           logger.info('[cron] club-listings-warm starting')
-          const result = await warmClubListings()
+          const result = await trackScheduledJob('club-listings-warm', () => warmClubListings())
           logger.info(
             { data: { warmed: result.warmed, errors: result.errors, durationMs: result.durationMs } },
             '[cron] club-listings-warm done',
@@ -73,7 +216,112 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       },
       { name: 'club-listings-warm', noOverlap: true },
     )
-    logger.info('[cron] club-listings-warm scheduled every 15 minutes')
+    logger.info('[cron] club-listings-warm scheduled hourly at :05')
+
+    // Stored sold-homes index for the sold sitemap: recent sales once a day,
+    // then a few older months each hour until it reaches 2016.
+    cron.schedule(
+      '50 * * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('sold-listing-index', () => runSoldListingIndexSync())
+          logger.info(
+            { data: { recent: result.recent, months: result.months.length, backfilledFrom: result.backfilledFrom, totalRows: result.totalRows, stoppedForSize: result.stoppedForSize } },
+            '[cron] sold-listing-index done',
+          )
+        } catch (err) {
+          logger.error({ err }, '[cron] sold-listing-index failed')
+        }
+      },
+      { name: 'sold-listing-index', noOverlap: true },
+    )
+    logger.info('[cron] sold-listing-index scheduled hourly at :50')
+
+    // Reverse prospecting: yesterday's new listings and price drops matched to
+    // leads, 7:30 AM ET. Dry run unless REVERSE_PROSPECTING_LIVE=1.
+    cron.schedule(
+      '30 7 * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('reverse-prospecting', () => runReverseProspecting())
+          logger.info({ data: result }, '[cron] reverse-prospecting done')
+        } catch (err) {
+          logger.error({ err }, '[cron] reverse-prospecting failed')
+        }
+      },
+      { name: 'reverse-prospecting', timezone: 'America/New_York', noOverlap: true },
+    )
+    logger.info('[cron] reverse-prospecting scheduled daily at 7:30 AM ET')
+
+    // /team roster follows the SureSend user list, nightly at midnight ET.
+    cron.schedule(
+      '0 0 * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('team-suresend-sync', () => syncTeamFromSureSend())
+          logger.info({ data: { users: result.users, changes: result.changes.length } }, '[cron] team-suresend-sync done')
+        } catch (err) {
+          logger.error({ err }, '[cron] team-suresend-sync failed')
+        }
+      },
+      { name: 'team-suresend-sync', timezone: 'America/New_York', noOverlap: true },
+    )
+    logger.info('[cron] team-suresend-sync scheduled nightly at midnight ET')
+
+    // Neighborhood pages: new MLS spellings become suggestions, stats refresh.
+    cron.schedule(
+      '20 4 * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('neighborhood-pages-sync', () => syncAllNeighborhoodPages())
+          logger.info({ data: { cities: Array.isArray(result) ? result.length : 0 } }, '[cron] neighborhood-pages-sync done')
+        } catch (err) {
+          logger.error({ err }, '[cron] neighborhood-pages-sync failed')
+        }
+      },
+      { name: 'neighborhood-pages-sync', noOverlap: true },
+    )
+    logger.info('[cron] neighborhood-pages-sync scheduled daily at 4:20')
+
+    // ZIP code hub: market numbers nightly; flood shares on Sundays.
+    cron.schedule(
+      '40 4 * * *',
+      async () => {
+        try {
+          const hazards = new Date().getDay() === 0 || (await zipHazardsMissing())
+          const result = await trackScheduledJob('zip-profiles-sync', () => syncZipProfiles({ hazards }))
+          logger.info({ data: result }, '[cron] zip-profiles-sync done')
+        } catch (err) {
+          logger.error({ err }, '[cron] zip-profiles-sync failed')
+        }
+      },
+      { name: 'zip-profiles-sync', noOverlap: true },
+    )
+    logger.info('[cron] zip-profiles-sync scheduled daily at 4:40 (flood on Sundays)')
+    // First deploy: fill the hub once instead of waiting for 4:40.
+    setTimeout(() => {
+      void zipHazardsMissing()
+        .then((missing) => (missing ? trackScheduledJob('zip-profiles-sync', () => syncZipProfiles({ hazards: true })) : null))
+        .catch((err) => logger.error({ err }, '[cron] zip-profiles first fill failed'))
+    }, 120_000)
+
+    // "Homes picked for you": nightly, before the 6:30 AM saved-search digest.
+    cron.schedule(
+      '30 3 * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('auto-search', () => refreshRecentAutoSearches())
+          logger.info(
+            { data: { checked: result.checked, created: result.created, updated: result.updated, dryRun: result.dryRun } },
+            '[cron] auto-search done',
+          )
+        } catch (err) {
+          logger.error({ err }, '[cron] auto-search failed')
+        }
+      },
+      { name: 'auto-search', timezone: 'America/New_York', noOverlap: true },
+    )
+    logger.info('[cron] auto-search scheduled 3:30 AM ET')
   }
 
   if (homeValue.enabled) {
@@ -83,7 +331,7 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
         async () => {
           try {
             logger.info('[cron] home-value-updates starting')
-            const result = await processDueHomeValueUpdates(homeValue.limit)
+            const result = await trackScheduledJob('home-value-updates', () => processDueHomeValueUpdates(homeValue.limit))
             logger.info({ data: result }, '[cron] home-value-updates done')
           } catch (err) {
             logger.error({ err }, '[cron] home-value-updates failed')
@@ -115,6 +363,28 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
     logger.info('[cron] home-value-updates disabled')
   }
 
+  // "FHF | ..." SureSend fields. Writes to live contacts, so it only runs
+  // when LEAD_FIELD_SYNC_LIVE=1. Dry runs go through POST /cron/lead-field-sync.
+  const fieldSync = config.cron.leadFieldSync
+  if (fieldSync.live && cron.validate(fieldSync.schedule)) {
+    cron.schedule(
+      fieldSync.schedule,
+      async () => {
+        try {
+          const result = await syncLeadFields({ live: true, limit: fieldSync.limit })
+          const { samples: _samples, ...summary } = result
+          logger.info({ data: summary }, '[cron] lead-field-sync done')
+        } catch (err) {
+          logger.error({ err }, '[cron] lead-field-sync failed')
+        }
+      },
+      { name: 'lead-field-sync', noOverlap: true },
+    )
+    logger.info({ data: { schedule: fieldSync.schedule } }, '[cron] lead-field-sync scheduled (LIVE)')
+  } else {
+    logger.info('[cron] lead-field-sync not live')
+  }
+
   if (!digest.enabled) {
     logger.info('[cron] saved-search-digest disabled')
     return
@@ -133,8 +403,8 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
     async () => {
       try {
         logger.info('[cron] saved-search-digest starting')
-        const result = await siteSavedSearchDigestService.processDueDigests(
-          digest.limit,
+        const result = await trackScheduledJob('saved-search-digest', () =>
+          siteSavedSearchDigestService.processAllDueDigests(digest.limit),
         )
         logger.info({ data: result }, '[cron] saved-search-digest done')
       } catch (err) {

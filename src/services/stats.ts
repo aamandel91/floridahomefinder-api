@@ -32,6 +32,19 @@ dayjs.extend(utc)
 import config from '../config.js'
 import { readMedPriceSqft, readMonthlyMedPriceSqft } from './statsPriceSqft.js'
 import { ApiError } from '../lib/errors.js'
+import { mlsPlaceName } from '../config/activeMarkets.js'
+import {
+  summarizeNegotiation,
+  type BuyerNegotiationStats,
+} from './buyerNegotiation.js'
+
+/** Closing months covered by the buyer negotiation stats. */
+const NEGOTIATION_MONTHS = 6
+const NEGOTIATION_PAGE_SIZE = 100
+/** Busy months (counties) are read up to 300 sales; the rest is skipped and flagged as sampled. */
+const NEGOTIATION_MAX_PAGES_PER_MONTH = 3
+const NEGOTIATION_FIELDS =
+  'mlsNumber,boardId,soldPrice,listPrice,originalPrice,daysOnMarket,raw.OriginalListPrice,raw.CumulativeDaysOnMarket,raw.ClosePrice'
 
 export interface CountyMetric {
   current: number | null
@@ -142,6 +155,16 @@ function clubStatsCache() {
 }
 
 let _clubMarketStatsCache: ReturnType<typeof clubStatsCache> | null = null
+/**
+ * Cache-key version for a city/county name. Names with a period ("St. Lucie",
+ * "Port St. Lucie") were cached with near-empty stats before mlsPlaceName
+ * fixed the MLS spelling, and the 24h entry plus its lastGood copy kept
+ * serving them. A new key makes those few recompute; others keep their cache.
+ */
+export function placeKeyVersion(name: string): string {
+  return mlsPlaceName(name) !== name ? 'v2:' : ''
+}
+
 function clubMarketStatsCache() {
   return (_clubMarketStatsCache ??= clubStatsCache())
 }
@@ -848,8 +871,8 @@ export default class StatsService {
     const namedGeo = scope.map
       ? { map: scope.map }
       : {
-          ...(scope.area?.length ? { area: scope.area } : {}),
-          ...(scope.city?.length ? { city: scope.city } : {}),
+          ...(scope.area?.length ? { area: scope.area.map(mlsPlaceName) } : {}),
+          ...(scope.city?.length ? { city: scope.city.map(mlsPlaceName) } : {}),
           ...(scope.neighborhood?.length ? { neighborhood: scope.neighborhood } : {}),
           ...(scope.zip?.length ? { zip: scope.zip } : {}),
           ...(scope.locationId?.length ? { locationId: scope.locationId } : {}),
@@ -1117,10 +1140,10 @@ export default class StatsService {
     )
   }
 
-  private async persistMarketStats(
+  private async persistMarketStats<T>(
     key: string,
     staleKey: string,
-    result: CountyStatsResult,
+    result: T,
     freshTtl: number,
   ): Promise<void> {
     const cache = clubMarketStatsCache()
@@ -1138,11 +1161,11 @@ export default class StatsService {
     )
   }
 
-  private refreshMarketStatsCached(
+  private refreshMarketStatsCached<T>(
     key: string,
     staleKey: string,
     freshTtl: number,
-    compute: () => Promise<CountyStatsResult>,
+    compute: () => Promise<T>,
   ): void {
     void (async () => {
       try {
@@ -1163,22 +1186,22 @@ export default class StatsService {
    * immediately and refresh in the background so dashboards never block on
    * a cold 8-way Repliers fan-out when cron/warm has run before.
    */
-  private async marketStatsCached(
+  private async marketStatsCached<T = CountyStatsResult>(
     key: string,
     freshTtl: number,
-    compute: () => Promise<CountyStatsResult>,
-  ): Promise<CountyStatsResult> {
+    compute: () => Promise<T>,
+  ): Promise<T> {
     const staleKey = `${key}:lastGood`
     const cache = clubMarketStatsCache()
     const hit = await withTimeout(
-      cache.get<CountyStatsResult>(key),
+      cache.get<T>(key),
       CACHE_IO_TIMEOUT_MS,
       undefined,
       'market stats cache get',
     )
     if (hit) return hit
     const stale = await withTimeout(
-      cache.get<CountyStatsResult>(staleKey),
+      cache.get<T>(staleKey),
       CACHE_IO_TIMEOUT_MS,
       undefined,
       'market stats stale cache get',
@@ -1205,7 +1228,7 @@ export default class StatsService {
     countySlug: string
   ): Promise<CountyStatsResult | Cached<CountyStatsResult>> {
     return this.marketStatsCached(
-      `county:${countySlug}`,
+      `county:${placeKeyVersion(countyName)}${countySlug}`,
       CITY_COUNTY_STATS_TTL_MS,
       () => this._computeCountyStats(countyName, countySlug),
     )
@@ -1233,7 +1256,7 @@ export default class StatsService {
     citySlug: string
   ): Promise<CountyStatsResult | Cached<CountyStatsResult>> {
     return this.marketStatsCached(
-      `city:${citySlug}`,
+      `city:${placeKeyVersion(cityName)}${citySlug}`,
       CITY_COUNTY_STATS_TTL_MS,
       () => this._computeMarketStats(cityName, citySlug, { city: [cityName] }, 'city'),
     )
@@ -1328,6 +1351,91 @@ export default class StatsService {
       paceMonths: 12,
     })
     return result
+  }
+
+  /**
+   * Buyer "room to negotiate" stats for a city, county or ZIP: sale vs first
+   * asking price, days on market across relists, buyer financing, and a
+   * starting-price band table. Homes only (same property types as the
+   * dashboards), both MLS boards, last 6 complete closing months. 24h cache
+   * with a long-lived lastGood copy, like the dashboards.
+   */
+  async buyerNegotiation(
+    kind: 'city' | 'county' | 'zip',
+    label: string,
+    slug: string,
+    scope: Pick<MarketStatsScope, 'area' | 'city' | 'zip'>,
+  ): Promise<BuyerNegotiationStats> {
+    return this.marketStatsCached<BuyerNegotiationStats>(
+      `negotiation:v1:${kind}:${placeKeyVersion(label)}${slug}`,
+      CITY_COUNTY_STATS_TTL_MS,
+      () => this._computeBuyerNegotiation(label, scope),
+    )
+  }
+
+  private async _computeBuyerNegotiation(
+    label: string,
+    scope: Pick<MarketStatsScope, 'area' | 'city' | 'zip'>,
+  ): Promise<BuyerNegotiationStats> {
+    const lastFullMonth = dayjs().utc().subtract(1, 'month')
+    const months = _.range(NEGOTIATION_MONTHS - 1, -1, -1).map((i) =>
+      lastFullMonth.subtract(i, 'month'),
+    )
+    const base: Record<string, unknown> = {
+      type: [RplType.Sale],
+      ...(scope.area?.length ? { area: scope.area.map(mlsPlaceName) } : {}),
+      ...(scope.city?.length ? { city: scope.city.map(mlsPlaceName) } : {}),
+      ...(scope.zip?.length ? { zip: scope.zip } : {}),
+      propertyType: MARKET_STATS_PROPERTY_TYPES,
+      status: [RplStatus.U],
+      lastStatus: 'Sld',
+    }
+    const closedWindow = (start: dayjs.Dayjs, end: dayjs.Dayjs) => ({
+      minClosedDate: start.startOf('month').format(RplDateFormatter),
+      maxClosedDate: end.endOf('month').format(RplDateFormatter),
+    })
+    const page = (month: dayjs.Dayjs, pageNum: number) =>
+      this.repliers.search({
+        ...base,
+        ...closedWindow(month, month),
+        listings: true,
+        resultsPerPage: NEGOTIATION_PAGE_SIZE,
+        pageNum,
+        fields: NEGOTIATION_FIELDS,
+      } as any) as Promise<{ count?: number; numPages?: number; listings?: Record<string, unknown>[] }>
+
+    const [financing, ...firstPages] = await Promise.all([
+      this.repliers.search({
+        ...base,
+        ...closedWindow(months[0], months[months.length - 1]),
+        listings: false,
+        aggregates: 'raw.BuyerFinancing',
+      } as any),
+      ...months.map((m) => page(m, 1)),
+    ])
+
+    const rows: Record<string, unknown>[] = []
+    let sampled = false
+    for (let i = 0; i < months.length; i++) {
+      const first = firstPages[i]
+      rows.push(...(first.listings ?? []))
+      const pages = Math.min(first.numPages ?? 1, NEGOTIATION_MAX_PAGES_PER_MONTH)
+      if ((first.numPages ?? 1) > NEGOTIATION_MAX_PAGES_PER_MONTH) sampled = true
+      // Extra pages one at a time: only busy counties need them.
+      for (let p = 2; p <= pages; p++) {
+        const next = await page(months[i], p)
+        rows.push(...(next.listings ?? []))
+      }
+    }
+
+    return summarizeNegotiation({
+      scopeLabel: label,
+      fromMonth: months[0].format('YYYY-MM'),
+      toMonth: months[months.length - 1].format('YYYY-MM'),
+      rows,
+      sampled,
+      financingCounts: (financing as any).aggregates?.raw?.BuyerFinancing,
+    })
   }
 
   /**

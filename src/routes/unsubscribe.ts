@@ -3,6 +3,10 @@ import { repliersService, sendgridService } from '../services/instances.js'
 import config from '../config.js'
 import { verifyUnsubscribeToken, generateUnsubscribeToken } from '../lib/unsubscribeToken.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
+import { tagUnsubscribed } from '../services/alertTags.js'
+import { SiteUserModel } from '../models/SiteUser.js'
+import { noteEmail } from '../services/emailLayout.js'
+import { blockSpamCountries, unsubscribeLinkRateLimit } from '../middleware/spamGuard.js'
 
 const router = Router()
 
@@ -33,6 +37,9 @@ async function handleUnsubscribe(
   }
 
   try {
+    void tagUnsubscribed(email)
+    // Stops FHF's own emails too, not just the Repliers client record.
+    await SiteUserModel.updateOne({ email: email.toLowerCase() }, { $set: { emailOptOut: true } })
     const result = await repliersService.clients.filter({ email, condition: 'EXACT' })
     const client = result.clients.at(0)
     if (!client) {
@@ -68,48 +75,53 @@ router.get('/', async (req, res, next) => {
  *
  * POST /unsubscribe/send-link  { email }
  */
-router.post('/send-link', async (req, res, next) => {
-  const { email } = req.body as { email?: string }
+const SEND_LINK_REPLY = { message: 'If we have a record of that email, an unsubscribe link has been sent.' }
 
-  if (!email || typeof email !== 'string' || !email.includes('@')) {
-    return res.status(400).json({ message: 'A valid email is required' })
-  }
+router.post(
+  '/send-link',
+  blockSpamCountries((_req, res) => {
+    res.json(SEND_LINK_REPLY)
+  }),
+  unsubscribeLinkRateLimit,
+  async (req, res, next) => {
+    const { email } = req.body as { email?: string }
 
-  // Fire-and-forget — never reveal whether the address is registered.
-  ;(async () => {
-    try {
-      const secret = config.unsubscribe.hmac_secret
-      const token = generateUnsubscribeToken(email.trim().toLowerCase(), secret)
-      const params = new URLSearchParams({ email: email.trim(), token })
-      const siteUrl = backendTenant.brand.siteUrl
-      const unsubUrl = `${siteUrl}/unsubscribe?${params.toString()}`
-      const teamName = backendTenant.brand.teamName
-
-      const html = `
-        <p>Hi,</p>
-        <p>You requested an unsubscribe link for <strong>${escapeHtml(email.trim())}</strong>.</p>
-        <p>
-          <a href="${unsubUrl}" style="color:#0070f3">Click here to unsubscribe</a>
-        </p>
-        <p style="font-size:12px;color:#888">
-          If you did not request this, you can safely ignore this email.
-        </p>
-        <p style="font-size:12px;color:#888">— ${escapeHtml(teamName)}</p>
-      `
-
-      await sendgridService.send({
-        to: { email: email.trim() },
-        fromName: teamName,
-        subject: `Your unsubscribe link — ${teamName}`,
-        html,
-      })
-    } catch {
-      // Swallow errors — caller always gets 200
+    if (!email || typeof email !== 'string' || !email.includes('@')) {
+      return res.status(400).json({ message: 'A valid email is required' })
     }
-  })()
 
-  return res.json({ message: 'If we have a record of that email, an unsubscribe link has been sent.' })
-})
+    // Fire-and-forget — never reveal whether the address is registered.
+    ;(async () => {
+      try {
+        const secret = config.unsubscribe.hmac_secret
+        const token = generateUnsubscribeToken(email.trim().toLowerCase(), secret)
+        const params = new URLSearchParams({ email: email.trim(), token })
+        const siteUrl = backendTenant.brand.siteUrl
+        const unsubUrl = `${siteUrl}/unsubscribe?${params.toString()}`
+        const teamName = backendTenant.brand.teamName
+
+        const html = noteEmail({
+          headline: 'Your unsubscribe link',
+          paragraphs: [`You asked for an unsubscribe link for <strong>${escapeHtml(email.trim())}</strong>.`],
+          button: { label: 'Unsubscribe', url: unsubUrl },
+          after: ['If you did not ask for this, you can ignore this email.'],
+        })
+
+        await sendgridService.send({
+          to: { email: email.trim() },
+          fromName: teamName,
+          subject: `Your unsubscribe link — ${teamName}`,
+          html,
+          signInLinks: false,
+        })
+      } catch {
+        // Swallow errors — caller always gets 200
+      }
+    })()
+
+    return res.json(SEND_LINK_REPLY)
+  },
+)
 
 /**
  * Helper: generate a signed unsubscribe URL for a given email.

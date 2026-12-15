@@ -17,6 +17,16 @@ import {
   type CtaSettingsValue,
 } from '../lib/ctaSettingsNormalize.js'
 
+import {
+  getRedirects,
+  saveRedirects,
+  validateRedirects,
+} from '../services/urlRedirects.js'
+import { getRegistrationGate, saveRegistrationGate } from '../services/registrationGate.js'
+import { getEmailSwitches, saveEmailSwitches } from '../services/emailSwitches.js'
+import { gateStats, isGateEvent, isGateVariant, recordGateEvent } from '../services/gatePopupStats.js'
+import { getHiddenPhotoEntries } from '../services/hiddenListingPhotos.js'
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 2 * 1024 * 1024 }, // 2 MB
@@ -407,6 +417,180 @@ router.put('/custom-link-sections', requireAdminApi, async (req: Request, res: R
     const sections = Array.isArray(req.body?.sections) ? req.body.sections : []
     await adminSettingsService.updateSetting(CUSTOM_LINK_SECTIONS_KEY, sections)
     res.json({ sections })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// ─── Site navigation (header menus) ──────────────────────────────────────────
+
+const SITE_NAVIGATION_KEY = 'site_navigation'
+
+interface SiteNavItem {
+  label: string
+  href: string
+  heading?: boolean
+}
+interface SiteNavMenu {
+  label: string
+  items: SiteNavItem[]
+}
+
+/** Returns the cleaned menus, or an error message. */
+export function validateSiteNavigation(input: unknown): { menus: SiteNavMenu[] } | { error: string } {
+  const menusIn = (input as { menus?: unknown })?.menus
+  if (!Array.isArray(menusIn) || menusIn.length === 0) return { error: 'menus must be a non-empty list' }
+  if (menusIn.length > 10) return { error: 'At most 10 menus' }
+  const menus: SiteNavMenu[] = []
+  for (const m of menusIn) {
+    const label = typeof m?.label === 'string' ? m.label.trim() : ''
+    if (!label || label.length > 40) return { error: 'Each menu needs a name of 1-40 characters' }
+    const itemsIn = Array.isArray(m?.items) ? m.items : []
+    if (itemsIn.length > 60) return { error: `"${label}" has more than 60 links` }
+    const items: SiteNavItem[] = []
+    for (const it of itemsIn) {
+      const itemLabel = typeof it?.label === 'string' ? it.label.trim() : ''
+      const href = typeof it?.href === 'string' ? it.href.trim() : ''
+      const heading = it?.heading === true
+      if (!itemLabel || itemLabel.length > 60) return { error: `A link in "${label}" needs a label of 1-60 characters` }
+      // Headings may link (e.g. a county name to its hub page) or not.
+      if (heading && !href) {
+        items.push({ label: itemLabel, href: '', heading: true })
+        continue
+      }
+      if (!(href.startsWith('/') && !href.startsWith('//')) && !href.startsWith('https://')) {
+        return { error: `"${itemLabel}" link must start with / or https://` }
+      }
+      items.push(heading ? { label: itemLabel, href, heading: true } : { label: itemLabel, href })
+    }
+    menus.push({ label, items })
+  }
+  return { menus }
+}
+
+// Public GET — saved header menus, or { menus: null } when the site uses its built-in menus.
+router.get('/site-navigation', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const setting = await adminSettingsService.getSetting(SITE_NAVIGATION_KEY)
+    const menus = Array.isArray((setting?.value as { menus?: unknown })?.menus)
+      ? (setting!.value as { menus: SiteNavMenu[] }).menus
+      : null
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=60').json({ menus })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// Admin PUT — replace the header menus. Body { menus: null } goes back to the built-in menus.
+router.put('/site-navigation', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (req.body?.menus === null) {
+      await adminSettingsService.updateSetting(SITE_NAVIGATION_KEY, { menus: null })
+      return res.json({ menus: null })
+    }
+    const result = validateSiteNavigation(req.body)
+    if ('error' in result) return res.status(400).json({ message: result.error })
+    await adminSettingsService.updateSetting(SITE_NAVIGATION_KEY, result)
+    res.json(result)
+  } catch (err) {
+    next(err)
+  }
+})
+
+// ─── Hidden listing photos ───────────────────────────────────────────────────
+
+// Public GET — MLS numbers whose photos are hidden (the website strips them
+// from its direct Repliers calls too). Edited under /admin/hidden-photos.
+router.get('/hidden-photos', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const entries = await getHiddenPhotoEntries()
+    res
+      .setHeader('Cache-Control', 'public, max-age=60, s-maxage=60')
+      .json({ mlsNumbers: entries.map((e) => e.mlsNumber) })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// ─── URL redirects ───────────────────────────────────────────────────────────
+
+// Public GET — read by the website middleware (cached there for a minute).
+router.get('/redirects', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res
+      .setHeader('Cache-Control', 'public, max-age=60, s-maxage=60')
+      .json({ redirects: await getRedirects() })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// Admin PUT — replace the full list.
+router.put('/redirects', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = validateRedirects(req.body?.redirects)
+    if ('error' in result) return res.status(400).json({ message: result.error })
+    res.json({ redirects: await saveRedirects(result.redirects, req.user?.email) })
+  } catch (err) {
+    next(err)
+  }
+})
+
+// ─── Registration gate (sign-up prompt on listing pages) ────────────────────
+
+router.get('/registration-gate', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res
+      .setHeader('Cache-Control', 'public, max-age=60, s-maxage=60')
+      .json(await getRegistrationGate())
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.put('/registration-gate', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await saveRegistrationGate(req.body, req.user?.email))
+  } catch (err) {
+    next(err)
+  }
+})
+
+// ─── Automated email switches (admin only) ──────────────────────────────────
+
+/** Sign-up popup A/B counts. Public write (one counter bump), admin read. */
+router.post('/registration-gate/event', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { variant, event } = (req.body || {}) as { variant?: unknown; event?: unknown }
+    if (!isGateVariant(variant) || !isGateEvent(event)) {
+      return res.status(400).json({ message: 'Unknown variant or event' })
+    }
+    await recordGateEvent(variant, event)
+    res.json({ ok: true })
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.get('/registration-gate/stats', requireAdminApi, async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await gateStats())
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.get('/email-switches', requireAdminApi, async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await getEmailSwitches())
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.put('/email-switches', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await saveEmailSwitches(req.body, req.user?.email))
   } catch (err) {
     next(err)
   }

@@ -320,7 +320,7 @@ export default class EstimateService {
       maxStreetNumber: maxStreetNumber.toString(),
       minStreetNumber: minStreetNumber > 1 ? minStreetNumber.toString() : '1',
       sortBy: RplSortBy.createdOnDesc,
-      resultsPerPage: 999,
+      resultsPerPage: 100, // Repliers max per page
       fields: 'address'
     }
     const result: {

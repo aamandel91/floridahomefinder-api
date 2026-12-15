@@ -1,3 +1,4 @@
+import { RplStandardStatus } from '../types/repliers.js'
 /**
  * Split the active listing inventory into Repliers queries that can actually
  * be paged.
@@ -258,4 +259,26 @@ export async function partitionListingSitemap(args: {
 
   segments.sort((a, b) => segmentSortKey(a).localeCompare(segmentSortKey(b)))
   return segments
+}
+
+const ACTIVE_STATUSES = [RplStandardStatus.Active, RplStandardStatus.ComingSoon]
+/**
+ * Sold sitemap window: sales closed in the last 3 years (Andy asked for more
+ * than 12 months on 2026-12-13). About 265k South Florida sales, a daily
+ * ~2,700-call Repliers walk; 5 years (~475k) is too heavy for one walk.
+ */
+const SOLD_WINDOW_YEARS = 3
+
+/**
+ * Status filter for one sitemap: Active + Coming Soon, or Closed within the
+ * sold window. Sold pages keep their /homes/ URL (see propertyPageScoring).
+ */
+export function sitemapStatusParams(sold: boolean, now = new Date()): Record<string, unknown> {
+  if (!sold) return { standardStatus: ACTIVE_STATUSES }
+  const since = new Date(now)
+  since.setUTCFullYear(since.getUTCFullYear() - SOLD_WINDOW_YEARS)
+  return {
+    standardStatus: [RplStandardStatus.Closed],
+    minSoldDate: since.toISOString().slice(0, 10),
+  }
 }
