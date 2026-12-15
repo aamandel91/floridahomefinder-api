@@ -154,6 +154,55 @@ router.get('/city/:citySlug', async (req, res, next) => {
 })
 
 /**
+ * GET /api/stats/negotiation?city=boca-raton | county=palm-beach-county | zip=33486
+ * Buyer "room to negotiate" stats. Aggregates only, homes only, both boards.
+ */
+router.get('/negotiation', async (req, res, next) => {
+  try {
+    const citySlug = typeof req.query.city === 'string' ? req.query.city.trim().toLowerCase() : ''
+    const countySlug = typeof req.query.county === 'string' ? req.query.county.trim().toLowerCase() : ''
+    const zip = typeof req.query.zip === 'string' ? req.query.zip.trim() : ''
+
+    let result
+    if (zip) {
+      if (!/^\d{5}$/.test(zip)) {
+        return res.status(400).json({ message: 'zip must be 5 digits' })
+      }
+      result = await statsService.buyerNegotiation('zip', zip, zip, { zip: [zip] })
+    } else if (countySlug) {
+      const countyName = countySlugToName(countySlug)
+      if (!countyName) {
+        return res.status(404).json({ message: 'County not found' })
+      }
+      result = await statsService.buyerNegotiation('county', countyName, countySlug, {
+        area: [countyName],
+      })
+    } else if (citySlug) {
+      const city =
+        (await MlsCityModel.findOne({ slug: citySlug, status: 'published' })
+          .select('name slug')
+          .lean()) ??
+        activeCities
+          .map((c) => ({ name: c.name, slug: slugify(c.name) }))
+          .find((c) => c.slug === citySlug)
+      if (!city) {
+        return res.status(404).json({ message: 'City not found' })
+      }
+      result = await statsService.buyerNegotiation('city', city.name, city.slug, {
+        city: [city.name],
+      })
+    } else {
+      return res.status(400).json({ message: 'city, county or zip is required' })
+    }
+
+    res.set('Cache-Control', 'public, max-age=86400, s-maxage=86400')
+    res.json(result)
+  } catch (err) {
+    next(err)
+  }
+})
+
+/**
  * GET /api/stats/club/:slug
  * Same MarketStatsResult shape as city and county, scoped to the club boundary.
  */

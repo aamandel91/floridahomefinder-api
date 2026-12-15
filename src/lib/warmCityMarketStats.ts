@@ -20,6 +20,7 @@ export async function warmCityMarketStats(opts?: {
     const t = Date.now()
     try {
       await statsService.cityStats(entry.name, slug)
+      await statsService.buyerNegotiation('city', entry.name, slug, { city: [entry.name] })
       results.push({ slug, status: 'warmed', ms: Date.now() - t })
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
