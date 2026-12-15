@@ -2,6 +2,7 @@ import config from '../config.js'
 import { tenant } from '../config/tenant.config.js'
 import { ApiError } from '../lib/errors.js'
 import { resolveProvidedName } from './suresendName.js'
+import { consentNoteBody } from './suresendConsentNote.js'
 import { submissionIdForLead } from './suresendSubmissionId.js'
 import {
   CHATGPT_VISIT_NOTE_LINE,
@@ -397,6 +398,10 @@ function personBody(input: {
 function noteSubject(input: SureSendLeadInput): string {
   const address = input.propertyAddress || 'Website'
   switch (input.formType) {
+    case 'registration':
+      return input.propertyAddress
+        ? `Website Sign-Up — viewing ${input.propertyAddress}`
+        : 'Website Sign-Up'
     case 'tour_request':
       return `Tour Request — ${address}`
     case 'open_house':
@@ -878,6 +883,11 @@ export async function syncLead(
   let personCrmSource = resolveSureSendPersonSource(input)
   let omitPersonSource = false
   let sessionNote = input.websiteSessionNote?.trim()
+  // Keep an existing contact's original source (first touch, e.g. Zillow or
+  // another website). Only new contacts get this site's source.
+  if (personId && !chatGptVisit && (await resolveExistingPersonSource(existing[0]))) {
+    omitPersonSource = true
+  }
   // A nickname from the name, e.g. "Robert Smith (Bob)": note it once, when the
   // contact is created, instead of keeping it in the last name.
   if (isNewPerson && providedName?.nickname) {
@@ -1116,15 +1126,12 @@ export async function syncLead(
 
   if (input.consentText) {
     try {
-      const dateLine = input.consentPolicyDate
-        ? `\n\nPolicy dated: ${input.consentPolicyDate}`
-        : ''
       await request('/notes', {
         method: 'POST',
         body: JSON.stringify({
           personId,
           subject: 'TCPA Consent',
-          body: `${input.consentText}${dateLine}`,
+          body: consentNoteBody(input, tenant.brand.domain),
         }),
       })
     } catch (err) {
