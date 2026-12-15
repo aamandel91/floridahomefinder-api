@@ -17,6 +17,7 @@ import { refreshRecentAutoSearches } from '../services/autoSearch.js'
 import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
 import { sendAdminStatsReport, type ReportKind } from '../services/adminStatsReport.js'
 import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
+import { syncZipProfiles, zipHazardsMissing } from '../services/zipProfiles.js'
 import { syncTeamFromSureSend } from '../services/teamSureSendSync.js'
 import { processSavedHomeAlerts } from '../services/savedHomeAlerts.js'
 import { processOpenHouseEmails } from '../services/openHouseEmail.js'
@@ -282,6 +283,28 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'neighborhood-pages-sync', noOverlap: true },
     )
     logger.info('[cron] neighborhood-pages-sync scheduled daily at 4:20')
+
+    // ZIP code hub: market numbers nightly; flood shares on Sundays.
+    cron.schedule(
+      '40 4 * * *',
+      async () => {
+        try {
+          const hazards = new Date().getDay() === 0 || (await zipHazardsMissing())
+          const result = await trackScheduledJob('zip-profiles-sync', () => syncZipProfiles({ hazards }))
+          logger.info({ data: result }, '[cron] zip-profiles-sync done')
+        } catch (err) {
+          logger.error({ err }, '[cron] zip-profiles-sync failed')
+        }
+      },
+      { name: 'zip-profiles-sync', noOverlap: true },
+    )
+    logger.info('[cron] zip-profiles-sync scheduled daily at 4:40 (flood on Sundays)')
+    // First deploy: fill the hub once instead of waiting for 4:40.
+    setTimeout(() => {
+      void zipHazardsMissing()
+        .then((missing) => (missing ? trackScheduledJob('zip-profiles-sync', () => syncZipProfiles({ hazards: true })) : null))
+        .catch((err) => logger.error({ err }, '[cron] zip-profiles first fill failed'))
+    }, 120_000)
 
     // "Homes picked for you": nightly, before the 6:30 AM saved-search digest.
     cron.schedule(

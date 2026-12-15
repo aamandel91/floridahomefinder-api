@@ -36,6 +36,7 @@ import searchWithSchoolsRouter from './searchWithSchools.js'
 import seoMetaTemplatesRouter from './seoMetaTemplates.js'
 import nichesRouter from './niches.js'
 import neighborhoodPagesRouter from './neighborhoodPages.js'
+import zipsRouter from './zips.js'
 import relatedBlogPostsRouter from './relatedBlogPosts.js'
 import areasRouter from './areas.js'
 import citiesAdminRouter from './citiesAdmin.js'
@@ -50,6 +51,7 @@ import publicSettingsRouter from './publicSettings.js'
 import unsubscribeRouter from './unsubscribe.js'
 import communitiesRouter from './communities.js'
 import walkScoresRouter from './walkScores.js'
+import googleReviewsRouter from './googleReviews.js'
 import exactSearchRouter from './exactSearch.js'
 import suresendRouter from './suresend.js'
 import emailEngagementRouter from './emailEngagement.js'
@@ -114,6 +116,7 @@ router.use('/search', requireSiteOrigin, searchWithSchoolsRouter)
 router.use('/seo-meta-templates', seoMetaTemplatesRouter)
 router.use('/niches', nichesRouter)
 router.use('/neighborhood-pages', neighborhoodPagesRouter)
+router.use('/zips', zipsRouter)
 router.use('/related-blog-posts', relatedBlogPostsRouter)
 router.use('/areas', areasRouter)
 // Admin-managed cities live under /cities-admin so they cannot shadow the
@@ -134,6 +137,7 @@ router.use('/public-settings', publicSettingsRouter)
 router.use('/unsubscribe', unsubscribeRouter)
 router.use('/communities', communitiesRouter)
 router.use('/walk-scores', walkScoresRouter)
+router.use('/google-reviews', googleReviewsRouter)
 router.use('/suresend', suresendRouter)
 router.use('/email-engagement', emailEngagementRouter)
 router.use('/saved-search-alerts', savedSearchAlertsRouter)
