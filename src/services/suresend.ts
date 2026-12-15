@@ -2,7 +2,6 @@ import config from '../config.js'
 import { tenant } from '../config/tenant.config.js'
 import { ApiError } from '../lib/errors.js'
 import { resolveProvidedName } from './suresendName.js'
-import { consentNoteBody } from './suresendConsentNote.js'
 import { submissionIdForLead } from './suresendSubmissionId.js'
 import {
   CHATGPT_VISIT_NOTE_LINE,
@@ -1121,21 +1120,6 @@ export async function syncLead(
       await createNoteForPerson(personId, 'Website session', sessionNote)
     } catch (err) {
       console.error('[SureSend] Failed to create website session note:', err)
-    }
-  }
-
-  if (input.consentText) {
-    try {
-      await request('/notes', {
-        method: 'POST',
-        body: JSON.stringify({
-          personId,
-          subject: 'TCPA Consent',
-          body: consentNoteBody(input, tenant.brand.domain),
-        }),
-      })
-    } catch (err) {
-      console.error('[SureSend] Failed to create TCPA consent note:', err)
     }
   }
 
