@@ -7,6 +7,7 @@ import { tenant as backendTenant } from '../config/tenant.config.js'
 import { tagUnsubscribed } from '../services/alertTags.js'
 import { SAVED_HOMES_CAMPAIGN, stopSavedHomeAlerts } from '../services/savedHomeAlerts.js'
 import { OPEN_HOUSES_CAMPAIGN, stopOpenHouseEmails } from '../services/openHouseEmail.js'
+import { SOLD_ALERTS_CAMPAIGN, stopSoldAlerts } from '../services/soldAlerts.js'
 import { ALL_EMAILS_CAMPAIGN, BLACK, GOLD, LINE, SANS, SERIF } from '../services/emailLayout.js'
 import { SiteUserModel } from '../models/SiteUser.js'
 
@@ -41,6 +42,11 @@ async function stop(
     await stopSavedHomeAlerts(payload.email)
     logger.info({ data: { email: payload.email } }, '[savedSearchAlerts] saved-home alerts stopped from email')
     return { name: 'your saved homes', searchId: SAVED_HOMES_CAMPAIGN, copy: false }
+  }
+  if (payload?.campaign === SOLD_ALERTS_CAMPAIGN) {
+    await stopSoldAlerts(payload.email)
+    logger.info({ data: { email: payload.email } }, '[savedSearchAlerts] sold-home emails stopped from email')
+    return { name: 'homes selling near you', searchId: SOLD_ALERTS_CAMPAIGN, copy: false }
   }
   const searchId = searchIdFromCampaign(payload?.campaign)
   if (!payload || !searchId) return null

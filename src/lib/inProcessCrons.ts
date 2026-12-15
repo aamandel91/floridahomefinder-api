@@ -20,6 +20,7 @@ import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
 import { syncTeamFromSureSend } from '../services/teamSureSendSync.js'
 import { processSavedHomeAlerts } from '../services/savedHomeAlerts.js'
 import { processOpenHouseEmails } from '../services/openHouseEmail.js'
+import { processSoldAlerts } from '../services/soldAlerts.js'
 import { getListingSitemapPage } from '../services/listingSitemap.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
@@ -92,6 +93,23 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'saved-home-alerts', timezone: 'America/New_York', noOverlap: true },
     )
     logger.info('[cron] saved-home-alerts scheduled hourly at :40, 8 AM-8 PM ET')
+  }
+
+  // "Email me when homes here sell": Mondays 6:30 AM Eastern.
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_SOLD_ALERTS_ENABLED'] !== 'false') {
+    cron.schedule(
+      '30 6 * * 1',
+      async () => {
+        try {
+          const result = await trackScheduledJob('sold-alerts', () => processSoldAlerts())
+          logger.info({ data: result }, '[cron] sold-alerts done')
+        } catch (err) {
+          logger.error({ err }, '[cron] sold-alerts failed')
+        }
+      },
+      { name: 'sold-alerts', timezone: 'America/New_York', noOverlap: true },
+    )
+    logger.info('[cron] sold-alerts scheduled Mondays 6:30 AM ET')
   }
 
   // Friday open house email, 9 AM Eastern. Counts only until

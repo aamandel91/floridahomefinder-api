@@ -44,6 +44,10 @@ export interface ISiteUser extends Document {
   openHouseEmailsOff?: boolean
   /** "Unsubscribe from all": no marketing email of any kind. */
   emailOptOut?: boolean
+  /** "Email me when homes here sell" sign-ups (city, ZIP or neighborhood). See services/soldAlerts.ts. */
+  soldAlerts: unknown[]
+  /** The owner clicked "Stop sold-home emails". */
+  soldAlertsOff?: boolean
   /** Saved-search text alerts: the buyer's own opt-in (exact wording kept). */
   smsAlerts?: { phone: string; consentText: string; consentAt: Date; ip?: string; optedOutAt?: Date }
   createdAt: Date
@@ -75,6 +79,8 @@ const SiteUserSchema = new Schema<ISiteUser>(
     savedHomeAlertsOff: { type: Boolean },
     openHouseEmailsOff: { type: Boolean },
     emailOptOut: { type: Boolean },
+    soldAlerts: { type: [Schema.Types.Mixed], default: [] },
+    soldAlertsOff: { type: Boolean },
     smsAlerts: {
       type: new Schema(
         {

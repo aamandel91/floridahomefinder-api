@@ -36,6 +36,9 @@ import {
 } from '../services/instances.js'
 import { fetchListing, listingAlertFilters } from '../services/listingAlertSignup.js'
 import { recordReturnVisit } from '../services/returnVisit.js'
+import { addSoldAlert } from '../services/soldAlerts.js'
+import { parseSoldAlertArea } from '../services/soldAlertPicks.js'
+import { NeighborhoodPageModel } from '../models/NeighborhoodPage.js'
 import { phoneMatchesPassword } from '../services/phoneLogin.js'
 import { isValidUsOrCanadaPhone } from '../services/usCanadaPhone.js'
 import { isSafeSitePath } from '../services/magicLink.js'
@@ -883,6 +886,52 @@ router.post('/site-user/listing-alert', requireAuth, async (req, res, next) => {
       alertFrequency: 'instant',
     })
     res.json({ search })
+  } catch (err) {
+    next(err)
+  }
+})
+
+/**
+ * GET /site-user/sold-alerts: the areas this buyer gets sold-home emails for.
+ * POST /site-user/sold-alerts  { kind: 'city', city } | { kind: 'zip', zip }
+ *   | { kind: 'neighborhood', citySlug, slug }
+ * "Email me when homes here sell". Idempotent per area; neighborhoods must be
+ * approved pages. Needs a complete account (phone), like listing-alert.
+ */
+router.get('/site-user/sold-alerts', requireAuth, async (req, res, next) => {
+  try {
+    if (req.user?.role !== 'site_user') {
+      return res.status(403).json({ message: 'Not a site user' })
+    }
+    const user = await SiteUserModel.findById(req.user.userId).select('soldAlerts soldAlertsOff').lean()
+    const alerts = ((user?.soldAlerts || []) as { key: string; label: string }[]).map((a) => ({ key: a.key, label: a.label }))
+    res.json({ alerts: user?.soldAlertsOff ? [] : alerts })
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.post('/site-user/sold-alerts', requireAuth, async (req, res, next) => {
+  try {
+    if (req.user?.role !== 'site_user') {
+      return res.status(403).json({ message: 'Not a site user' })
+    }
+    const area = parseSoldAlertArea(req.body)
+    if (!area) return res.status(400).json({ message: 'A city, ZIP or neighborhood is required' })
+    const user = await SiteUserModel.findById(req.user.userId).select('phone').lean()
+    if (!user?.phone) {
+      return res.status(403).json({ message: 'A phone number is required', code: 'PHONE_REQUIRED' })
+    }
+    let label = area.kind === 'zip' ? [area.city, area.zip].filter(Boolean).join(' ') : String(area.city)
+    if (area.kind === 'neighborhood') {
+      const page = await NeighborhoodPageModel.findOne({ citySlug: area.citySlug, slug: area.slug, status: 'approved' })
+        .select('name')
+        .lean()
+      if (!page) return res.status(404).json({ message: 'Neighborhood not found' })
+      label = page.name
+    }
+    const alerts = await addSoldAlert(String(user._id), { ...area, label })
+    res.json({ alerts: (alerts as { key: string; label: string }[]).map((a) => ({ key: a.key, label: a.label })) })
   } catch (err) {
     next(err)
   }
