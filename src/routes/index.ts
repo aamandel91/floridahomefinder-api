@@ -35,6 +35,7 @@ import autosuggestRouter from './autosuggest.js'
 import searchWithSchoolsRouter from './searchWithSchools.js'
 import seoMetaTemplatesRouter from './seoMetaTemplates.js'
 import nichesRouter from './niches.js'
+import leadTagRulesRouter from './leadTagRules.js'
 import neighborhoodPagesRouter from './neighborhoodPages.js'
 import zipsRouter from './zips.js'
 import relatedBlogPostsRouter from './relatedBlogPosts.js'
@@ -139,6 +140,7 @@ router.use('/communities', communitiesRouter)
 router.use('/walk-scores', walkScoresRouter)
 router.use('/google-reviews', googleReviewsRouter)
 router.use('/suresend', suresendRouter)
+router.use('/lead-tag-rules', leadTagRulesRouter)
 router.use('/email-engagement', emailEngagementRouter)
 router.use('/saved-search-alerts', savedSearchAlertsRouter)
 router.use('/push', pushRouter)

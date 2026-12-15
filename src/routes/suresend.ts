@@ -16,6 +16,7 @@ import { sendLeadConfirmationEmail } from '../services/leadConfirmationEmail.js'
 import { markLeadActivity } from '../services/suresendLeadFields.js'
 import { logLeadForm } from '../services/adminStatsReport.js'
 import { textAgentAboutTour } from '../services/tourRequestText.js'
+import { pageLeadTags } from '../services/pageLeadTags.js'
 
 const router = Router()
 
@@ -230,6 +231,17 @@ router.post(
           ? body.viewedListings
           : undefined,
         websiteSessionNote: asString(body.websiteSessionNote),
+      }
+
+      // Admin > Lead Tags: add the tags set for the page the form was on.
+      // The page path is sent on its own so this works on any host; the
+      // landing_page URL is the fallback for older queued leads.
+      const pageTags = await pageLeadTags(
+        asString(body.pagePath) ??
+          asString((body.customFields as Record<string, unknown> | undefined)?.['landing_page']),
+      )
+      if (pageTags.length) {
+        input.tags = Array.from(new Set([...(input.tags || []), ...pageTags]))
       }
 
       const result = await syncLead(input)
