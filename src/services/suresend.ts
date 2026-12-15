@@ -878,6 +878,12 @@ export async function syncLead(
   let personCrmSource = resolveSureSendPersonSource(input)
   let omitPersonSource = false
   let sessionNote = input.websiteSessionNote?.trim()
+  // A nickname from the name, e.g. "Robert Smith (Bob)": note it once, when the
+  // contact is created, instead of keeping it in the last name.
+  if (isNewPerson && providedName?.nickname) {
+    const line = `Goes by: ${providedName.nickname}`
+    sessionNote = sessionNote ? `${sessionNote}\n\n${line}` : line
+  }
 
   if (chatGptVisit) {
     if (!personId) {

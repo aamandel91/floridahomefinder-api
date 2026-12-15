@@ -1,4 +1,4 @@
-import { cleanPersonName } from './personName.js'
+import { splitNickname } from './personName.js'
 
 /**
  * S-40: a name counts as "provided" only when a real one was sent.
@@ -9,8 +9,9 @@ import { cleanPersonName } from './personName.js'
 export function resolveProvidedName(
   input: { name?: string; firstName?: string; lastName?: string },
   email: string,
-): { firstName?: string; lastName?: string } | undefined {
-  const parts = cleanPersonName(input.name || '').split(/\s+/).filter(Boolean)
+): { firstName?: string; lastName?: string; nickname?: string } | undefined {
+  const split = splitNickname(input.name || '')
+  const parts = split.name.split(/\s+/).filter(Boolean)
   const firstName = (input.firstName || parts[0] || '').trim()
   const lastName = (input.lastName || parts.slice(1).join(' ')).trim()
   if (!firstName && !lastName) return undefined
@@ -21,5 +22,6 @@ export function resolveProvidedName(
   return {
     ...(firstName ? { firstName } : {}),
     ...(lastName ? { lastName } : {}),
+    ...(split.nickname ? { nickname: split.nickname } : {}),
   }
 }
