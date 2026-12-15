@@ -36,6 +36,7 @@ import searchWithSchoolsRouter from './searchWithSchools.js'
 import seoMetaTemplatesRouter from './seoMetaTemplates.js'
 import nichesRouter from './niches.js'
 import neighborhoodPagesRouter from './neighborhoodPages.js'
+import zipsRouter from './zips.js'
 import relatedBlogPostsRouter from './relatedBlogPosts.js'
 import areasRouter from './areas.js'
 import citiesAdminRouter from './citiesAdmin.js'
@@ -114,6 +115,7 @@ router.use('/search', requireSiteOrigin, searchWithSchoolsRouter)
 router.use('/seo-meta-templates', seoMetaTemplatesRouter)
 router.use('/niches', nichesRouter)
 router.use('/neighborhood-pages', neighborhoodPagesRouter)
+router.use('/zips', zipsRouter)
 router.use('/related-blog-posts', relatedBlogPostsRouter)
 router.use('/areas', areasRouter)
 // Admin-managed cities live under /cities-admin so they cannot shadow the
