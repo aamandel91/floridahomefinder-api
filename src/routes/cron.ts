@@ -7,6 +7,7 @@ import { elasticsearchListingsService, elasticsearchSeoPagesService } from '../s
 import { syncSeoPages } from '../services/seoPagesSync.js'
 import { removeExpiredLeadTags } from '../services/leadTags.js'
 import { processSavedHomeAlerts } from '../services/savedHomeAlerts.js'
+import { processSoldAlerts } from '../services/soldAlerts.js'
 import { processOpenHouseEmails } from '../services/openHouseEmail.js'
 import { queueAllSiteUsers, syncLeadFields } from '../services/suresendLeadFields.js'
 import { RplStandardStatus, RplStatus, RplType } from '../types/repliers.js'
@@ -1851,6 +1852,24 @@ router.post(
   async (req: Request, res: Response) => {
     const dryRun = (req.body as { dryRun?: boolean })?.dryRun === true
     const result = await processSavedHomeAlerts({ dryRun })
+    res.json({ ok: true, dryRun, ...result })
+  },
+)
+
+/**
+ * POST /cron/sold-alerts  { dryRun?: boolean }
+ *
+ * "Email me when homes here sell": emails owners the homes that closed in
+ * their city, ZIP or neighborhood since their last email. dryRun counts
+ * without sending. Auth: x-cron-secret. Production: in-process, Mondays
+ * 6:30 AM Eastern.
+ */
+router.post(
+  '/sold-alerts',
+  requireCronSecret,
+  async (req: Request, res: Response) => {
+    const dryRun = (req.body as { dryRun?: boolean })?.dryRun === true
+    const result = await processSoldAlerts({ dryRun })
     res.json({ ok: true, dryRun, ...result })
   },
 )
