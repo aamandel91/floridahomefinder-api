@@ -10,8 +10,9 @@ import {
 import { UserRole } from '../constants.js'
 import { requireAuth, optionalAuth } from '../middleware/auth.js'
 import { estimateService } from '../services/instances.js'
-import { runCma } from '../services/cma.js'
+import { CMA_BOARD_IDS, runCma, stylesForPropertyType } from '../services/cma.js'
 import { valueConfidence } from '../services/cmaRange.js'
+import { blendEstimate, lookupLastSale } from '../services/estimateBlend.js'
 
 const router = Router()
 
@@ -60,6 +61,8 @@ router.post('/', optionalAuth, async (req, res, next) => {
         yearBuilt?: number
         swimmingPool?: string
       }
+      /** Owner's answer: dated | average | updated | renovated. */
+      condition?: string
       lat?: number
       long?: number
     }
@@ -67,6 +70,18 @@ router.post('/', optionalAuth, async (req, res, next) => {
     if (!body.fullAddress && !body.address?.city) {
       return res.status(400).json({ message: '"fullAddress" or "address.city" is required' })
     }
+
+    // Prior MLS sale runs alongside the comps search; it never blocks an estimate.
+    const lastSalePromise = lookupLastSale({
+      streetNumber: body.address?.streetNumber,
+      streetName: body.address?.streetName,
+      streetSuffix: body.address?.streetSuffix,
+      unitNumber: body.address?.unitNumber,
+      city: body.address?.city,
+      zip: body.address?.zip,
+      styles: stylesForPropertyType(body.details?.propertyType),
+      boardIds: CMA_BOARD_IDS,
+    })
 
     const result = await runCma({
       address: {
@@ -103,13 +118,25 @@ router.post('/', optionalAuth, async (req, res, next) => {
       })
     }
 
+    const blended = blendEstimate({
+      compsValue: result.value,
+      low: result.low,
+      high: result.high,
+      label,
+      condition: body.condition,
+      lastSale: await lastSalePromise,
+    })
+
     res.json({
       // Map to the shape the frontend expects
-      estimate: result.value,
-      estimateLow: result.low,
-      estimateHigh: result.high,
+      estimate: blended.value,
+      estimateLow: blended.low,
+      estimateHigh: blended.high,
       confidence: result.confidence,
-      confidenceLabel: label,
+      confidenceLabel: blended.label,
+      compsEstimate: result.value,
+      condition: body.condition,
+      lastSale: blended.lastSale,
       comparablesUsed: result.comparablesUsed,
       pricePerSqft: result.pricePerSqft,
       comparables: result.comparables,
