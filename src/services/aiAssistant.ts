@@ -14,6 +14,7 @@ import {
 import { looksSpanish, TRANSLATE_TO_ENGLISH_PROMPT } from './aiAssistantLanguage.js'
 import { probeAssistantMatchCount } from './aiAssistantSearchProbe.js'
 import { fallbackAssistantReply } from './aiAssistantFallback.js'
+import { applyPromptCity } from './aiAssistantCity.js'
 
 const OPENAI_API_KEY = process.env['OPENAI_API_KEY'] ?? ''
 const OPENAI_MODEL = process.env['OPENAI_MODEL'] ?? 'gpt-4o-mini'
@@ -165,6 +166,8 @@ function mergeNlpLocations(
 async function nlpToSearchParams(
   prompt: string,
   nlpId?: string,
+  /** Other texts to look for a city in, in order, when Repliers returns none. */
+  cityFallbackPrompts: string[] = [],
 ): Promise<{
   nlpId?: string
   summary: string
@@ -175,7 +178,6 @@ async function nlpToSearchParams(
     prompt,
     nlpId,
     listings: false,
-    nlpVersion: '3',
   })) as NlpPayload
 
   const summary =
@@ -210,6 +212,8 @@ async function nlpToSearchParams(
   if (club) {
     queryParams = applyClubSlugToSearchParams(queryParams, club.slug)
   }
+
+  queryParams = applyPromptCity(queryParams, [prompt, ...cityFallbackPrompts])
 
   return {
     nlpId: nlpResult.nlpId,
@@ -317,7 +321,13 @@ export async function runAssistantChat(input: {
   try {
     const searchPrompt = spanish ? await translateToEnglish(trimmed) : trimmed
     const { nlpId, summary, queryParams, visualCriteriaDropped } =
-      await nlpToSearchParams(searchPrompt, input.nlpId)
+      await nlpToSearchParams(searchPrompt, input.nlpId, [
+        trimmed,
+        // Follow-up in the same Repliers session: keep the city named earlier.
+        ...(input.nlpId
+          ? history.filter((m) => m.role === 'user').map((m) => m.content).reverse()
+          : []),
+      ])
 
     const searchParams = toSerializableParams(queryParams)
     const hasFilters = Object.keys(searchParams).length > 0
