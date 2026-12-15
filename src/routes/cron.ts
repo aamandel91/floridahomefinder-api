@@ -28,6 +28,7 @@ import { setInRedis, invalidatePattern, getFromRedis, setListingSingleInRedis } 
 import { refreshListingSitemapEsCache } from '../services/listingSitemapEs.js'
 import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
 import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
+import { syncZipProfiles } from '../services/zipProfiles.js'
 import { listingsService, statsService } from '../services/instances.js'
 import { clubMarketStatsScope } from '../lib/clubMarketStatsScope.js'
 import { repliersHeaders } from '../lib/repliersContext.js'
@@ -931,6 +932,20 @@ router.post('/neighborhood-pages-sync', requireCronSecret, (_req: Request, res: 
   syncAllNeighborhoodPages()
     .then((result) => console.log('[cron] neighborhood-pages-sync done', JSON.stringify(result)))
     .catch((err) => console.error('[cron] neighborhood-pages-sync failed', err))
+})
+
+/**
+ * POST /cron/zip-profiles-sync[?hazards=1]
+ *
+ * Refreshes the ZIP code hub's market numbers (nightly in-process). With
+ * hazards=1 it also redoes each ZIP's flood and CDD shares (weekly in-process).
+ */
+router.post('/zip-profiles-sync', requireCronSecret, (req: Request, res: Response) => {
+  const hazards = req.query['hazards'] === '1'
+  res.status(202).json({ ok: true, started: true, job: 'zip-profiles-sync', hazards })
+  syncZipProfiles({ hazards })
+    .then((result) => console.log('[cron] zip-profiles-sync done', JSON.stringify(result)))
+    .catch((err) => console.error('[cron] zip-profiles-sync failed', err))
 })
 
 // Long-running syncs run detached: handler replies 202 immediately and the
