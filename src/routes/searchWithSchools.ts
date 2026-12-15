@@ -35,7 +35,7 @@ const schoolSearchSchema = joi.object({
   filters: joi.object().unknown(true).default({}),
 })
 
-const REPLIERS_INFLATED_PAGE_SIZE = 200
+const REPLIERS_INFLATED_PAGE_SIZE = 100 // Repliers returns at most 100 rows a page
 
 const toNum = (v: unknown): number | undefined => {
   if (typeof v === 'number' && !Number.isNaN(v)) return v

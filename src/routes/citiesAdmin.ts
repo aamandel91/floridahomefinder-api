@@ -605,7 +605,7 @@ router.post('/repliers/polygon', requireAdminApi, async (req: Request, res: Resp
     const baseParams: Record<string, unknown> = {
       boardId: boardIds,
       fields: 'map',
-      pageSize: 500,
+      resultsPerPage: 100, // `pageSize` is not a Repliers param; 100 is its max
       listings: true,
       status: ['A', 'U'],
     }
