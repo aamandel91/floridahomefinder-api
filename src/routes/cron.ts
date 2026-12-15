@@ -24,6 +24,7 @@ import { buildSubTypeFilters } from '../config/subTypes.js'
 import { getNiches } from '../services/niches.js'
 import type { SearchAreaBounds } from '../types/searchArea.js'
 import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
+import { priceSegments, type PriceRange } from '../lib/repliersPriceSegments.js'
 import { setInRedis, invalidatePattern, getFromRedis, setListingSingleInRedis } from '../lib/listingsRedisCache.js'
 import { refreshListingSitemapEsCache } from '../services/listingSitemapEs.js'
 import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
@@ -166,9 +167,10 @@ function requireCronSecret(req: Request, res: Response, next: () => void) {
  * POST /cron/listings-sync
  *
  * Fetches listings from every configured board and upserts them into
- * Elasticsearch (powers /listings/map-pins). Default: last 48 hours.
- * Body `{ "full": true }` (or `?full=1`) pulls all active/unavailable
- * listings for a cold start / weekly rebuild.
+ * Elasticsearch (powers /listings/map-pins). Default: active and
+ * unavailable listings updated since yesterday. Body `{ "full": true }`
+ * (or `?full=1`) pulls every active listing for a cold start / weekly
+ * rebuild.
  *
  * Auth: x-cron-secret: <CRON_SECRET>
  */
@@ -205,11 +207,17 @@ router.post('/listings-sync', requireCronSecret, async (req: Request, res: Respo
     req.query['full'] === '1' ||
     req.query['full'] === 'true' ||
     (req.body && typeof req.body === 'object' && (req.body as { full?: unknown }).full === true)
+  // minUpdatedOn is a date, so "since yesterday" already covers every hourly
+  // run (48h re-copied ~24k listings every hour).
   const updatedOnMin = full
     ? undefined
-    : dayjs().subtract(48, 'hours').format('YYYY-MM-DD')
+    : dayjs().subtract(1, 'day').format('YYYY-MM-DD')
+  // Full = every active listing (~90k). Off-market (U) history is 1.1M+ per
+  // board, so it only enters through the incremental run (listings that left
+  // the market since yesterday) and PDP views (/listings/sync-view).
+  const statuses = full ? [RplStatus.A] : [RplStatus.A, RplStatus.U]
   const boardIds = config.settings.defaults.boardId
-  const pageSize = 500
+  const pageSize = 100 // Repliers max per page
 
   let totalIndexed = 0
   let totalSkipped = 0
@@ -243,55 +251,80 @@ router.post('/listings-sync', requireCronSecret, async (req: Request, res: Respo
   await applyClubCommunityScope(esScopeParams)
 
   for (const boardId of boardIds) {
-    let page = 1
-    let hasMore = true
-
-    while (hasMore) {
-      try {
-        const result = await repliersListings.search({
-          boardId: [boardId],
-          status: [RplStatus.A, RplStatus.U],
-          ...(updatedOnMin ? { minUpdatedOn: updatedOnMin } : {}),
-          pageNum: page,
-          resultsPerPage: pageSize,
-          listings: true,
-          ...(mapParam ? { map: mapParam } : {}),
-          ...esScopeParams,
-          fields: [
-            'mlsNumber', 'status', 'lastStatus', 'standardStatus', 'listDate',
-            'soldPrice', 'listPrice', 'daysOnMarket', 'type', 'class',
-            'address', 'details', 'images', 'history', 'office', 'timestamps',
-            'boardId', 'map', 'permissions'
-          ].join(',')
+    const baseQuery = {
+      boardId: [boardId],
+      status: statuses,
+      ...(updatedOnMin ? { minUpdatedOn: updatedOnMin } : {}),
+      ...(mapParam ? { map: mapParam } : {}),
+      ...esScopeParams,
+    }
+    // One Repliers search stops at ~10,000 rows, so walk price ranges that
+    // each fit (board 175 alone has ~16k A+U updates in 48h and ~40k actives).
+    let ranges: PriceRange[]
+    try {
+      ranges = await priceSegments(async (range) => {
+        const probe = await repliersListings.search({
+          ...baseQuery,
+          ...range,
+          listings: false,
+          resultsPerPage: 1,
         } as unknown as Parameters<typeof repliersListings.search>[0])
+        return probe.count ?? 0
+      })
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      errors.push(`board ${boardId} count: ${msg}`)
+      continue
+    }
 
-        const listings = (result.listings || []) as Array<RplListingsSingle>
+    for (const range of ranges) {
+      let page = 1
+      let hasMore = true
 
-        if (listings.length === 0) {
+      while (hasMore) {
+        try {
+          const result = await repliersListings.search({
+            ...baseQuery,
+            ...range,
+            pageNum: page,
+            resultsPerPage: pageSize,
+            listings: true,
+            fields: [
+              'mlsNumber', 'status', 'lastStatus', 'standardStatus', 'listDate',
+              'soldPrice', 'listPrice', 'daysOnMarket', 'type', 'class',
+              'address', 'details', 'images', 'history', 'office', 'timestamps',
+              'boardId', 'map', 'permissions'
+            ].join(',')
+          } as unknown as Parameters<typeof repliersListings.search>[0])
+
+          const listings = (result.listings || []) as Array<RplListingsSingle>
+
+          if (listings.length === 0) {
+            hasMore = false
+            break
+          }
+
+          // Drop listings that fall inside the admin-configured exclude polygon.
+          const kept = listings.filter((l) => {
+            if (isListingExcluded(l, excludePolygon)) { totalExcluded++; return false }
+            return true
+          })
+
+          const withBoard = kept.map((l) => ({ ...l, boardId }))
+          const { indexed, skipped } = await elasticsearchListingsService.bulkUpsert(withBoard)
+          totalIndexed += indexed
+          totalSkipped += skipped
+
+          hasMore = page < result.numPages
+          page++
+          // Throttle between pages to avoid hitting the Repliers rate limit,
+          // especially when other crons are firing simultaneously.
+          if (hasMore) await new Promise((r) => setTimeout(r, 300))
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err)
+          errors.push(`board ${boardId} price ${range.minPrice ?? 0}-${range.maxPrice ?? 'max'} page ${page}: ${msg}`)
           hasMore = false
-          break
         }
-
-        // Drop listings that fall inside the admin-configured exclude polygon.
-        const kept = listings.filter((l) => {
-          if (isListingExcluded(l, excludePolygon)) { totalExcluded++; return false }
-          return true
-        })
-
-        const withBoard = kept.map((l) => ({ ...l, boardId }))
-        const { indexed, skipped } = await elasticsearchListingsService.bulkUpsert(withBoard)
-        totalIndexed += indexed
-        totalSkipped += skipped
-
-        hasMore = page < result.numPages
-        page++
-        // Throttle between pages to avoid hitting the Repliers rate limit,
-        // especially when other crons are firing simultaneously.
-        if (hasMore) await new Promise((r) => setTimeout(r, 300))
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err)
-        errors.push(`board ${boardId} page ${page}: ${msg}`)
-        hasMore = false
       }
     }
   }
