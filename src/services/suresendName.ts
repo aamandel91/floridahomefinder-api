@@ -1,3 +1,5 @@
+import { cleanPersonName } from './personName.js'
+
 /**
  * S-40: a name counts as "provided" only when a real one was sent.
  * A lone token equal to the email prefix (e.g. `jane` for jane@x.com) is a
@@ -8,7 +10,7 @@ export function resolveProvidedName(
   input: { name?: string; firstName?: string; lastName?: string },
   email: string,
 ): { firstName?: string; lastName?: string } | undefined {
-  const parts = (input.name || '').trim().split(/\s+/).filter(Boolean)
+  const parts = cleanPersonName(input.name || '').split(/\s+/).filter(Boolean)
   const firstName = (input.firstName || parts[0] || '').trim()
   const lastName = (input.lastName || parts.slice(1).join(' ')).trim()
   if (!firstName && !lastName) return undefined
