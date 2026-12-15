@@ -72,6 +72,12 @@ export type { ListingSitemapRow } from './listingSitemapRows.js'
 const PLAN_TTL_MS = 15 * 60 * 1000
 /** Sold inventory changes slowly; rebuild it once a day to spare Repliers. */
 const SOLD_TTL_MS = 24 * 60 * 60 * 1000
+/**
+ * Rebuild the active inventory (the ~545-page walk) at most every 3 hours.
+ * At the plan's 15 minutes, crawler and cron reads re-walked it several times
+ * an hour, which Repliers flagged as the hourly POST /listings bursts.
+ */
+const ACTIVE_INVENTORY_TTL_MS = 3 * 60 * 60 * 1000
 
 const LISTING_FIELDS = [
   'mlsNumber',
@@ -421,7 +427,7 @@ function getInventory(
   sold: boolean,
   cacheKey: string,
 ): ListingSitemapRow[] {
-  const inventory = inventoryCache.read(cacheKey, sold ? SOLD_TTL_MS : PLAN_TTL_MS, () =>
+  const inventory = inventoryCache.read(cacheKey, sold ? SOLD_TTL_MS : ACTIVE_INVENTORY_TTL_MS, () =>
     runAsBackground(() => buildInventory(plan, listingType, sitemapStatusParams(sold))),
   )
   if (!inventory) {

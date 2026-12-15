@@ -1,6 +1,7 @@
 import config from '../config.js'
 import _debug from 'debug'
 import { repliersHeaders } from '../lib/repliersContext.js'
+import { RegionalSchoolCacheModel } from '../models/RegionalSchoolCache.js'
 
 const debug = _debug('repliers:services:schoolsLookup')
 
@@ -53,6 +54,12 @@ interface LiveByLocation {
 const GRID = 200
 const TTL_MS = 24 * 60 * 60 * 1000
 const FAIL_TTL_MS = 5 * 60 * 1000
+/** Pause between the regional sweep's Repliers calls (one call at a time). */
+const REGIONAL_CALL_GAP_MS = 500
+const REGIONAL_CACHE_KEY = 'south-florida'
+
+/** Repliers answered 429. Never re-sent: Repliers counts every resend. */
+class RepliersRateLimitedError extends Error {}
 
 const gridKey = (lat: number, lng: number) =>
   `${Math.round(lat * GRID) / GRID},${Math.round(lng * GRID) / GRID}`
@@ -118,7 +125,8 @@ export default class SchoolsLookupService {
     lng: number
   }> = []
   private static regionalCacheAge = 0
-  private static readonly REGIONAL_TTL_MS = 24 * 60 * 60 * 1000
+  // Schools change rarely; the sweep is saved in Mongo and reused for a week.
+  private static readonly REGIONAL_TTL_MS = 7 * 24 * 60 * 60 * 1000
   private static refreshingRegional = false
 
   // Kept for call-site compatibility; LiveBy uses config.repliers directly.
@@ -151,6 +159,9 @@ export default class SchoolsLookupService {
         'Content-Type': 'application/json',
       },
     })
+    if (res.status === 429) {
+      throw new RepliersRateLimitedError(`LiveBy locations 429 ${params.toString()}`)
+    }
     if (!res.ok) {
       debug('LiveBy locations failed %s → %d', params.toString(), res.status)
       return []
@@ -215,6 +226,20 @@ export default class SchoolsLookupService {
   }
 
   private async _populateRegionalCache(): Promise<void> {
+    // A restart (every deploy) reads the saved sweep instead of re-sending it.
+    try {
+      const saved = await RegionalSchoolCacheModel.findOne({ key: REGIONAL_CACHE_KEY }).lean()
+      const age = saved ? Date.now() - new Date(saved.fetchedAt).getTime() : Infinity
+      if (saved && saved.schools.length > 0 && age < SchoolsLookupService.REGIONAL_TTL_MS) {
+        SchoolsLookupService.regionalSchools = saved.schools
+        SchoolsLookupService.regionalCacheAge = new Date(saved.fetchedAt).getTime()
+        debug('regional school cache from Mongo: %d schools', saved.schools.length)
+        return
+      }
+    } catch (err) {
+      debug('regional school cache read failed: %O', err)
+    }
+
     // Grid covering South Florida: lat 25.1–27.0, lng -81.0 to -80.0
     // 0.25° spacing gives ~27km × 22km cells; radius=30 (km) with resultsPerPage=50
     const gridPoints: Array<{ lat: number; lng: number }> = []
@@ -230,40 +255,54 @@ export default class SchoolsLookupService {
     const seen = new Set<string>()
     const result: typeof SchoolsLookupService.regionalSchools = []
 
-    // Process grid points in batches of 5 to avoid overwhelming the API
-    for (let i = 0; i < gridPoints.length; i += 5) {
-      const batch = gridPoints.slice(i, i + 5)
-      await Promise.all(
-        batch.map(async ({ lat, lng }) => {
-          try {
-            const raw = await this.fetchLiveByLocations(lat, lng, {
-              radius: '30',
-              resultsPerPage: '50',
-            })
-            for (const loc of raw) {
-              const school = loc.school
-              const name = loc.name || school?.schoolName || ''
-              if (!name) continue
-              const level = normalizeLevel(school?.schoolLevel || school?.schoolType)
-              if (!level) continue
-              const rating = latestRankStars(school?.metrics?.rankHistory)
-              if (typeof rating !== 'number') continue
-              const rawLat = toNum(loc.map?.latitude)
-              const rawLng = toNum(loc.map?.longitude)
-              if (rawLat === undefined || rawLng === undefined) continue
-              const key = `${name}|${rawLat}|${rawLng}`
-              if (seen.has(key)) continue
-              seen.add(key)
-              result.push({ name, level, rating, lat: rawLat, lng: rawLng })
-            }
-          } catch { /* ignore individual failures */ }
-        }),
-      )
+    // One call at a time with a pause between calls. On a 429 stop the
+    // sweep (nothing saved) rather than re-send; the next restart tries again.
+    for (const [i, { lat, lng }] of gridPoints.entries()) {
+      if (i > 0) await new Promise((resolve) => setTimeout(resolve, REGIONAL_CALL_GAP_MS))
+      let raw: LiveByLocation[]
+      try {
+        raw = await this.fetchLiveByLocations(lat, lng, {
+          radius: '30',
+          resultsPerPage: '50',
+        })
+      } catch (err) {
+        if (err instanceof RepliersRateLimitedError) {
+          debug('regional school sweep stopped at point %d: %s', i, err.message)
+          return
+        }
+        continue
+      }
+      for (const loc of raw) {
+        const school = loc.school
+        const name = loc.name || school?.schoolName || ''
+        if (!name) continue
+        const level = normalizeLevel(school?.schoolLevel || school?.schoolType)
+        if (!level) continue
+        const rating = latestRankStars(school?.metrics?.rankHistory)
+        if (typeof rating !== 'number') continue
+        const rawLat = toNum(loc.map?.latitude)
+        const rawLng = toNum(loc.map?.longitude)
+        if (rawLat === undefined || rawLng === undefined) continue
+        const key = `${name}|${rawLat}|${rawLng}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        result.push({ name, level, rating, lat: rawLat, lng: rawLng })
+      }
     }
 
     SchoolsLookupService.regionalSchools = result
     SchoolsLookupService.regionalCacheAge = Date.now()
     debug('regional school cache: %d schools', result.length)
+    if (result.length === 0) return
+    try {
+      await RegionalSchoolCacheModel.updateOne(
+        { key: REGIONAL_CACHE_KEY },
+        { $set: { schools: result, fetchedAt: new Date() } },
+        { upsert: true },
+      )
+    } catch (err) {
+      debug('regional school cache save failed: %O', err)
+    }
   }
 
   async getSchoolsAt(lat: number, lng: number): Promise<School[]> {
