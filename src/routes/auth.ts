@@ -14,6 +14,7 @@ import { oauthUrlSchema } from '../validate/oauth.js'
 import { UserRole } from '../constants.js'
 import config from '../config.js'
 import { verifyGoogleIdToken } from '../services/oauth/googleIdToken.js'
+import { cleanPersonName } from '../services/personName.js'
 import { requireAuth, requireAdminApi, jwtKeys } from '../middleware/auth.js'
 import { loginRateLimit, registerRateLimit, magicLinkRateLimit } from '../middleware/rateLimit.js'
 import { blockSpamCountries } from '../middleware/spamGuard.js'
@@ -357,9 +358,10 @@ async function googleSignIn(req: Request, res: Response, next: NextFunction) {
       })
     }
 
-    const name =
+    const name = cleanPersonName(
       identity.name?.trim() ||
-      [identity.givenName, identity.familyName].filter(Boolean).join(' ').trim()
+        [identity.givenName, identity.familyName].filter(Boolean).join(' ').trim(),
+    )
 
     const { user, created } = await findOrCreateSocialUser('google', identity.email, name)
     // SureSend return visit — only for existing accounts (new social signups
