@@ -5,6 +5,7 @@ import {
 } from '../../config/excludedPropertyStyles.js'
 import { rewriteZeroResultRawFilters } from './zeroResultRawFilters.js'
 import { applyHoaFeeFilter } from './hoaFeeFilter.js'
+import { HOA_MERGE_WINDOW, mergeHoaResults } from './hoaFeeMerge.js'
 import {
   RplListingsLocationsDto,
   RplListingsSearchDto,
@@ -224,18 +225,85 @@ export default class RepliersListings extends RepliersBase {
     // Sitewide: never surface Timeshare / Cabana / Co-Ownership inventory.
     const rewritten = rewriteZeroResultRawFilters({ ...(params as any) })
     applyExcludedPropertyStyles(rewritten)
-    // Monthly HOA cap → per-frequency union. Union branches need the POST body.
-    const hoa = applyHoaFeeFilter(
-      rewritten,
-      (rewritten.body as { queries?: Array<Record<string, unknown>> } | undefined)
-        ?.queries,
-    )
-    const scoped = hoa.params
-    if (hoa.queries) {
-      scoped.body = { ...(scoped.body ?? {}), queries: hoa.queries }
-      usePost = true
+    const bodyQueries = (
+      rewritten.body as { queries?: Array<Record<string, unknown>> } | undefined
+    )?.queries
+    // Monthly HOA cap → no-fee search + per-frequency fee union, merged.
+    const hoa = applyHoaFeeFilter(rewritten, bodyQueries)
+    if (hoa.noFee) {
+      return this.searchHoaCap(hoa.params, hoa.queries!, hoa.noFee)
+    }
+    return this.searchOnce(hoa.params, usePost)
+  }
+
+  /** Both halves of a Max HOA search, merged (hoaFeeMerge). */
+  private async searchHoaCap(
+    feeParams: Record<string, any>,
+    feeQueries: Array<Record<string, unknown>>,
+    noFee: { params: Record<string, any>; queries?: Array<Record<string, unknown>> },
+  ) {
+    const page = Math.max(1, Number(feeParams.pageNum) || 1)
+    const size = Math.max(1, Number(feeParams.resultsPerPage) || 100)
+    const wantsListings = String(feeParams.listings) !== 'false'
+    const need = page * size
+    const sortBy = feeParams.sortBy
+
+    const withQueries = (p: Record<string, any>, queries?: Array<Record<string, unknown>>) => {
+      const { body = {}, ...rest } = p
+      const { queries: _old, ...bodyRest } = body as Record<string, unknown>
+      return { ...rest, body: queries ? { ...bodyRest, queries } : bodyRest }
+    }
+    const none = withQueries(noFee.params, noFee.queries)
+    const fee = withQueries(feeParams, feeQueries)
+
+    // Rows [from, from + count) of one half, fetched in pages of `per`.
+    const rows = async (p: Record<string, any>, from: number, count: number, per: number) => {
+      const first = Math.floor(from / per)
+      const last = Math.floor((from + count - 1) / per)
+      const results = await Promise.all(
+        Array.from({ length: last - first + 1 }, (_, i) =>
+          this.searchOnce({ ...p, pageNum: first + i + 1, resultsPerPage: per }, true),
+        ),
+      )
+      return {
+        response: { ...results[0], listings: results.flatMap((r: any) => r.listings ?? []) },
+        base: first * per,
+      }
     }
 
+    if (!wantsListings) {
+      const [a, b] = await Promise.all([this.searchOnce(none, true), this.searchOnce(fee, true)])
+      return mergeHoaResults(a as any, b as any, { page, size, sortBy }) as unknown as RplListingsSearchResponse
+    }
+    if (need <= HOA_MERGE_WINDOW) {
+      // Exact: the first `need` rows of each half hold the first `need` merged.
+      const per = Math.min(need, 100)
+      const [a, b] = await Promise.all([rows(none, 0, need, per), rows(fee, 0, need, per)])
+      return mergeHoaResults(a.response as any, b.response as any, { page, size, sortBy }) as unknown as RplListingsSearchResponse
+    }
+    // Deep page: start each half at its share of the offset (close, not exact).
+    const [ca, cb] = await Promise.all([
+      this.searchOnce({ ...none, listings: false }, true),
+      this.searchOnce({ ...fee, listings: false }, true),
+    ])
+    const start = (page - 1) * size
+    const total = Math.max(1, (ca.count ?? 0) + (cb.count ?? 0))
+    const offA = Math.floor((start * (ca.count ?? 0)) / total)
+    const offB = start - offA
+    const per = Math.min(size, 100)
+    const [a, b] = await Promise.all([rows(none, offA, size, per), rows(fee, offB, size, per)])
+    return mergeHoaResults(a.response as any, b.response as any, {
+      page,
+      size,
+      sortBy,
+      offsets: [a.base, b.base],
+    }) as unknown as RplListingsSearchResponse
+  }
+
+  private async searchOnce(scoped: Record<string, any>, usePost = false) {
+    if ((scoped.body as { queries?: unknown[] } | undefined)?.queries?.length) {
+      usePost = true
+    }
     const { body = {}, map, ...query } = scoped
     // When using POST, always move `map` into the POST body.
     // Repliers only computes cluster aggregates (aggregates=map) when the

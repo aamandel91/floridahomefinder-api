@@ -8,10 +8,17 @@
  *   frequencies: monthly 36,308 · quarterly 4,249 · annually 889 · semiannually 62
  *   quarterly fee $301–$900 (= $100–$300/mo) → 898 homes a $300 cap missed
  *
- * A positive cap becomes a union (Repliers POST body `queries`):
- *   no fee  ∪  monthly/unknown ≤ cap  ∪  quarterly ≤ 3×cap
- *   ∪  semiannually ≤ 6×cap  ∪  annually ≤ 12×cap
- * "No HOA" (cap 0) also excludes homes flagged AssociationYN=true.
+ * A positive cap is two searches whose results are merged (see hoaFeeMerge):
+ *   1. no fee: maxMaintenanceFee=0 as a top-level filter (null or 0)
+ *   2. a fee:  Repliers POST body `queries`, one branch per frequency,
+ *      monthly/unknown 1..cap ∪ quarterly 1..3×cap ∪ semiannually 1..6×cap
+ *      ∪ annually 1..12×cap
+ * One bundled search can't do it: inside `queries`, maxMaintenanceFee=0
+ * matches only an explicit 0, never a missing fee, and no query value matches
+ * a missing field (Dec 16 2026, active, both boards: top-level fee=0 24,327;
+ * query branch fee=0 6,073; raw.AssociationFee=null 0).
+ * "No HOA" (cap 0) also excludes homes flagged AssociationYN=true, and so
+ * does the no-fee half of a cap.
  */
 
 const FEE_PERIOD_MONTHS: Record<string, number> = {
@@ -25,8 +32,17 @@ const ASSOCIATION_FIELD = 'raw.AssociationYN'
 
 export interface HoaFeeRewrite<T> {
   params: T
-  /** Branches to OR, already multiplied with any existing body queries. */
+  /** Fee branches to OR, already multiplied with any existing body queries. */
   queries?: Array<Record<string, unknown>>
+  /** The no-fee search to run next to `params` + `queries` and merge. */
+  noFee?: { params: T; queries?: Array<Record<string, unknown>> }
+}
+
+const withoutAssociationFlag = (params: Record<string, unknown>) => {
+  if (params[ASSOCIATION_FIELD] == null || params[ASSOCIATION_FIELD] === '') {
+    params[ASSOCIATION_FIELD] = 'not:true'
+  }
+  return params
 }
 
 export const applyHoaFeeFilter = <T extends Record<string, unknown>>(
@@ -38,22 +54,20 @@ export const applyHoaFeeFilter = <T extends Record<string, unknown>>(
   const cap = Number(raw)
   if (!Number.isFinite(cap) || cap < 0) return { params }
 
-  const next: Record<string, unknown> = { ...params }
   if (cap === 0) {
-    if (next[ASSOCIATION_FIELD] == null || next[ASSOCIATION_FIELD] === '') {
-      next[ASSOCIATION_FIELD] = 'not:true'
-    }
-    return { params: next as T }
+    return { params: withoutAssociationFlag({ ...params }) as T }
   }
 
+  const next: Record<string, unknown> = { ...params }
   delete next['maxMaintenanceFee']
   const branches: Array<Record<string, unknown>> = [
-    { maxMaintenanceFee: 0 },
     {
+      minMaintenanceFee: 1,
       maxMaintenanceFee: cap,
       [FREQUENCY_FIELD]: Object.keys(FEE_PERIOD_MONTHS).map((f) => `not:${f}`),
     },
     ...Object.entries(FEE_PERIOD_MONTHS).map(([frequency, months]) => ({
+      minMaintenanceFee: 1,
       maxMaintenanceFee: cap * months,
       [FREQUENCY_FIELD]: frequency,
     })),
@@ -63,5 +77,13 @@ export const applyHoaFeeFilter = <T extends Record<string, unknown>>(
         branches.map((branch) => ({ ...query, ...branch })),
       )
     : branches
-  return { params: next as T, queries }
+  const noFee = withoutAssociationFlag({ ...next, maxMaintenanceFee: 0 })
+  return {
+    params: next as T,
+    queries,
+    noFee: {
+      params: noFee as T,
+      ...(existingQueries.length ? { queries: existingQueries } : {}),
+    },
+  }
 }
