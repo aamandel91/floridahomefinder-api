@@ -22,15 +22,15 @@ test('No HOA keeps maxMaintenanceFee=0 and drops homes flagged with an HOA', () 
   )
 })
 
-test('a monthly cap unions no-fee homes and each fee frequency', () => {
-  const { params, queries } = applyHoaFeeFilter({
+test('a monthly cap is a no-fee search plus a fee union per frequency', () => {
+  const { params, queries, noFee } = applyHoaFeeFilter({
     maxMaintenanceFee: '300',
     city: 'Boca Raton',
   })
   assert.deepEqual(params, { city: 'Boca Raton' })
   assert.deepEqual(queries, [
-    { maxMaintenanceFee: 0 },
     {
+      minMaintenanceFee: 1,
       maxMaintenanceFee: 300,
       'raw.AssociationFeeFrequency': [
         'not:Quarterly',
@@ -38,22 +38,35 @@ test('a monthly cap unions no-fee homes and each fee frequency', () => {
         'not:Annually',
       ],
     },
-    { maxMaintenanceFee: 900, 'raw.AssociationFeeFrequency': 'Quarterly' },
-    { maxMaintenanceFee: 1800, 'raw.AssociationFeeFrequency': 'SemiAnnually' },
-    { maxMaintenanceFee: 3600, 'raw.AssociationFeeFrequency': 'Annually' },
+    { minMaintenanceFee: 1, maxMaintenanceFee: 900, 'raw.AssociationFeeFrequency': 'Quarterly' },
+    { minMaintenanceFee: 1, maxMaintenanceFee: 1800, 'raw.AssociationFeeFrequency': 'SemiAnnually' },
+    { minMaintenanceFee: 1, maxMaintenanceFee: 3600, 'raw.AssociationFeeFrequency': 'Annually' },
   ])
+  // Top-level maxMaintenanceFee=0 is the only Repliers filter that matches a
+  // missing fee; inside `queries` it matches only an explicit 0.
+  assert.deepEqual(noFee, {
+    params: {
+      city: 'Boca Raton',
+      maxMaintenanceFee: 0,
+      'raw.AssociationYN': 'not:true',
+    },
+  })
 })
 
 test('multiplies with queries another filter already bundled', () => {
-  const { queries } = applyHoaFeeFilter({ maxMaintenanceFee: 100 }, [
+  const { queries, noFee } = applyHoaFeeFilter({ maxMaintenanceFee: 100 }, [
     { amenities: ['Boat Dock'] },
     { amenities: ['Marina'] },
   ])
-  assert.equal(queries?.length, 10)
-  assert.deepEqual(queries?.[0], { amenities: ['Boat Dock'], maxMaintenanceFee: 0 })
-  assert.deepEqual(queries?.[9], {
+  assert.equal(queries?.length, 8)
+  assert.deepEqual(queries?.[7], {
     amenities: ['Marina'],
+    minMaintenanceFee: 1,
     maxMaintenanceFee: 1200,
     'raw.AssociationFeeFrequency': 'Annually',
   })
+  assert.deepEqual(noFee?.queries, [
+    { amenities: ['Boat Dock'] },
+    { amenities: ['Marina'] },
+  ])
 })

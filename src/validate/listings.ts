@@ -193,7 +193,7 @@ export interface RplListingsSearchDto {
   /** MLS new-construction flag. Named newConstruction=Y is ignored. */
   ['raw.NewConstructionYN']?: string
   /** For Rent only. Exact MLS value `Furnished`. */
-  ['raw.Furnished']?: string
+  ['raw.Furnished']?: string | string[]
   ['raw.CustomProperty_CustomFields_HousingOlderPersonsAct']?: string
   ['raw.View']?: string[]
   ['raw.WaterfrontFeatures']?: string[]
@@ -422,7 +422,11 @@ export const listingSearchSchemaKeys = {
     .valid('true', 'false', 'True', 'False'),
   ['raw.PetsAllowedYN']: joi.string().valid('true', 'false', 'True', 'False'),
   ['raw.NewConstructionYN']: joi.string().valid('true', 'false', 'True', 'False'),
-  ['raw.Furnished']: joi.string().valid('Furnished'),
+  // Furnished rentals: Furnished, Partially, Negotiable (FHF More Filters).
+  ['raw.Furnished']: joi
+    .array()
+    .items(joi.string().valid('Furnished', 'Partially', 'Negotiable'))
+    .single(),
   ['raw.CustomProperty_CustomFields_HousingOlderPersonsAct']: joi
     .string()
     .valid('No HOPA', 'Verified', 'Unverified'),
