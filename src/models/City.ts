@@ -15,13 +15,11 @@ export interface ICityNeighborhoodStats {
   statsUpdatedAt?: Date
 }
 
-export interface IKitchenPremium {
-  updatedPricePerSqft: number
-  updatedCount: number
-  otherPricePerSqft: number
-  otherCount: number
-  /** Whole percent: updated vs other median $/sq ft. */
+export interface IRoomPremium {
+  /** Whole percent: size-matched median sold $/sq ft, Excellent vs Average or lower. */
   pctMore: number
+  updatedCount: number
+  otherCount: number
 }
 
 export interface ICityNeighborhood {
@@ -67,11 +65,12 @@ export interface ICity extends Document {
    */
   subTypeMedianPrices: Record<string, number>
   /**
-   * Single-family sales in the last 12 months: median sold $/sq ft for homes
-   * whose kitchen was rated Excellent from photos vs Average or lower.
-   * Unset when either group has too few rated sales (see kitchenPremium.ts).
+   * Single-family sales in the last 12 months: how much more per sq ft homes
+   * sold when the kitchen / bathroom was rated Excellent from photos vs
+   * Average or lower, within size bands. A room is missing when either group
+   * has too few rated sales (see services/roomPremiums.ts).
    */
-  kitchenPremium?: IKitchenPremium | null
+  roomPremiums?: { kitchen?: IRoomPremium; bathroom?: IRoomPremium } | null
   /** Share (0-1) of active sale listings with Repliers photo scores. */
   photoScoreCoverage?: number | null
   /** Timestamp of last full page-data sync (zips + neighborhoods + subtype counts). */
@@ -127,7 +126,7 @@ const CitySchema = new Schema<ICity>(
     neighborhoods: { type: [NeighborhoodSchema], default: [] },
     subTypeCounts:        { type: Schema.Types.Mixed, default: {} },
     subTypeMedianPrices:  { type: Schema.Types.Mixed, default: {} },
-    kitchenPremium:       { type: Schema.Types.Mixed, default: null },
+    roomPremiums:         { type: Schema.Types.Mixed, default: null },
     photoScoreCoverage:   { type: Number, default: null },
     pageDataUpdatedAt: { type: Date },
     featured: { type: Boolean, default: false },
