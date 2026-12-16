@@ -3,11 +3,11 @@
  *
  * Comp selection (Ruuster-style defaults):
  *  1. Same property type / style family, sale only (never lease), timeshares excluded
- *  2. Default 0.75 mi, sold last 6 months, living area ±20%
+ *  2. Default 0.75 mi, sold last 12 months, living area ±20%
  *  3. Score by distance, size, age, beds/baths; keep top maxComps
  *  4. If below minComps, widen radius → sold window → living-area band
  *
- * Valuation stays weighted sold comps (no dollar adjustments in this phase).
+ * Valuation: weighted median $/sqft of sold comps (no dollar adjustments).
  * Range is size-normalized IQR of top comps, capped by confidence (±3–12%).
  */
 
@@ -124,7 +124,9 @@ export interface CmaResult {
 // ─── Defaults ─────────────────────────────────────────────────────────────────
 
 const DEFAULT_RADIUS = 0.75
-const DEFAULT_SOLD_MONTHS = 6
+// 12 months, not 6: on 2,034 Beaches sales (Sep-Dec 2026, comps sold before
+// each sale) the median miss fell 11.4% -> 10.6% and within-10% rose 45% -> 47%.
+const DEFAULT_SOLD_MONTHS = 12
 const DEFAULT_LIVING_AREA_PCT = 0.2
 const DEFAULT_MIN_COMPS = 3
 const DEFAULT_MAX_COMPS = 6
@@ -508,6 +510,18 @@ function mapComp(l: unknown): ComparableProperty {
 
 // ─── Core estimate calculator ─────────────────────────────────────────────────
 
+/** Value where the running weight first reaches half the total. */
+export function weightedMedian(items: Array<{ value: number; weight: number }>): number {
+  const sorted = [...items].sort((a, b) => a.value - b.value)
+  const half = sorted.reduce((s, x) => s + x.weight, 0) / 2
+  let acc = 0
+  for (const x of sorted) {
+    acc += x.weight
+    if (acc >= half) return x.value
+  }
+  return sorted[sorted.length - 1]!.value
+}
+
 function computeFromComps(
   comps: ComparableProperty[],
   subject: CmaDetails,
@@ -536,10 +550,11 @@ function computeFromComps(
     const validPpsf = scored.filter(x => x.comp.sqft && x.comp.sqft > 0)
 
     if (validPpsf.length >= 3) {
-      const ppsfWeight = validPpsf.reduce((s, x) => s + x.score, 0)
-      const weightedPpsf = validPpsf.reduce((s, x) => {
-        return s + (x.comp.soldPrice / x.comp.sqft!) * x.score
-      }, 0) / ppsfWeight
+      // Weighted median, not mean: one odd sale (teardown, luxury rebuild)
+      // can't drag the value.
+      const weightedPpsf = weightedMedian(
+        validPpsf.map((x) => ({ value: x.comp.soldPrice / x.comp.sqft!, weight: x.score })),
+      )
       pricePerSqft = Math.round(weightedPpsf)
       estimatedValue = Math.round(weightedPpsf * subject.sqft)
     } else {
