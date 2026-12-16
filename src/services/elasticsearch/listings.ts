@@ -6,6 +6,8 @@ import {
 } from '../../config/excludedPropertyStyles.js'
 import { RplLastStatus, RplStandardStatus, RplType } from '../../types/repliers.js'
 import { parseRepliersMap, type Ring } from '../../lib/polygonSearch.js'
+import { esClassValues, ES_STORED_RAW_FIELDS, type EsSearchPlan } from './listingSearchPlan.js'
+import { isInternetDisplayOptedOut } from '../scrubber/sellerFlags.js'
 
 const EXCLUDED_STYLE_MUST_NOT = {
   terms: { 'details.style.keyword': [...EXCLUDED_PROPERTY_STYLES] },
@@ -224,6 +226,7 @@ export class ElasticsearchListingsService {
       history: listing.history || [],
       office: listing.office,
       timestamps: listing.timestamps,
+      ...searchCardFields(listing),
       syncedAt: new Date().toISOString()
     }
   }
@@ -438,6 +441,9 @@ export class ElasticsearchListingsService {
           must: mustClauses,
           must_not: [
             { term: { displayPublic: 'N' } },
+      // Seller opted out of internet display (Repliers drops these with
+      // displayInternetEntireListing=Y).
+      { term: { internetDisplay: 'N' } },
             { terms: { standardStatus: [...HIDDEN_STANDARD_STATUSES] } },
             { terms: { lastStatus: [...HIDDEN_LAST_STATUSES] } },
             EXCLUDED_STYLE_MUST_NOT,
@@ -496,6 +502,9 @@ export class ElasticsearchListingsService {
     ]
     const must_not: object[] = [
       { term: { displayPublic: 'N' } },
+      // Seller opted out of internet display (Repliers drops these with
+      // displayInternetEntireListing=Y).
+      { term: { internetDisplay: 'N' } },
       EXCLUDED_STYLE_MUST_NOT,
       // Exclude listings with known off-market standardStatus values.
       { terms: { standardStatus: [...HIDDEN_STANDARD_STATUSES] } },
@@ -649,6 +658,173 @@ export class ElasticsearchListingsService {
     }
   }
 
+  private _searchMappingsReady = false
+
+  /**
+   * Mappings for the fields the results list and search bar read. Card-only
+   * objects are stored, not indexed, so they add no mapped fields.
+   */
+  async ensureSearchMappings(): Promise<boolean> {
+    if (this._searchMappingsReady) return true
+    if (!(await this.ensureHistogramMappings())) return false
+    try {
+      const stored = { type: 'object' as const, enabled: false }
+      await this.client.indices.putMapping({
+        index: LISTINGS_INDEX,
+        properties: {
+          docVersion: { type: 'integer' },
+          sqftNum: { type: 'float' },
+          fullBaths: { type: 'float' },
+          yearBuiltNum: { type: 'integer' },
+          lotSqft: { type: 'float' },
+          garageSpaces: { type: 'float' },
+          parkingSpaces: { type: 'float' },
+          poolPrivate: { type: 'keyword' },
+          waterfrontYN: { type: 'keyword' },
+          propertySubType: { type: 'keyword' },
+          rawPropertyType: { type: 'keyword' },
+          openHouseDates: { type: 'date' },
+          lastPriceChangeType: { type: 'keyword' },
+          lastPriceChangeDate: { type: 'date' },
+          internetDisplay: { type: 'keyword' },
+          updatedOn: { type: 'date' },
+          listingEntryDate: { type: 'date' },
+          originalPrice: { type: 'float' },
+          imagesScore: { type: 'float', index: false },
+          openHouse: stored,
+          listPriceLog: stored,
+          estimate: stored,
+          lot: stored,
+          agents: stored,
+          permissions: stored,
+          duplicates: stored,
+          raw: stored,
+        },
+      })
+      this._searchMappingsReady = true
+      return true
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.warn('[elasticsearch] putMapping(search) failed:', msg)
+      return false
+    }
+  }
+
+  private _searchReady: { ok: boolean; at: number } | null = null
+
+  /**
+   * True when nearly every active doc carries the card fields (docVersion 2).
+   * Until a full copy has run, the results list stays on Repliers.
+   */
+  async searchReady(): Promise<boolean> {
+    const now = Date.now()
+    if (this._searchReady && now - this._searchReady.at < 10 * 60 * 1000) {
+      return this._searchReady.ok
+    }
+    let ok = false
+    try {
+      if (await this.ensureSearchMappings()) {
+        const [all, current] = await Promise.all([
+          this.client.count({ index: LISTINGS_INDEX, query: { term: { status: 'A' } } }),
+          this.client.count({
+            index: LISTINGS_INDEX,
+            query: {
+              bool: {
+                filter: [
+                  { term: { status: 'A' } },
+                  { range: { docVersion: { gte: SEARCH_DOC_VERSION } } },
+                ],
+              },
+            },
+          }),
+        ])
+        ok = all.count > 50_000 && current.count >= all.count * 0.99
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.warn('[elasticsearch] searchReady failed:', msg)
+    }
+    this._searchReady = { ok, at: now }
+    return ok
+  }
+
+  /**
+   * One results page in Repliers' response shape, or null to use Repliers.
+   */
+  async searchListings(
+    plan: EsSearchPlan,
+    clubNeighborhoods: string[] = []
+  ): Promise<{ page: number; numPages: number; pageSize: number; count: number; listings: object[] } | null> {
+    if (!(await this.searchReady())) return null
+    try {
+      const result = await this.client.search({
+        index: LISTINGS_INDEX,
+        from: plan.size ? plan.from : 0,
+        size: plan.size,
+        track_total_hits: true,
+        query: this.buildHistogramQuery(plan.filters, clubNeighborhoods),
+        sort: plan.sort as never,
+        _source_excludes: ['history', ...[...ES_INTERNAL_FIELDS].filter((f) => f !== 'location')],
+      })
+      const count =
+        typeof result.hits.total === 'number'
+          ? result.hits.total
+          : (result.hits.total?.value ?? 0)
+      const pageSize = plan.size
+      return {
+        page: pageSize ? Math.floor(plan.from / pageSize) + 1 : 1,
+        numPages: pageSize ? Math.ceil(count / pageSize) : 1,
+        pageSize,
+        count,
+        listings: result.hits.hits
+          .map((hit) => esDocToListing(hit._source as Record<string, unknown>))
+          .filter((l): l is Record<string, unknown> => l != null),
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.warn('[elasticsearch] searchListings failed:', msg)
+      return null
+    }
+  }
+
+  /**
+   * Search-bar address lookup: every typed word must match the street
+   * number, direction, street name, unit, city, ZIP or MLS number.
+   */
+  async typeahead(q: string, limit = 10): Promise<object[] | null> {
+    const tokens = typeaheadTokens(q)
+    if (!tokens.length) return []
+    // Older docs lack permissions / seller flags; wait for the full copy.
+    if (!(await this.searchReady())) return null
+    const visible = this.buildHistogramQuery({}, []) as { bool: Record<string, unknown> }
+    try {
+      const result = await this.client.search({
+        index: LISTINGS_INDEX,
+        size: Math.min(Math.max(limit, 1), 50),
+        query: {
+          bool: {
+            ...visible.bool,
+            // Off-market rows have no list price filter to pass.
+            filter: [],
+            must: tokens.map(typeaheadTokenQuery),
+          },
+        },
+        sort: [
+          { _score: { order: 'desc' } },
+          { listingEntryDate: { order: 'desc', missing: '_last' } },
+        ] as never,
+        _source: ['mlsNumber', 'boardId', 'address', 'listPrice', 'soldPrice', 'soldDate', 'lastStatus', 'status', 'standardStatus', 'type', 'permissions', 'location'],
+      })
+      return result.hits.hits
+        .map((hit) => esDocToListing(hit._source as Record<string, unknown>))
+        .filter((l): l is Record<string, unknown> => l != null)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.warn('[elasticsearch] typeahead failed:', msg)
+      return null
+    }
+  }
+
   /** Translate Repliers-shaped histogram filters into an ES bool query. */
   private buildHistogramQuery(
     filters: Record<string, unknown>,
@@ -657,6 +833,9 @@ export class ElasticsearchListingsService {
     const filterClauses: object[] = [{ exists: { field: 'listPrice' } }]
     const mustNot: object[] = [
       { term: { displayPublic: 'N' } },
+      // Seller opted out of internet display (Repliers drops these with
+      // displayInternetEntireListing=Y).
+      { term: { internetDisplay: 'N' } },
       { terms: { standardStatus: [...HIDDEN_STANDARD_STATUSES] } },
       EXCLUDED_STYLE_MUST_NOT,
       // lastStatus is only authoritative when standardStatus is missing. A
@@ -687,6 +866,9 @@ export class ElasticsearchListingsService {
       return Number.isFinite(n) ? n : null
     }
 
+    const classes = esClassValues(filters['class'])
+    if (classes?.length) filterClauses.push({ terms: { class: classes } })
+
     const types = asStringList(filters['type']).map(normalizeListingType)
     if (types.length) filterClauses.push({ terms: { type: types } })
 
@@ -701,14 +883,21 @@ export class ElasticsearchListingsService {
       if (boards.length) filterClauses.push({ terms: { boardId: boards } })
     }
 
-    const cities = asStringList(filters['city'])
-    if (cities.length) {
-      filterClauses.push({ terms: { 'address.city.keyword': cities } })
+    // Repliers `not:X` values exclude (agent widget: "leave out these cities").
+    const includeExclude = (field: string, values: string[], lower = false) => {
+      const norm = (v: string) => (lower ? v.toLowerCase() : v)
+      const include = values.filter((v) => !v.startsWith('not:')).map(norm)
+      const exclude = values.filter((v) => v.startsWith('not:')).map((v) => norm(v.slice(4).trim())).filter(Boolean)
+      if (include.length) filterClauses.push({ terms: { [field]: include } })
+      if (exclude.length) mustNot.push({ terms: { [field]: exclude } })
     }
+
+    const cities = asStringList(filters['city'])
+    if (cities.length) includeExclude('address.city.keyword', cities)
 
     const neighborhoods = asStringList(filters['neighborhood'])
     if (neighborhoods.length) {
-      filterClauses.push({ terms: { 'address.neighborhood': neighborhoods } })
+      includeExclude('address.neighborhood', neighborhoods)
     } else if (clubNeighborhoods.length) {
       filterClauses.push({
         terms: { 'address.neighborhood': clubNeighborhoods },
@@ -716,10 +905,38 @@ export class ElasticsearchListingsService {
     }
 
     const zips = asStringList(filters['zip'])
-    if (zips.length) filterClauses.push({ terms: { 'address.zip': zips } })
+    if (zips.length) includeExclude('address.zip', zips)
 
     const areas = asStringList(filters['area'])
-    if (areas.length) filterClauses.push({ terms: { 'address.area': areas } })
+    if (areas.length) includeExclude('address.area', areas)
+
+    // ── More Filters / agent widget (docVersion 3 fields) ─────────────────
+    const range = (field: string, gte: number | string | null, lte: number | string | null) => {
+      if (gte == null && lte == null) return
+      filterClauses.push({
+        range: { [field]: { ...(gte != null ? { gte } : {}), ...(lte != null ? { lte } : {}) } },
+      })
+    }
+    range('sqftNum', asNumber(filters['minSqft']), asNumber(filters['maxSqft']))
+    range('yearBuiltNum', asNumber(filters['minYearBuilt']), asNumber(filters['maxYearBuilt']))
+    range('lotSqft', asNumber(filters['minLotSizeSqft']), asNumber(filters['maxLotSizeSqft']))
+    range('garageSpaces', asNumber(filters['minGarageSpaces']), null)
+    range('parkingSpaces', asNumber(filters['minParkingSpaces']), null)
+    const asDate = (value: unknown) => (value == null || value === '' ? null : String(value))
+    range('listDate', asDate(filters['minListDate']), null)
+    range('lastPriceChangeDate', asDate(filters['minPriceChangeDateTime']), null)
+    // Any open house date inside the window (range matches one array value).
+    range('openHouseDates', asDate(filters['minOpenHouseDate']), asDate(filters['maxOpenHouseDate']))
+    const priceChange = asStringList(filters['lastPriceChangeType'])
+    if (priceChange.length) filterClauses.push({ terms: { lastPriceChangeType: priceChange } })
+    const pool = asStringList(filters['raw.PoolPrivateYN']).map((v) => v.toLowerCase())
+    if (pool.length) filterClauses.push({ terms: { poolPrivate: pool } })
+    const waterfront = asStringList(filters['raw.WaterfrontYN']).map((v) => v.toLowerCase())
+    if (waterfront.length) filterClauses.push({ terms: { waterfrontYN: waterfront } })
+    const subTypes = asStringList(filters['raw.PropertySubType'])
+    if (subTypes.length) includeExclude('propertySubType', subTypes, true)
+    const rawTypes = asStringList(filters['raw.PropertyType'])
+    if (rawTypes.length) includeExclude('rawPropertyType', rawTypes, true)
 
     const minPrice = asNumber(filters['minPrice'])
     if (minPrice != null) {
@@ -742,22 +959,26 @@ export class ElasticsearchListingsService {
         range: { 'details.numBedrooms': { lte: maxBeds } },
       })
     }
-    const minBaths = asNumber(filters['minBaths'])
-    if (minBaths != null && minBaths > 0) {
-      // numBathrooms is full + half. Full baths are the difference.
-      const full = Math.floor(minBaths)
+    // Exact-bed searches send maxBedsPlus=0: no den / plus rooms.
+    const maxBedsPlus = asNumber(filters['maxBedsPlus'])
+    if (maxBedsPlus != null) {
       filterClauses.push({
-        script: {
-          script: {
-            lang: 'painless',
-            source:
-              "double total = doc['details.numBathrooms'].size() == 0 ? 0 : doc['details.numBathrooms'].value;" +
-              "double half = doc['details.numBathroomsHalf'].size() == 0 ? 0 : doc['details.numBathroomsHalf'].value;" +
-              'return (total - half) >= params.min;',
-            params: { min: full },
-          },
+        bool: {
+          should: [
+            { range: { 'details.numBedroomsPlus': { lte: maxBedsPlus } } },
+            { bool: { must_not: { exists: { field: 'details.numBedroomsPlus' } } } },
+          ],
+          minimum_should_match: 1,
         },
       })
+    }
+
+    // Full baths, as the listings service sends it to Repliers: raw.BathroomsFull
+    // minus lower counts, which also drops homes with no value
+    // (Weston 2+: Repliers 518 of 570, 31 have none).
+    const minBaths = asNumber(filters['minBaths'])
+    if (minBaths != null && minBaths > 0) {
+      filterClauses.push({ range: { fullBaths: { gte: Math.floor(minBaths) } } })
     }
 
     const propertyTypes = asStringList(filters['propertyType'])
@@ -958,4 +1179,143 @@ function esDocToMapPin(src: Record<string, unknown> | null | undefined): Record<
       soldDate: timestamps['soldDate'],
     },
   }
+}
+
+
+/** Bump when toDoc gains fields the results list depends on. */
+export const SEARCH_DOC_VERSION = 3
+
+/** Card / scrubber fields stored so a results page needs no Repliers call. */
+function searchCardFields(listing: RplListingsSingle): Record<string, unknown> {
+  const src = listing as unknown as Record<string, unknown>
+  const rawSrc = (src['raw'] as Record<string, unknown> | undefined) ?? {}
+  const raw: Record<string, unknown> = {}
+  for (const key of ES_STORED_RAW_FIELDS) {
+    if (rawSrc[key] !== undefined && rawSrc[key] !== null) raw[key] = rawSrc[key]
+  }
+  const timestamps = (src['timestamps'] as Record<string, unknown> | undefined) ?? {}
+  const pick = (key: string) => (src[key] === undefined ? null : src[key])
+  const details = (src['details'] as Record<string, unknown> | undefined) ?? {}
+  const lot = (src['lot'] as Record<string, unknown> | undefined) ?? {}
+  const numberOrNull = (value: unknown): number | null => {
+    if (value == null || value === '') return null
+    const n = Number(String(value).replace(/,/g, ''))
+    return Number.isFinite(n) ? n : null
+  }
+  // Repliers' lot-size filter reads acres first (0.23 ac = 10,019 sq ft beats
+  // a 9,912 size), else lot.size. Matched 127/280 Weston counts at 10,000.
+  const acres = numberOrNull(lot['acres'])
+  const lotSqft = acres ? acres * 43_560 : numberOrNull(lot['size'])
+  const openHouseDates = (Array.isArray(src['openHouse']) ? src['openHouse'] : [])
+    .map((o) => (o && typeof o === 'object' ? (o as Record<string, unknown>)['date'] : null))
+    .filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}/.test(d))
+  // "Price Recently Reduced" = the latest price change is a decrease.
+  const priceLog = (Array.isArray(src['listPriceLog']) ? src['listPriceLog'] : [])
+    .filter((e): e is Record<string, unknown> => Boolean(e) && typeof e === 'object')
+    .sort((a, b) => String(b['updatedOn'] ?? '').localeCompare(String(a['updatedOn'] ?? '')))
+  const lastChange = priceLog[0]
+  const lowerOrNull = (value: unknown) =>
+    value == null || value === '' ? null : String(value).toLowerCase()
+  return {
+    docVersion: SEARCH_DOC_VERSION,
+    sqftNum: numberOrNull(details['sqft']),
+    fullBaths: numberOrNull(rawSrc['BathroomsFull']),
+    yearBuiltNum: numberOrNull(details['yearBuilt']),
+    lotSqft,
+    garageSpaces: numberOrNull(details['numGarageSpaces']),
+    parkingSpaces: numberOrNull(details['numParkingSpaces']),
+    poolPrivate: lowerOrNull(rawSrc['PoolPrivateYN']),
+    waterfrontYN: lowerOrNull(rawSrc['WaterfrontYN']),
+    propertySubType: lowerOrNull(rawSrc['PropertySubType']),
+    rawPropertyType: lowerOrNull(rawSrc['PropertyType']),
+    openHouseDates,
+    lastPriceChangeType: lowerOrNull(lastChange?.['type']),
+    lastPriceChangeDate: lastChange?.['updatedOn'] || null,
+    internetDisplay: isInternetDisplayOptedOut(src as never) ? 'N' : 'Y',
+    listingEntryDate: timestamps['listingEntryDate'] || null,
+    updatedOn: pick('updatedOn'),
+    originalPrice: src['originalPrice'] != null ? parseFloat(String(src['originalPrice'])) || null : null,
+    imagesScore: Array.isArray(src['imagesScore']) ? src['imagesScore'] : null,
+    openHouse: pick('openHouse'),
+    listPriceLog: pick('listPriceLog'),
+    estimate: pick('estimate'),
+    lot: pick('lot'),
+    agents: pick('agents'),
+    permissions: pick('permissions'),
+    duplicates: pick('duplicates'),
+    raw,
+  }
+}
+
+/** Fields the index adds for querying; never part of a listing response. */
+const ES_INTERNAL_FIELDS = new Set([
+  'location', 'slug', 'syncedAt', 'docVersion', 'internetDisplay', 'listingEntryDate',
+  'displayPublic', 'sqftNum', 'fullBaths', 'yearBuiltNum', 'lotSqft', 'garageSpaces', 'parkingSpaces',
+  'poolPrivate', 'waterfrontYN', 'propertySubType', 'rawPropertyType', 'openHouseDates',
+  'lastPriceChangeType', 'lastPriceChangeDate',
+])
+
+/** ES doc → Repliers listing shape (map instead of geo_point, no nulls). */
+export function esDocToListing(src: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
+  if (!src?.['mlsNumber']) return null
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(src)) {
+    if (value === null || value === undefined) continue
+    if (ES_INTERNAL_FIELDS.has(key)) continue
+    out[key] = value
+  }
+  const loc = src['location'] as { lat?: number; lon?: number } | undefined
+  if (typeof loc?.lat === 'number' && typeof loc?.lon === 'number') {
+    out['map'] = { latitude: loc.lat, longitude: loc.lon }
+  }
+  if (out['raw'] && typeof out['raw'] === 'object' && !Object.keys(out['raw'] as object).length) {
+    delete out['raw']
+  }
+  return out
+}
+
+const DIRECTION_WORDS: Record<string, string> = {
+  north: 'N', south: 'S', east: 'E', west: 'W',
+  northeast: 'NE', northwest: 'NW', southeast: 'SE', southwest: 'SW',
+  n: 'N', s: 'S', e: 'E', w: 'W', ne: 'NE', nw: 'NW', se: 'SE', sw: 'SW',
+}
+
+/**
+ * Words a visitor types that no indexed address part holds as typed
+ * ("St", "Avenue", "FL"). Requiring them would return nothing.
+ */
+const TYPEAHEAD_SKIP_WORDS = new Set([
+  'st', 'street', 'ave', 'av', 'avenue', 'rd', 'road', 'dr', 'drive', 'ln', 'lane',
+  'blvd', 'boulevard', 'ct', 'court', 'ter', 'terr', 'terrace', 'way', 'pl', 'place',
+  'cir', 'circle', 'pkwy', 'parkway', 'hwy', 'highway', 'trl', 'trail', 'cv', 'cove',
+  'apt', 'unit', 'ste', 'suite', 'fl', 'florida',
+])
+
+export function typeaheadTokens(q: string): string[] {
+  return q
+    .toLowerCase()
+    .replace(/[#,]/g, ' ')
+    .split(/\s+/)
+    .map((t) => t.replace(/\.$/, ''))
+    .filter((t) => t && !TYPEAHEAD_SKIP_WORDS.has(t))
+    .slice(0, 8)
+}
+
+/** One typed word: any address part, unit, ZIP or MLS number may match it. */
+export function typeaheadTokenQuery(token: string): object {
+  const should: object[] = [
+    { term: { 'address.streetNumber': { value: token, boost: 3 } } },
+    // "125" finds "125th"; "coqu" finds "Coquina".
+    { prefix: { 'address.streetName': { value: token } } },
+    { prefix: { 'address.city': { value: token } } },
+    { term: { 'address.unitNumber': { value: token, case_insensitive: true } } },
+    { prefix: { 'address.zip': { value: token } } },
+    { prefix: { mlsNumber: { value: token, case_insensitive: true, boost: 3 } } },
+  ]
+  const direction = DIRECTION_WORDS[token]
+  if (direction) {
+    should.push({ term: { 'address.streetDirectionPrefix': direction } })
+    should.push({ term: { 'address.streetDirection': direction } })
+  }
+  return { bool: { should, minimum_should_match: 1 } }
 }

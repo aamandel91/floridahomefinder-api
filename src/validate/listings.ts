@@ -148,6 +148,8 @@ export interface RplListingsSearchDto {
   lean?: boolean
   /** Set by the /listings/search routes: fetch only the caller's `fields` (plus scrubber fields). Not a query param. */
   fieldsOnly?: boolean
+  /** Visitor-facing searches (routes, agent widget count) may be answered from Elasticsearch. Not a query param. */
+  allowEs?: boolean
   sortBy?: RplSortBy
   sqft?: string[]
   statistics?: string

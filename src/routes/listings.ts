@@ -1239,7 +1239,7 @@ router.post('/search', optionalAuth, async (req, res, next) => {
 
     const tService = Date.now()
     // The response is projected to the caller's fields below, so fetch only those.
-    const result = await listingsService.search({ ...value, fieldsOnly: true })
+    const result = await listingsService.search({ ...value, fieldsOnly: true, allowEs: true })
     searchLog('POST', 'service_done', { requestId, serviceMs: Date.now() - tService, totalMs: Date.now() - t0 })
 
     // SEO-08: honor the *caller's* fields list (snapshot before search expands
@@ -1295,7 +1295,7 @@ router.get('/search', optionalAuth, async (req, res, next) => {
 
     const tService = Date.now()
     // The response is projected to the caller's fields below, so fetch only those.
-    const result = await listingsService.search({ ...value, fieldsOnly: true })
+    const result = await listingsService.search({ ...value, fieldsOnly: true, allowEs: true })
     searchLog('GET', 'service_done', { requestId, serviceMs: Date.now() - tService, totalMs: Date.now() - t0 })
 
     // Allow browsers and CDN edges to cache unauthenticated map searches.
@@ -1313,6 +1313,28 @@ router.get('/search', optionalAuth, async (req, res, next) => {
     res.json(projectSearchResultToFields(capInquiryResponse(result, inquiry.maxResults) as { listings?: unknown[] }, requestedFields))
   } catch (err: any) {
     searchLog('GET', 'error', { requestId, totalMs: Date.now() - t0, status: err?.status, message: err?.message })
+    next(err)
+  }
+})
+
+/**
+ * GET /listings/typeahead?q=5115 nw 125&limit=10
+ * Address / MLS# matches from Elasticsearch for the site search bar.
+ * `available: false` = ES is down; the bar falls back to /listings/search.
+ */
+router.get('/typeahead', optionalAuth, async (req, res, next) => {
+  try {
+    const q = typeof req.query['q'] === 'string' ? req.query['q'].trim().slice(0, 100) : ''
+    const limitRaw = Number(req.query['limit'] ?? 10)
+    const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 1), 50) : 10
+    if (q.length < 3) return res.json({ available: true, listings: [] })
+    const result = await listingsService.typeahead({ q, limit, app_state: { user: req.user } })
+    res.set(
+      'Cache-Control',
+      req.user ? 'private, max-age=30' : 'public, max-age=60, stale-while-revalidate=120',
+    )
+    res.json(result)
+  } catch (err) {
     next(err)
   }
 })
