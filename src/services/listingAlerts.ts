@@ -9,6 +9,7 @@ import type RepliersClients from './repliers/clients.js'
 import { generateUnsubscribeToken } from '../lib/unsubscribeToken.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
 import { openPixelTag, trackedListingUrl } from './emailEngagement.js'
+import { isCommercialListing } from '../config/excludedPropertyTypes.js'
 
 // ── Payload shape emitted by Repliers for listing.updated events ─────────────
 interface ListingUpdatedPayload {
@@ -143,6 +144,9 @@ export class ListingAlertsService {
     const clientId = payload.clientId
     const listing = payload.listing ?? {}
     const mlsNumber = listing.mlsNumber ?? payload.mlsNumber
+
+    // Commercial listings never go out in alerts (Andy, 2026-12-16).
+    if (isCommercialListing(listing)) return
 
     if (!clientId) {
       this.logger.warn(

@@ -4,6 +4,10 @@ import {
   EXCLUDED_PROPERTY_STYLES,
   isExcludedPropertyStyle,
 } from '../../config/excludedPropertyStyles.js'
+import {
+  EXCLUDED_PROPERTY_TYPES,
+  isCommercialListing,
+} from '../../config/excludedPropertyTypes.js'
 import { RplLastStatus, RplStandardStatus, RplType } from '../../types/repliers.js'
 import { parseRepliersMap, type Ring } from '../../lib/polygonSearch.js'
 import { esClassValues, ES_STORED_RAW_FIELDS, type EsSearchPlan } from './listingSearchPlan.js'
@@ -11,6 +15,11 @@ import { isInternetDisplayOptedOut } from '../scrubber/sellerFlags.js'
 
 const EXCLUDED_STYLE_MUST_NOT = {
   terms: { 'details.style.keyword': [...EXCLUDED_PROPERTY_STYLES] },
+}
+
+/** Commercial listings never leave the index (Andy, 2026-12-16). */
+const COMMERCIAL_MUST_NOT = {
+  terms: { 'details.propertyType': [...EXCLUDED_PROPERTY_TYPES] },
 }
 
 export const LISTINGS_INDEX = 'listings'
@@ -344,10 +353,11 @@ export class ElasticsearchListingsService {
     if (!slug) return
 
     // Expired / Canceled / Withdrawn / Hold must never stay in the public index.
-    // Timeshare / Cabana / Co-Ownership are also removed from the site index.
+    // Timeshare / Cabana / Co-Ownership and commercial are also removed from the site index.
     if (
       isHiddenOffMarketListing(listing) ||
-      isExcludedPropertyStyle(listing.details?.style)
+      isExcludedPropertyStyle(listing.details?.style) ||
+      isCommercialListing(listing)
     ) {
       await this.deleteListing(listing.mlsNumber, boardId)
       return
@@ -374,7 +384,8 @@ export class ElasticsearchListingsService {
 
       if (
         isHiddenOffMarketListing(listing) ||
-        isExcludedPropertyStyle(listing.details?.style)
+        isExcludedPropertyStyle(listing.details?.style) ||
+        isCommercialListing(listing)
       ) {
         ops.push({ delete: { _index: LISTINGS_INDEX, _id: `${listing.mlsNumber}-${listing.boardId}` } })
         skipped++
@@ -447,6 +458,7 @@ export class ElasticsearchListingsService {
             { terms: { standardStatus: [...HIDDEN_STANDARD_STATUSES] } },
             { terms: { lastStatus: [...HIDDEN_LAST_STATUSES] } },
             EXCLUDED_STYLE_MUST_NOT,
+            COMMERCIAL_MUST_NOT,
           ],
           // Prefer publicly authorized statuses when standardStatus is present.
           // Docs without the field (legacy) are kept unless lastStatus matched above.
@@ -506,6 +518,7 @@ export class ElasticsearchListingsService {
       // displayInternetEntireListing=Y).
       { term: { internetDisplay: 'N' } },
       EXCLUDED_STYLE_MUST_NOT,
+      COMMERCIAL_MUST_NOT,
       // Exclude listings with known off-market standardStatus values.
       { terms: { standardStatus: [...HIDDEN_STANDARD_STATUSES] } },
     ]
@@ -579,6 +592,7 @@ export class ElasticsearchListingsService {
             { terms: { standardStatus: [...HIDDEN_STANDARD_STATUSES] } },
             { terms: { lastStatus: [...HIDDEN_LAST_STATUSES] } },
             EXCLUDED_STYLE_MUST_NOT,
+            COMMERCIAL_MUST_NOT,
           ],
         },
       },
@@ -839,6 +853,7 @@ export class ElasticsearchListingsService {
       { term: { internetDisplay: 'N' } },
       { terms: { standardStatus: [...HIDDEN_STANDARD_STATUSES] } },
       EXCLUDED_STYLE_MUST_NOT,
+      COMMERCIAL_MUST_NOT,
       // lastStatus is only authoritative when standardStatus is missing. A
       // listing can be standardStatus=Active with a stale lastStatus=Ter;
       // dropping it on lastStatus alone made the ES-backed search page

@@ -31,6 +31,7 @@ import {
 import { ApiError } from '../lib/errors.js'
 import { applyClubCommunityScope, getClubNeighborhoods } from '../lib/clubCommunityScope.js'
 import { isExcludedPropertyStyle } from '../config/excludedPropertyStyles.js'
+import { isCommercialListing } from '../config/excludedPropertyTypes.js'
 import { SOUTH_FL_MAP } from '../lib/polygonSearch.js'
 import { rewriteZeroResultRawFilters } from './repliers/zeroResultRawFilters.js'
 import { esSearchPlan } from './elasticsearch/listingSearchPlan.js'
@@ -511,6 +512,7 @@ export default class ListingsService {
       )
       ;(result as any).similar = (similarRows as unknown[]).filter((item) => {
         if (isExcludedPropertyStyle((item as any)?.details?.style)) return false
+        if (isCommercialListing(item)) return false
         if (allowedNeighborhoods.length === 0) return true
         const hood = (item as any).address?.neighborhood as string | undefined
         // Keep the listing when: (a) no neighborhood data (conservative — avoid
@@ -643,6 +645,15 @@ export default class ListingsService {
     if (isExcludedPropertyStyle((listing as any)?.details?.style)) {
       debug(
         `[ListingsService: single]: %0 has excluded property subtype and cannot be returned`,
+        listing.mlsNumber
+      )
+      throw new ApiError('Not found', statusCode)
+    }
+
+    // Commercial listings never render a public PDP (Andy, 2026-12-16).
+    if (isCommercialListing(listing)) {
+      debug(
+        `[ListingsService: single]: %0 is a commercial listing and cannot be returned`,
         listing.mlsNumber
       )
       throw new ApiError('Not found', statusCode)

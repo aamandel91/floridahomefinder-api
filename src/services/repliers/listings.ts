@@ -3,6 +3,10 @@ import {
   applyExcludedPropertyStyles,
   scrubExcludedPropertyStyles,
 } from '../../config/excludedPropertyStyles.js'
+import {
+  applyExcludedPropertyTypes,
+  scrubExcludedPropertyTypes,
+} from '../../config/excludedPropertyTypes.js'
 import { rewriteZeroResultRawFilters } from './zeroResultRawFilters.js'
 import { applyHoaFeeFilter } from './hoaFeeFilter.js'
 import {
@@ -224,6 +228,8 @@ export default class RepliersListings extends RepliersBase {
     // Sitewide: never surface Timeshare / Cabana / Co-Ownership inventory.
     const rewritten = rewriteZeroResultRawFilters({ ...(params as any) })
     applyExcludedPropertyStyles(rewritten)
+    // Sitewide: never surface commercial listings (Andy, 2026-12-16).
+    applyExcludedPropertyTypes(rewritten)
     // Monthly HOA cap → per-frequency union. Union branches need the POST body.
     const hoa = applyHoaFeeFilter(
       rewritten,
@@ -255,6 +261,7 @@ export default class RepliersListings extends RepliersBase {
     )
     // `style=not:` does not remove those buckets from details.style aggregates.
     scrubExcludedPropertyStyles(response)
+    scrubExcludedPropertyTypes(response)
     return response
   }
   public similar(params: RplListingsSimilarRequest) {
