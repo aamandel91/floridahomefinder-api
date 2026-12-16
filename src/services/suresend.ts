@@ -74,6 +74,8 @@ export type SureSendLeadInput = {
   assignedUserId?: string
   /** Team member slug from an agent referral link (?ref=). */
   referralAgent?: string
+  /** Admin > Lead Tags agent for the page the form was on (new/unassigned leads only). */
+  pageAgentUserId?: string
   propertyAddress?: string
   mlsNumber?: string
   customFields?: Record<string, string | number | boolean>
@@ -510,6 +512,43 @@ export async function listUsers(): Promise<SureSendUser[]> {
     if (rows.length === 0) break
   }
   return users
+}
+
+/**
+ * Every tag name in the SureSend account (Admin > Lead Tags only lets admins
+ * pick these, so a typo can't make a new tag). Handles offset or page paging.
+ */
+export async function listTagNames(): Promise<string[]> {
+  const names = new Map<string, string>()
+  let offset = 0
+  let page = 1
+  for (let guard = 0; guard < 500; guard++) {
+    const raw = await request<{
+      tags?: Array<{ name?: unknown } | string>
+      hasMore?: boolean
+      nextOffset?: number | null
+      meta?: { current_page?: number; total_pages?: number }
+    }>(`/tags?limit=100&offset=${offset}&page=${page}`)
+    const rows = Array.isArray(raw.tags) ? raw.tags : []
+    for (const row of rows) {
+      const name = typeof row === 'string' ? row : typeof row?.name === 'string' ? row.name : ''
+      const clean = name.trim()
+      if (clean && !names.has(clean.toLowerCase())) names.set(clean.toLowerCase(), clean)
+    }
+    if (rows.length === 0) break
+    if (raw.hasMore) {
+      offset = raw.nextOffset ?? offset + rows.length
+      continue
+    }
+    const totalPages = raw.meta?.total_pages ?? 0
+    const current = raw.meta?.current_page ?? page
+    if (totalPages > current) {
+      page = current + 1
+      continue
+    }
+    break
+  }
+  return Array.from(names.values()).sort((a, b) => a.localeCompare(b))
 }
 
 type PersonSearchHit = PersonLeadRoutingState & {
@@ -1021,8 +1060,9 @@ export async function syncLead(
     const line = `Came through ${referral.name}'s referral link.`
     sessionNote = sessionNote ? `${sessionNote}\n\n${line}` : line
   }
+  // Admin > Lead Tags can name an agent for a page; a referral link still wins.
   const defaultAssignedUserId =
-    referral?.crmUserId ?? (await resolveDefaultAssignedUserId())
+    referral?.crmUserId ?? input.pageAgentUserId ?? (await resolveDefaultAssignedUserId())
   const routing = mergeLeadRoutingFields({
     isNew: isNewPerson,
     inputAssignedUserId: input.assignedUserId,
