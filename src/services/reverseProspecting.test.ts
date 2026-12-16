@@ -34,6 +34,11 @@ describe('toCandidate', () => {
     assert.equal(c?.zip, '33496')
   })
 
+  it('keeps the listing agents for team-listing lookups', () => {
+    const c = toCandidate({ ...base, listDate: '2026-12-11', agents: [{ agentId: 3001 }, { agentId: 0 }] } as never, since, now)
+    assert.deepEqual(c?.agentIds, ['3001'])
+  })
+
   it('takes a price cut in the window only when below the original price', () => {
     const cut = { ...base, listDate: '2026-10-01', originalPrice: '700000', timestamps: { lastPriceChanged: '2026-12-12T02:00:00Z' } }
     assert.equal(toCandidate(cut as never, since, now)?.trigger, 'price_drop')
@@ -110,6 +115,14 @@ describe('rankLeads and buildTaskText', () => {
     assert.match(note, /Price drop/)
     assert.match(note, /already got this home in their FHF alert email/)
     assert.match(note, /\/listing\/A1/)
+    assert.doesNotMatch(note, /team's listing/)
+  })
+
+  it('tells the owner when the home is a team listing', () => {
+    const home = h('A1', 'new', ['Saved search "Boca"'])
+    home.candidate.listedBy = 'Sam Agent'
+    const { note } = buildTaskText({ email: 'jane@x.com', homes: [home] })
+    assert.match(note, /Our team's listing \(Sam Agent\)\. Send it to them\./)
   })
 })
 

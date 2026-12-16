@@ -767,14 +767,14 @@ export async function findPersonIdByEmail(email: string): Promise<string | null>
   return existing[0]?.id || null
 }
 
-/** A person's id, stage and assigned agent by exact email. Null when no match. */
+/** A person's id, stage, assigned agent and pond by exact email. Null when no match. */
 export async function findPersonRoutingByEmail(
   email: string,
-): Promise<{ id: string; stage?: string; assignedUserId?: string } | null> {
+): Promise<{ id: string; stage?: string; assignedUserId?: string; pondId?: string } | null> {
   const normalized = email.trim().toLowerCase()
   if (!normalized) return null
   const hit = (await searchByEmail(normalized))[0]
-  return hit ? { id: hit.id, stage: hit.stage, assignedUserId: hit.assignedUserId } : null
+  return hit ? { id: hit.id, stage: hit.stage, assignedUserId: hit.assignedUserId, pondId: hit.pondId } : null
 }
 
 let relationshipsLogged = false
@@ -942,11 +942,22 @@ export async function createNoteForPerson(
   personId: string,
   subject: string,
   body: string,
+  isHtml = false,
 ): Promise<void> {
   await request('/notes', {
     method: 'POST',
-    body: JSON.stringify({ personId, subject, body }),
+    body: JSON.stringify({ personId, subject, body, ...(isHtml ? { isHtml: true } : {}) }),
   })
+}
+
+/**
+ * HTML for an @mention in a SureSend note, in the shape the SureSend app
+ * saves when an agent @mentions a teammate (checked 2026-12-15).
+ */
+export function mentionHtml(user: { id: string; email?: string; name: string }): string {
+  const esc = (v: string) => v.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+  const email = user.email ? ` data-mention-email="${esc(user.email)}"` : ''
+  return `<span class="mention" data-mention-id="${esc(user.id)}"${email}>@${esc(user.name)}</span>`
 }
 
 export type SureSendActivityTaskType = 'call' | 'email' | 'todo' | 'follow_up'
