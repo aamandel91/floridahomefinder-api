@@ -24,6 +24,7 @@ import {
 } from '../models/SoldListingIndex.js'
 import { collectSoldRows, type ListingSitemapPage } from './listingSitemap.js'
 import { listingSitemapPath, type ListingSitemapRow } from './listingSitemapRows.js'
+import { repliersListings } from './instances.js'
 
 // v2 (2026-12-14): rows also carry neighborhood + soldPrice, so the
 // backfill restarts once from the current month to fill them in.
@@ -43,6 +44,9 @@ const DEFAULT_MONTHS_PER_RUN = 4
  */
 const DEFAULT_DB_CAP_MB = 300
 const WRITE_BATCH = 1000
+/** Rows checked per Repliers call / calls per run when purging commercial rows. */
+const PURGE_BATCH = 100
+const PURGE_BATCHES_PER_RUN = 200
 
 function isoDay(date: Date): string {
   return date.toISOString().slice(0, 10)
@@ -140,10 +144,58 @@ async function databaseMb(): Promise<number> {
   return ((Number(stats['dataSize']) || 0) + (Number(stats['indexSize']) || 0)) / (1024 * 1024)
 }
 
+/**
+ * One-time cleanup (Andy, 2026-12-16): rows saved before the no-commercial
+ * rule may be commercial sales. Checks stored rows 100 at a time against
+ * Repliers and deletes the commercial ones; resumes where it stopped.
+ * Returns rows deleted this run, or null once the purge is done.
+ */
+export async function purgeCommercialRows(
+  state: ISoldListingIndexState,
+  maxBatches = PURGE_BATCHES_PER_RUN,
+): Promise<number | null> {
+  if (state.commercialPurgedAt) return null
+  let after = state.commercialPurgeAfter ?? ''
+  let deleted = 0
+  for (let batch = 0; batch < maxBatches; batch++) {
+    const docs = await SoldListingIndexModel.find(after ? { _id: { $gt: after } } : {}, { mlsNumber: 1 })
+      .sort({ _id: 1 })
+      .limit(PURGE_BATCH)
+      .lean<Array<Pick<ISoldListingIndex, '_id' | 'mlsNumber'>>>()
+    if (!docs.length) {
+      await SoldListingIndexStateModel.updateOne(
+        { _id: state._id },
+        { $set: { commercialPurgedAt: new Date() } },
+        { upsert: true },
+      )
+      break
+    }
+    const commercial = await repliersListings.commercialMlsNumbers(
+      [...new Set(docs.map((d) => d.mlsNumber))],
+      config.settings.defaults.boardId,
+    )
+    const ids = docs.filter((d) => commercial.has(d.mlsNumber)).map((d) => d._id)
+    if (ids.length) {
+      const result = await SoldListingIndexModel.deleteMany({ _id: { $in: ids } })
+      deleted += result.deletedCount ?? 0
+    }
+    after = docs[docs.length - 1]!._id
+    await SoldListingIndexStateModel.updateOne(
+      { _id: state._id },
+      { $set: { commercialPurgeAfter: after } },
+      { upsert: true },
+    )
+  }
+  if (deleted) console.log('[sold-index] commercial purge deleted', deleted, 'rows')
+  return deleted
+}
+
 export type SoldIndexSyncResult = {
   recent: number | null
   months: Array<{ from: string; to: string; rows: number }>
   backfilledFrom: string | null
+  /** Commercial rows deleted this run; null once that purge is done. */
+  commercialPurged: number | null
   done: boolean
   stoppedForSize: boolean
   totalRows: number
@@ -178,6 +230,8 @@ async function syncOnce(opts: { months?: number; now?: Date }): Promise<SoldInde
     )
   }
 
+  const commercialPurged = await purgeCommercialRows(state)
+
   const months: SoldIndexSyncResult['months'] = []
   let backfilledFrom = state.backfilledFrom ?? null
   let stoppedForSize = false
@@ -203,7 +257,7 @@ async function syncOnce(opts: { months?: number; now?: Date }): Promise<SoldInde
 
   const done = backfilledFrom != null && monthEnd(previousMonthStart(backfilledFrom)) < since
   const totalRows = await SoldListingIndexModel.estimatedDocumentCount()
-  return { recent, months, backfilledFrom, done, stoppedForSize, totalRows }
+  return { recent, months, backfilledFrom, commercialPurged, done, stoppedForSize, totalRows }
 }
 
 /**

@@ -1,0 +1,28 @@
+name: No commercial listings
+
+# Guards Andy's rule that commercial listings never show on the site
+# (CLAUDE.md, "Protected: no commercial listings"): the rule itself and its
+# wiring into Repliers search, listing pages, Elasticsearch and alerts.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  no-commercial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # The lockfile is out of sync with package.json, so npm ci fails.
+      - run: npm install --include=dev --no-audit --no-fund
+
+      - name: Guard tests
+        run: node --import tsx/esm --test src/config/excludedPropertyTypes.test.ts
