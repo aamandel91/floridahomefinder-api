@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { publicBuyerCount, savedSearchFitsHome } from './areaBuyers.js'
+import { PRICE_TOLERANCE, publicBuyerCount, savedSearchFitsHome } from './areaBuyers.js'
 
 const home = { zip: '33496', city: 'Boca Raton', lat: 26.42, long: -80.17, price: 1_000_000 }
 // [lng, lat] square around the home
@@ -26,12 +26,14 @@ describe('savedSearchFitsHome', () => {
     assert.ok(!savedSearchFitsHome({ filters: { city: 'Boca Raton', listingStatus: 'rent' }, polygons: [] }, home))
   })
 
-  it('needs the price range to overlap the value ±5%', () => {
+  it('needs the price range to overlap the value ± PRICE_TOLERANCE', () => {
     const area = { city: 'Boca Raton' }
-    assert.ok(savedSearchFitsHome({ filters: { ...area, maxPrice: 960_000 }, polygons: [] }, home))
-    assert.ok(!savedSearchFitsHome({ filters: { ...area, maxPrice: 900_000 }, polygons: [] }, home))
-    assert.ok(savedSearchFitsHome({ filters: { ...area, minPrice: '1,040,000' }, polygons: [] }, home))
-    assert.ok(!savedSearchFitsHome({ filters: { ...area, minPrice: 1_200_000 }, polygons: [] }, home))
+    const low = 1_000_000 * (1 - PRICE_TOLERANCE)
+    const high = 1_000_000 * (1 + PRICE_TOLERANCE)
+    assert.ok(savedSearchFitsHome({ filters: { ...area, maxPrice: low }, polygons: [] }, home))
+    assert.ok(!savedSearchFitsHome({ filters: { ...area, maxPrice: low - 10_000 }, polygons: [] }, home))
+    assert.ok(savedSearchFitsHome({ filters: { ...area, minPrice: high.toLocaleString('en-US') }, polygons: [] }, home))
+    assert.ok(!savedSearchFitsHome({ filters: { ...area, minPrice: high + 10_000 }, polygons: [] }, home))
     assert.ok(savedSearchFitsHome({ filters: area, polygons: [] }, home)) // open-ended
   })
 })

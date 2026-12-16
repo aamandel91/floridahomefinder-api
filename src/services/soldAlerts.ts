@@ -19,6 +19,7 @@ import { unsubscribeAllUrl } from './emailUnsubscribe.js'
 import { agentForRecipient } from './emailAgent.js'
 import { brandEmail, button, esc, homeCard, paragraph } from './emailLayout.js'
 import { logger, repliersListings, sendgridService } from './instances.js'
+import { countAreaBuyers } from './areaBuyers.js'
 import {
   areaKey,
   closingDate,
@@ -118,7 +119,31 @@ function allSoldUrl(alert: SoldAlert): string {
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`
 const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })
 
-async function sendEmail(email: string, firstName: string | undefined, alert: SoldAlert, homes: SoldHome[]): Promise<boolean> {
+/** Pure: "N buyers ... searching in X" for the email, or '' (3+ only). Exported for tests. */
+export function buyersLine(buyers: { count: number | null; where: string } | null, siteName: string): string {
+  if (!buyers?.count || buyers.count < 3) return ''
+  return `${buyers.count} buyers on ${siteName} are searching in ${buyers.where} right now.`
+}
+
+/** Site buyers searching the area (city or ZIP; a neighborhood counts its city). Never blocks a send. */
+async function areaBuyers(alert: SoldAlert): Promise<{ count: number | null; where: string } | null> {
+  const zip = alert.kind === 'zip' ? alert.zip : undefined
+  const city = alert.kind === 'zip' ? undefined : alert.city
+  if (!zip && !city) return null
+  try {
+    return { count: await countAreaBuyers({ zip, city }), where: (zip || city) as string }
+  } catch {
+    return null
+  }
+}
+
+async function sendEmail(
+  email: string,
+  firstName: string | undefined,
+  alert: SoldAlert,
+  homes: SoldHome[],
+  buyers: { count: number | null; where: string } | null = null,
+): Promise<boolean> {
   const site = backendTenant.brand.siteUrl.replace(/\/$/, '')
   const stopUrl = soldAlertsStopUrl(email)
   const shown = homes.slice(0, MAX_HOMES)
@@ -140,6 +165,7 @@ async function sendEmail(email: string, firstName: string | undefined, alert: So
   const hi = firstName ? `Hi ${esc(firstName)},` : 'Hi,'
   const label = esc(alert.label)
   const agent = await agentForRecipient(email)
+  const demand = buyersLine(buyers, backendTenant.brand.siteName)
   const html = brandEmail({
     agent,
     unsubscribeAll: unsubscribeAllUrl(email),
@@ -149,6 +175,7 @@ async function sendEmail(email: string, firstName: string | undefined, alert: So
       cards +
       more +
       button(`See all sold homes in ${alert.label}`, allSoldUrl(alert)) +
+      (demand ? paragraph(esc(demand)) : '') +
       paragraph('Curious what yours would sell for today?') +
       button('What’s my home worth?', `${site}/home-value`, false),
     why: `You get this because you asked for an email when homes sell in ${alert.label} on ${backendTenant.brand.domainDisplay}.`,
@@ -161,6 +188,7 @@ async function sendEmail(email: string, firstName: string | undefined, alert: So
         `${money(h.soldPrice)}, closed ${day(h.closedAt)}: ${h.addressLine}, ${h.cityLine}${homeDetails(h) ? `\n${homeDetails(h)}` : ''}\n${site}/listing/${h.mlsNumber}`,
     ),
     `See all sold homes in ${alert.label}: ${allSoldUrl(alert)}`,
+    ...(demand ? [demand] : []),
     `What's my home worth? ${site}/home-value`,
     `Stop sold-home emails: ${stopUrl}`,
   ].join('\n\n')
@@ -206,6 +234,7 @@ export async function processSoldAlerts(opts: { dryRun?: boolean; now?: Date } =
     }
   }
   const result = { users: users.length, areas: sales.size, emails: 0, homes: 0 }
+  const buyersByArea = new Map<string, Awaited<ReturnType<typeof areaBuyers>>>()
 
   for (const user of users) {
     for (const alert of (user.soldAlerts || []) as SoldAlert[]) {
@@ -215,7 +244,8 @@ export async function processSoldAlerts(opts: { dryRun?: boolean; now?: Date } =
       result.homes += homes.length
       if (opts.dryRun) continue
       try {
-        if (!(await sendEmail(user.email, user.name?.split(' ')[0], alert, homes))) continue
+        if (!buyersByArea.has(key)) buyersByArea.set(key, await areaBuyers(alert))
+        if (!(await sendEmail(user.email, user.name?.split(' ')[0], alert, homes, buyersByArea.get(key) ?? null))) continue
         result.emails++
         const shown = homes.slice(0, MAX_HOMES).map((h) => h.mlsNumber)
         await SiteUserModel.updateOne(

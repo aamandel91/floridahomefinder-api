@@ -4,8 +4,9 @@
  *
  * A site user counts once when either:
  * - an active for-sale saved search covers the home (city, zip or drawn
- *   polygon) and its price range overlaps the home's value ±5%, or
- * - they viewed 2+ for-sale listings in the home's zip in the last 60 days.
+ *   polygon) and its price range overlaps the home's value ± PRICE_TOLERANCE, or
+ * - they viewed 2+ for-sale listings in the home's zip in the last 60 days
+ *   (with a price, sellerDemand in agentTools.ts also checks their typical price).
  *
  * Only a count leaves this module, and only when it is at least
  * MIN_PUBLIC_BUYERS, so a seller never sees a misleadingly small number
@@ -16,7 +17,8 @@ import { LeadViewEventModel } from '../models/LeadViewEvent.js'
 import { pointInRing, type LngLat } from '../lib/clubBoundary.js'
 
 export const MIN_PUBLIC_BUYERS = 3
-export const PRICE_TOLERANCE = 0.05
+/** One price band for every buyer match (saved searches and browsing), site and agent tool. Andy picks it. */
+export const PRICE_TOLERANCE = 0.1
 export const VIEW_LOOKBACK_DAYS = 60
 export const MIN_ZIP_VIEWS = 2
 

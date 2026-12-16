@@ -10,6 +10,7 @@ import {
 import type { IHomeValueAddress, IHomeValueDetails } from '../models/HomeValueSubscription.js'
 import type { CmaResult } from '../services/cma.js'
 import { countAreaBuyers } from '../services/areaBuyers.js'
+import { publicSellerDemand } from '../services/agentTools.js'
 import jwt from 'jsonwebtoken'
 import { jwtKeys, requireAuth } from '../middleware/auth.js'
 
@@ -225,9 +226,11 @@ async function handleUnsubscribe(req: Request, res: Response, next: NextFunction
 }
 
 /**
- * GET /api/home-value/buyers?zip=&city=&lat=&long=&price=
- * Count of site buyers looking in this home's area (saved searches at the
- * home's price ±5%, or recent browsing in its zip). `count` is null below 3.
+ * GET /api/home-value/buyers?zip=&city=&lat=&long=&price=&beds=
+ * Count of site buyers looking for a home like this one. With a price it uses
+ * the same matching as the agent tool's Seller presentation and adds the
+ * breakdown (savedSearch, browsing, activeLast30Days, priceLow, priceHigh).
+ * Without a price: buyers in the area. `count` is null below 3.
  */
 router.get('/buyers', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -238,13 +241,19 @@ router.get('/buyers', async (req: Request, res: Response, next: NextFunction) =>
     if (!zip && !city) {
       return res.status(400).json({ message: '"zip" or "city" is required' })
     }
-    const count = await countAreaBuyers({
-      zip,
-      city,
-      lat: num(q['lat']),
-      long: num(q['long']),
-      price: num(q['price']),
-    })
+    const price = num(q['price'])
+    if (price && price >= 10_000) {
+      const demand = await publicSellerDemand({
+        zip,
+        city,
+        lat: num(q['lat']),
+        long: num(q['long']),
+        price,
+        beds: num(q['beds']),
+      })
+      return res.json(demand ?? { count: null })
+    }
+    const count = await countAreaBuyers({ zip, city, lat: num(q['lat']), long: num(q['long']) })
     res.json({ count })
   } catch (err) {
     next(err)

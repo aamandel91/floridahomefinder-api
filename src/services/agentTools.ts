@@ -21,6 +21,7 @@ import { ReverseProspectHitModel } from '../models/ReverseProspectHit.js'
 import { CoopListingAlertModel } from '../models/CoopListingAlert.js'
 import { listingUrl } from './leadActivity.js'
 import { extractBuildingFacts, lookupPublicRecordByPoint } from './publicRecord.js'
+import { MIN_PUBLIC_BUYERS, PRICE_TOLERANCE } from './areaBuyers.js'
 import {
   createNoteForPerson,
   mentionHtml,
@@ -353,8 +354,8 @@ export function summarizeDemand(leads: LeadMatch[], price: number, now: Date): S
     savedSearch,
     browsing,
     activeLast30Days: active,
-    priceLow: Math.round(price * 0.85),
-    priceHigh: Math.round(price * 1.15),
+    priceLow: Math.round(price * (1 - PRICE_TOLERANCE)),
+    priceHigh: Math.round(price * (1 + PRICE_TOLERANCE)),
   }
 }
 
@@ -377,6 +378,23 @@ export async function sellerDemand(home: SellerHome): Promise<SellerDemand> {
     leadAdder(leads),
   )
   return summarizeDemand([...leads.values()], home.price, new Date())
+}
+
+export type PublicSellerDemand = Omit<SellerDemand, 'total'> & { count: number }
+
+/**
+ * Pure: the website's version of sellerDemand. Hidden (null) under
+ * MIN_PUBLIC_BUYERS so no small number, and no single lead, shows. Exported for tests.
+ */
+export function publicDemand(d: SellerDemand): PublicSellerDemand | null {
+  if (d.total < MIN_PUBLIC_BUYERS) return null
+  const { total, ...rest } = d
+  return { count: total, ...rest }
+}
+
+/** Website, seller emails: same engine as the agent tool's Seller presentation. */
+export async function publicSellerDemand(home: SellerHome): Promise<PublicSellerDemand | null> {
+  return publicDemand(await sellerDemand(home))
 }
 
 /** County-record facts for a home, to prefill the seller form (no owner data). */

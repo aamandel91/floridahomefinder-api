@@ -1,7 +1,8 @@
 import './reverseProspecting.env.js'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildOwnerAlert, classifyOwner, rankBuyers, summarizeDemand, MAX_BUYERS_PER_LISTING } from './agentTools.js'
+import { buildOwnerAlert, classifyOwner, publicDemand, rankBuyers, summarizeDemand, MAX_BUYERS_PER_LISTING } from './agentTools.js'
+import { PRICE_TOLERANCE } from './areaBuyers.js'
 
 const names = (id: string) => ({ u2: 'Pat Owner' })[id]
 
@@ -56,7 +57,7 @@ describe('buildOwnerAlert', () => {
 })
 
 describe('summarizeDemand', () => {
-  it('counts buyers by source and recent activity, with a ±15% band', () => {
+  it('counts buyers by source and recent activity, with the shared price band', () => {
     const now = new Date('2026-12-15T12:00:00Z')
     const lead = (sources: string[], at?: string) => ({
       email: 'x', lastActivityAt: at ? new Date(at) : undefined,
@@ -67,6 +68,12 @@ describe('summarizeDemand', () => {
       600000,
       now,
     )
-    assert.deepEqual(d, { total: 3, savedSearch: 2, browsing: 2, activeLast30Days: 1, priceLow: 510000, priceHigh: 690000 })
+    assert.deepEqual(d, { total: 3, savedSearch: 2, browsing: 2, activeLast30Days: 1, priceLow: Math.round(600000 * (1 - PRICE_TOLERANCE)), priceHigh: Math.round(600000 * (1 + PRICE_TOLERANCE)) })
+  })
+
+  it('publicDemand hides totals under 3', () => {
+    const d = { total: 2, savedSearch: 2, browsing: 0, activeLast30Days: 0, priceLow: 1, priceHigh: 2 }
+    assert.equal(publicDemand(d), null)
+    assert.deepEqual(publicDemand({ ...d, total: 3 }), { count: 3, savedSearch: 2, browsing: 0, activeLast30Days: 0, priceLow: 1, priceHigh: 2 })
   })
 })

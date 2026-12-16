@@ -14,6 +14,7 @@ import {
 } from '../models/HomeValueSubscription.js'
 import { runCma, type CmaComparable, type CmaResult } from './cma.js'
 import { createCmaReport } from './cmaReport.js'
+import { publicSellerDemand } from './agentTools.js'
 import {
   buildHomeValueEmailHtml,
   sendHomeValueEmail,
@@ -100,6 +101,7 @@ function emailPayloadFromSub(
     isTest?: boolean
     previousValue?: number | null
     viewUrl?: string
+    buyers?: number | null
   } = {},
 ): HomeValueEmailPayload {
   return {
@@ -116,6 +118,24 @@ function emailPayloadFromSub(
     isTest: opts.isTest,
     isUpdate: opts.isUpdate,
     subscriptionId: String(sub._id),
+    buyers: opts.buyers ?? null,
+  }
+}
+
+/** Buyer count for the email; never blocks a send. */
+async function buyersFor(sub: IHomeValueSubscription, value: number): Promise<number | null> {
+  try {
+    const d = await publicSellerDemand({
+      zip: sub.address?.zip,
+      city: sub.address?.city,
+      lat: sub.lat,
+      long: sub.long,
+      price: value,
+      beds: sub.details?.numBedrooms,
+    })
+    return d?.count ?? null
+  } catch {
+    return null
   }
 }
 
@@ -251,6 +271,7 @@ export async function subscribeHomeValue(
         isUpdate: false,
         previousValue: null,
         viewUrl: view.viewUrl,
+        buyers: await buyersFor(sub, estimate.value),
       }),
     )
     emailed = true
@@ -371,6 +392,7 @@ export async function processDueHomeValueUpdates(limit = 25): Promise<{
           isUpdate: true,
           previousValue,
           viewUrl: view.viewUrl,
+          buyers: await buyersFor(sub, estimate.value),
         }),
       )
 
