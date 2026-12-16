@@ -16,7 +16,7 @@ export interface IReverseProspectHit extends Document {
   trigger: 'new' | 'price_drop'
   /** Why the lead fits, one short line per source ("Saved search: Boca 4 bed"). */
   reasons: string[]
-  sources: Array<'fhf_saved_search' | 'fhf_browsing' | 'ruuster_saved_search'>
+  sources: Array<'fhf_saved_search' | 'fhf_browsing' | 'ruuster_saved_search' | 'fhf_investor'>
   address?: string
   /** YYYY-MM-DD (America/New_York) of the run that found it. */
   runDay: string

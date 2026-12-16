@@ -25,6 +25,8 @@ import { SavedSearchModel, type ISavedSearch } from '../models/SavedSearch.js'
 import { LeadViewEventModel } from '../models/LeadViewEvent.js'
 import { SiteUserModel } from '../models/SiteUser.js'
 import { TeamMemberModel } from '../models/TeamMember.js'
+import { LeadTagStateModel } from '../models/LeadTagState.js'
+import { TAG_FIXER_UPPER_INVESTOR } from './leadTags.js'
 import { ReverseProspectHitModel } from '../models/ReverseProspectHit.js'
 import { savedSearchFitsHome, VIEW_LOOKBACK_DAYS, MIN_ZIP_VIEWS } from './areaBuyers.js'
 import { countyIsSelected } from '../lib/countyName.js'
@@ -59,9 +61,11 @@ export type Candidate = {
   agentIds?: string[]
   /** Team member who has the listing, when it is one of ours. */
   listedBy?: string
+  /** Rooms Repliers rated Fair or Poor from photos, e.g. ['kitchen']. */
+  fixerRooms?: string[]
 }
 
-export type Source = 'fhf_saved_search' | 'fhf_browsing' | 'ruuster_saved_search'
+export type Source = 'fhf_saved_search' | 'fhf_browsing' | 'ruuster_saved_search' | 'fhf_investor'
 
 export type LeadMatch = {
   email: string
@@ -110,7 +114,25 @@ export function listingToHome(
     agentIds: (Array.isArray(l.agents) ? l.agents : [])
       .map((a) => (a?.agentId ? String(a.agentId) : ''))
       .filter(Boolean),
+    fixerRooms: fixerRoomsOf(l),
   }
+}
+
+const FIXER_RATINGS = ['below average', 'poor']
+
+/** Pure: overall / kitchen / bathroom rated Fair or Poor by Repliers photo scores. */
+export function fixerRoomsOf(l: Record<string, unknown>): string[] | undefined {
+  const q = (l['imageInsights'] as { summary?: { quality?: { qualitative?: { overall?: string; features?: Record<string, string> } } } } | undefined)
+    ?.summary?.quality?.qualitative
+  if (!q) return undefined
+  const rooms = [
+    ['overall', q.overall],
+    ['kitchen', q.features?.kitchen],
+    ['bathroom', q.features?.bathroom],
+  ]
+    .filter(([, v]) => FIXER_RATINGS.includes(String(v)))
+    .map(([room]) => String(room))
+  return rooms.length ? rooms : undefined
 }
 
 /** Active team members by MLS agent id (TeamMember.repliersAgentIds). */
@@ -246,7 +268,7 @@ export function buildTaskText(lead: LeadMatch): { title: string; note: string } 
 
 async function fetchCandidates(since: Date, now: Date): Promise<Candidate[]> {
   const out = new Map<string, Candidate>()
-  const fields = 'mlsNumber,status,type,class,listPrice,originalPrice,listDate,timestamps,address,map,details.numBedrooms,agents'
+  const fields = 'mlsNumber,status,type,class,listPrice,originalPrice,listDate,timestamps,address,map,details.numBedrooms,agents,imageInsights.summary.quality.qualitative'
   for (const boardId of config.settings.defaults.boardId) {
     for (let page = 1, pages = 1; page <= pages; page++) {
       const result = await repliersListings.search({
@@ -362,6 +384,63 @@ export function matchFhfSignals(c: Candidate, signals: FhfSignals, add: AddMatch
   }
 }
 
+export type InvestorLead = {
+  email: string
+  name?: string
+  lastActivityAt?: Date
+  /** ZIPs of homes they viewed (60 days) and cities in their saved searches, lowercased. */
+  zips: Set<string>
+  cities: Set<string>
+}
+
+/**
+ * Leads with an active "Investor: Fixer-Upper Interest" tag, with the areas
+ * they browse. Review-only matches: nothing here emails a lead.
+ */
+export async function loadInvestorLeads(now: Date, signals: FhfSignals): Promise<InvestorLead[]> {
+  const tags = await LeadTagStateModel.find(
+    { tag: TAG_FIXER_UPPER_INVESTOR, $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
+    { email: 1, userId: 1 },
+  ).lean()
+  if (!tags.length) return []
+  const emails = tags.map((t) => t.email)
+  const users = await SiteUserModel.find({ email: { $in: emails } }, { email: 1, name: 1, lastActivityAt: 1 }).lean()
+  const byEmail = new Map(users.map((u) => [u.email.toLowerCase(), u]))
+  return tags.map((t) => {
+    const u = byEmail.get(t.email)
+    const id = u ? String(u._id) : t.userId ? String(t.userId) : ''
+    const zips = new Set(signals.profiles.get(id)?.zips ?? [])
+    const cities = new Set<string>()
+    for (const s of signals.searches) {
+      if (String(s.userId) !== id) continue
+      const c = (s.filters as Record<string, unknown> | undefined)?.['city']
+      for (const name of Array.isArray(c) ? c : c ? [c] : []) cities.add(String(name).toLowerCase())
+    }
+    return { email: t.email, name: u?.name, lastActivityAt: u?.lastActivityAt, zips, cities }
+  })
+}
+
+const ROOM_WORDS: Record<string, string> = { overall: 'overall', kitchen: 'kitchen', bathroom: 'bathroom' }
+
+/** Pure: fixer-upper homes in an area an investor-tagged lead browses or saved. */
+export function matchInvestorLeads(c: Candidate, investors: InvestorLead[], add: AddMatch): void {
+  if (!c.fixerRooms?.length) return
+  for (const lead of investors) {
+    const inZip = !!c.zip && lead.zips.has(c.zip)
+    const inCity = !!c.city && lead.cities.has(c.city.toLowerCase())
+    if (!inZip && !inCity) continue
+    const rooms = c.fixerRooms.map((r) => ROOM_WORDS[r] || r).join(', ')
+    const where = inCity ? `saved a search in ${c.city}` : `browsed homes in ${c.zip}`
+    add(
+      lead.email,
+      { name: lead.name, lastActivityAt: lead.lastActivityAt },
+      c,
+      `Fixer-upper (rated Fair/Poor: ${rooms}); investor-tagged lead ${where}`,
+      'fhf_investor',
+    )
+  }
+}
+
 export type RunSummary = {
   runDay: string
   live: boolean
@@ -399,6 +478,13 @@ export async function runReverseProspecting(now: Date = new Date()): Promise<Run
   const leads = new Map<string, LeadMatch>()
   const add = leadAdder(leads)
   for (const c of candidates) matchFhfSignals(c, signals, add)
+  // Investor-tagged leads x fixer-upper homes (review + agent task only, never an email).
+  try {
+    const investors = await loadInvestorLeads(now, signals)
+    if (investors.length) for (const c of candidates) matchInvestorLeads(c, investors, add)
+  } catch (err) {
+    summary.errors.push(`investor matches: ${err instanceof Error ? err.message : String(err)}`)
+  }
 
   // ── Ruuster saved searches (throttled; ~10 listings a minute) ─────────
   if (ruusterEnabled()) {
