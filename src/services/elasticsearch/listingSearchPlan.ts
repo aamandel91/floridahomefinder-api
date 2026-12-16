@@ -7,6 +7,7 @@
  */
 
 import { parseRepliersMap } from '../../lib/polygonSearch.js'
+import { CONDITION_FIELDS } from '../listingCondition.js'
 
 /** Search params ES answers exactly (buildHistogramQuery applies each). */
 const FILTER_KEYS = new Set([
@@ -137,6 +138,7 @@ function fieldStored(field: string): boolean {
   const name = field.trim()
   if (!name) return true
   if (name.startsWith('raw.')) return STORED_RAW.has(name.slice(4))
+  if (name === CONDITION_FIELDS || name.startsWith(`${CONDITION_FIELDS}.`)) return true
   const capped = name.match(/^([A-Za-z0-9_]+)\[\d+\]$/)
   const top = (capped ? capped[1]! : name).split('.')[0]!
   return ES_STORED_FIELDS.has(top)
