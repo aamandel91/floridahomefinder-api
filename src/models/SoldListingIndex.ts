@@ -58,6 +58,9 @@ export interface ISoldListingIndexState {
   backfilledFrom?: string
   /** Last time recent sales were refreshed. */
   recentSyncedAt?: Date
+  /** Commercial purge: last _id checked; purge is done once commercialPurgedAt is set. */
+  commercialPurgeAfter?: string
+  commercialPurgedAt?: Date
 }
 
 const SoldListingIndexStateSchema = new Schema<ISoldListingIndexState>(
@@ -65,6 +68,8 @@ const SoldListingIndexStateSchema = new Schema<ISoldListingIndexState>(
     _id: { type: String, required: true },
     backfilledFrom: { type: String },
     recentSyncedAt: { type: Date },
+    commercialPurgeAfter: { type: String },
+    commercialPurgedAt: { type: Date },
   },
   { collection: 'sold_listing_index_state', versionKey: false },
 )

@@ -3,6 +3,11 @@ import {
   applyExcludedPropertyStyles,
   scrubExcludedPropertyStyles,
 } from '../../config/excludedPropertyStyles.js'
+import {
+  applyExcludedPropertyTypes,
+  EXCLUDED_PROPERTY_TYPES,
+  scrubExcludedPropertyTypes,
+} from '../../config/excludedPropertyTypes.js'
 import { rewriteZeroResultRawFilters } from './zeroResultRawFilters.js'
 import { applyHoaFeeFilter } from './hoaFeeFilter.js'
 import {
@@ -224,6 +229,8 @@ export default class RepliersListings extends RepliersBase {
     // Sitewide: never surface Timeshare / Cabana / Co-Ownership inventory.
     const rewritten = rewriteZeroResultRawFilters({ ...(params as any) })
     applyExcludedPropertyStyles(rewritten)
+    // Sitewide: never surface commercial listings (Andy, 2026-12-16).
+    applyExcludedPropertyTypes(rewritten)
     // Monthly HOA cap → per-frequency union. Union branches need the POST body.
     const hoa = applyHoaFeeFilter(
       rewritten,
@@ -255,7 +262,25 @@ export default class RepliersListings extends RepliersBase {
     )
     // `style=not:` does not remove those buckets from details.style aggregates.
     scrubExcludedPropertyStyles(response)
+    scrubExcludedPropertyTypes(response)
     return response
+  }
+  /**
+   * Which of these MLS numbers are commercial listings. Returns MLS numbers
+   * only, never listing rows: used to delete stored copies made before the
+   * no-commercial rule (sold sitemap index).
+   */
+  public async commercialMlsNumbers(mlsNumbers: string[], boardId: number[]): Promise<Set<string>> {
+    if (!mlsNumbers.length) return new Set()
+    const response = await this.request<RplListingsSearchResponse>('GET', '/listings', {
+      mlsNumber: mlsNumbers,
+      boardId,
+      propertyType: [...EXCLUDED_PROPERTY_TYPES],
+      status: ['A', 'U'],
+      fields: 'mlsNumber',
+      resultsPerPage: 100,
+    })
+    return new Set((response.listings ?? []).map((l) => l.mlsNumber))
   }
   public similar(params: RplListingsSimilarRequest) {
     const { propertyId, ...otherParams } = params
