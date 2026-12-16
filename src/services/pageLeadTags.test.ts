@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanTags, normalizePagePath, tagsForPath, type PageTagRule } from './pageLeadTags.js'
+import { adCampaignTag, cleanTags, formGroupOf, matchRules, normalizePagePath, tagsForPath, type PageTagRule } from './pageLeadTags.js'
 
 const rules: PageTagRule[] = [
   { kind: 'city', key: 'weston', tags: ['Weston Buyer'] },
@@ -57,4 +57,50 @@ test('cleanTags trims, de-dupes, caps count and length', () => {
   assert.equal(cleanTags(Array.from({ length: 20 }, (_, i) => `t${i}`)).length, 10)
   assert.equal(cleanTags(['x'.repeat(100)])[0]?.length, 60)
   assert.deepEqual(cleanTags('nope'), [])
+})
+
+test('form-specific rules only apply to their forms; every-form rules to all', () => {
+  const r: PageTagRule[] = [
+    { id: 'a', kind: 'city', key: 'weston', tags: ['Weston Buyer'] },
+    { id: 'b', kind: 'city', key: 'weston', tags: ['Weston Tour'], forms: ['tour'] },
+    { id: 'c', kind: 'city', key: 'weston', tags: ['Weston Value'], forms: ['home_value'] },
+  ]
+  assert.deepEqual(matchRules(r, '/weston', 'tour_request').tags, ['Weston Buyer', 'Weston Tour'])
+  assert.deepEqual(matchRules(r, '/weston', 'estimate').tags, ['Weston Buyer', 'Weston Value'])
+  assert.deepEqual(matchRules(r, '/weston', 'registration').tags, ['Weston Buyer'])
+  assert.deepEqual(matchRules(r, '/weston', 'tour_request').ruleIds, ['a', 'b'])
+})
+
+test('formGroupOf maps site form types, unknown ones count as questions', () => {
+  assert.equal(formGroupOf('registration'), 'signup')
+  assert.equal(formGroupOf('hoa_request'), 'question')
+  assert.equal(formGroupOf('offer_request'), 'offer')
+  assert.equal(formGroupOf('something_new'), 'question')
+  assert.equal(formGroupOf(undefined), 'question')
+})
+
+test('the most specific page with an agent picks the agent', () => {
+  const r: PageTagRule[] = [
+    { kind: 'city', key: 'boca-raton', tags: [], assignedUserId: 'city-agent' },
+    { kind: 'shul', key: 'young-israel-of-boca-raton', tags: ['Walk to Shul'], assignedUserId: 'shul-agent' },
+    { kind: 'niche', key: 'pool-homes', tags: ['Pool'] },
+  ]
+  assert.equal(matchRules(r, '/homes-near-young-israel-of-boca-raton').assignedUserId, 'shul-agent')
+  assert.equal(matchRules(r, '/boca-raton/pool-homes').assignedUserId, 'city-agent')
+  assert.equal(matchRules(r, '/weston').assignedUserId, undefined)
+  const forms: PageTagRule[] = [
+    { kind: 'city', key: 'weston', tags: [], assignedUserId: 'all-forms' },
+    { kind: 'city', key: 'weston', tags: [], forms: ['tour'], assignedUserId: 'tour-agent' },
+  ]
+  assert.equal(matchRules(forms, '/weston', 'tour_request').assignedUserId, 'tour-agent')
+  assert.equal(matchRules(forms, '/weston', 'contact').assignedUserId, 'all-forms')
+})
+
+test('ad leads get "Ad: <campaign>"; other leads do not', () => {
+  assert.equal(adCampaignTag({ gclid: 'x', utm: { campaign: 'Weston_Pool+Homes' } }), 'Ad: Weston Pool Homes')
+  assert.equal(adCampaignTag({ utm: { medium: 'paid_social', campaign: 'FB Boca Condos' } }), 'Ad: FB Boca Condos')
+  assert.equal(adCampaignTag({ trafficType: 'ppc', utm: { campaign: 'Brand' } }), 'Ad: Brand')
+  assert.equal(adCampaignTag({ utm: { medium: 'email', campaign: 'Newsletter' } }), null)
+  assert.equal(adCampaignTag({ gclid: 'x' }), null)
+  assert.equal(adCampaignTag({ gclid: 'x', utm: { campaign: 'y'.repeat(100) } })?.length, 60)
 })

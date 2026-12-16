@@ -15,6 +15,13 @@ export interface ILeadTagRule extends Document {
   /** What the admin picked, e.g. "Weston" or "Pool Homes (every city)". */
   label: string
   tags: string[]
+  /** Form groups the rule applies to (see FORM_GROUPS); empty = every form. */
+  forms: string[]
+  /** Sorted forms joined by ",": part of the unique key, so one page can have a rule per form. */
+  formsKey: string
+  /** SureSend user to assign new / unassigned leads from this page to. */
+  assignedUserId?: string
+  assignedUserName?: string
   updatedAt: Date
 }
 
@@ -28,6 +35,10 @@ const LeadTagRuleSchema = new Schema<ILeadTagRule>(
     key: { type: String, required: true, maxlength: 200 },
     label: { type: String, required: true, maxlength: 120 },
     tags: { type: [String], default: [] },
+    forms: { type: [String], default: [] },
+    formsKey: { type: String, default: '' },
+    assignedUserId: { type: String },
+    assignedUserName: { type: String },
   },
   {
     timestamps: true,
@@ -35,7 +46,7 @@ const LeadTagRuleSchema = new Schema<ILeadTagRule>(
   },
 )
 
-LeadTagRuleSchema.index({ kind: 1, key: 1 }, { unique: true })
+LeadTagRuleSchema.index({ kind: 1, key: 1, formsKey: 1 }, { unique: true })
 
 export const LeadTagRuleModel: Model<ILeadTagRule> =
   mongoose.models['LeadTagRule'] ||

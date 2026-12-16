@@ -16,7 +16,7 @@ import { sendLeadConfirmationEmail } from '../services/leadConfirmationEmail.js'
 import { markLeadActivity } from '../services/suresendLeadFields.js'
 import { logLeadForm } from '../services/adminStatsReport.js'
 import { textAgentAboutTour } from '../services/tourRequestText.js'
-import { pageLeadTags } from '../services/pageLeadTags.js'
+import { adCampaignTag, pageLeadMatch, recordRuleHits } from '../services/pageLeadTags.js'
 
 const router = Router()
 
@@ -233,18 +233,22 @@ router.post(
         websiteSessionNote: asString(body.websiteSessionNote),
       }
 
-      // Admin > Lead Tags: add the tags set for the page the form was on.
-      // The page path is sent on its own so this works on any host; the
-      // landing_page URL is the fallback for older queued leads.
-      const pageTags = await pageLeadTags(
+      // Admin > Lead Tags: add the tags (and agent) set for the page and form
+      // the lead came from. The page path is sent on its own so this works on
+      // any host; the landing_page URL is the fallback for older queued leads.
+      const page = await pageLeadMatch(
         asString(body.pagePath) ??
           asString((body.customFields as Record<string, unknown> | undefined)?.['landing_page']),
+        input.formType,
       )
-      if (pageTags.length) {
-        input.tags = Array.from(new Set([...(input.tags || []), ...pageTags]))
+      const adTag = adCampaignTag(input)
+      const extraTags = [...page.tags, ...(adTag ? [adTag] : [])]
+      if (extraTags.length) {
+        input.tags = Array.from(new Set([...(input.tags || []), ...extraTags]))
       }
-
+      if (page.assignedUserId) input.pageAgentUserId = page.assignedUserId
       const result = await syncLead(input)
+      recordRuleHits(page.ruleIds)
       if (input.intent !== 'identify') {
         const tour = input.formType === 'tour_request'
           ? input.propertyAddress || (input.mlsNumber ? `MLS# ${input.mlsNumber}` : 'A home')
