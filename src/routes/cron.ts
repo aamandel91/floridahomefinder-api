@@ -474,6 +474,21 @@ async function syncRecentListings(res: Response): Promise<void> {
 }
 
 /**
+ * GET /cron/listings-sync/status — active ES docs per docVersion. Search on
+ * new fields needs 99% of active docs at the current version.
+ */
+router.get('/listings-sync/status', requireCronSecret, async (_req: Request, res: Response) => {
+  try {
+    const counts = await elasticsearchListingsService.activeDocVersions()
+    if (!counts) return res.status(503).json({ ok: false, error: 'elasticsearch_unavailable' })
+    res.json({ ok: true, ...counts })
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err)
+    res.status(500).json({ ok: false, error: msg })
+  }
+})
+
+/**
  * POST /cron/listings-sitemap-es-refresh
  *
  * Rebuilds Redis chunks from Elasticsearch (PIT + search_after). Runs after
