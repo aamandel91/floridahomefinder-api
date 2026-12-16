@@ -173,6 +173,9 @@ type Preview = {
   imageUrl?: string
 }
 
+/** Fields preview() reads. */
+const PREVIEW_FIELDS = 'mlsNumber,listPrice,address,details,images'
+
 function preview(raw: Record<string, unknown>): Preview | null {
   const mlsNumber = String(raw['mlsNumber'] || '')
   if (!mlsNumber) return null
@@ -209,11 +212,15 @@ export async function countCriteria(input: unknown): Promise<{
   const params = { ...mlsCriteriaToParams(criteria), sortBy: RplSortBy.createdOnDesc }
   const since = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10)
   const [all, recent] = await Promise.all([
+    // The agent is watching this count: it may come from Elasticsearch.
     listingsService.search({
       ...params,
       pageNum: 1,
       resultsPerPage: 6,
       listings: true,
+      fields: PREVIEW_FIELDS,
+      fieldsOnly: true,
+      allowEs: true,
     } as unknown as RplListingsSearchDto) as Promise<{ count?: number; listings?: Record<string, unknown>[] }>,
     listingsService.search({
       ...params,
@@ -221,6 +228,9 @@ export async function countCriteria(input: unknown): Promise<{
       pageNum: 1,
       resultsPerPage: 1,
       listings: false,
+      fields: 'mlsNumber',
+      fieldsOnly: true,
+      allowEs: true,
     } as unknown as RplListingsSearchDto) as Promise<{ count?: number }>,
   ])
   return {

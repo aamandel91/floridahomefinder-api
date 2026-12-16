@@ -28,7 +28,32 @@ const FILTER_KEYS = new Set([
   'propertyType',
   'style',
   'map',
+  // More Filters / agent widget (checked against Repliers on Weston, Dec 15 2026)
+  'minSqft',
+  'maxSqft',
+  'minYearBuilt',
+  'maxYearBuilt',
+  'minLotSizeSqft',
+  'maxLotSizeSqft',
+  'minGarageSpaces',
+  'minParkingSpaces',
+  'minListDate',
+  'lastPriceChangeType',
+  'minPriceChangeDateTime',
+  'minOpenHouseDate',
+  'maxOpenHouseDate',
+  'raw.PoolPrivateYN',
+  'raw.WaterfrontYN',
+  'raw.PropertySubType',
+  'raw.PropertyType',
 ])
+
+const NUMBER_KEYS = [
+  'minSqft', 'maxSqft', 'minYearBuilt', 'maxYearBuilt', 'minLotSizeSqft',
+  'maxLotSizeSqft', 'minGarageSpaces', 'minParkingSpaces',
+]
+const DATE_KEYS = ['minListDate', 'minPriceChangeDateTime', 'minOpenHouseDate', 'maxOpenHouseDate']
+const YES_NO_RAW_KEYS = ['raw.PoolPrivateYN', 'raw.WaterfrontYN']
 
 /** Params that shape the response, not which homes match. */
 const CONTROL_KEYS = new Set([
@@ -75,6 +100,10 @@ export const ES_STORED_RAW_FIELDS = [
   'VirtualTourURLUnbranded',
   'BathroomsFull',
   'ListingTerms',
+  'PoolPrivateYN',
+  'WaterfrontYN',
+  'PropertySubType',
+  'PropertyType',
 ] as const
 const STORED_RAW = new Set<string>(ES_STORED_RAW_FIELDS)
 
@@ -139,6 +168,30 @@ export function esSearchPlan(params: Record<string, unknown>): EsSearchPlan | nu
   if (statuses.some((s) => s !== 'A')) return null
 
   if (hasValue(params['class']) && !esClassValues(params['class'])) return null
+
+  // Values ES compares the same way Repliers does; anything else → Repliers.
+  for (const key of NUMBER_KEYS) {
+    if (hasValue(params[key]) && !Number.isFinite(Number(params[key]))) return null
+  }
+  for (const key of DATE_KEYS) {
+    if (hasValue(params[key]) && Number.isNaN(Date.parse(String(params[key])))) return null
+  }
+  for (const key of YES_NO_RAW_KEYS) {
+    if (!hasValue(params[key])) continue
+    const values = list(params[key]).map((v) => v.toLowerCase())
+    if (values.length !== 1 || !['true', 'false'].includes(values[0]!)) return null
+  }
+  if (hasValue(params['lastPriceChangeType'])) {
+    const values = list(params['lastPriceChangeType'])
+    if (values.length !== 1 || !['decrease', 'increase'].includes(values[0]!)) return null
+  }
+  for (const key of ['raw.PropertySubType', 'raw.PropertyType']) {
+    // Exact values or not: exclusions; Repliers operators (contains: …) are not matched here.
+    if (list(params[key]).some((v) => /^[a-z]+:/i.test(v) && !v.startsWith('not:'))) return null
+  }
+  for (const key of ['city', 'zip', 'area', 'neighborhood']) {
+    if (list(params[key]).some((v) => /^[a-z]+:/i.test(v) && !v.startsWith('not:'))) return null
+  }
 
   // ES joins several map rings with OR; any other operator goes to Repliers.
   const mapOperator = hasValue(params['mapOperator']) ? String(params['mapOperator']).toUpperCase() : ''

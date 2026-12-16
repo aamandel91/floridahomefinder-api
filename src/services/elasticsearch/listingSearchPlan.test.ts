@@ -30,7 +30,6 @@ test('plain filter search is answered by ES, active only, paged', () => {
 
 test('unknown filters, unstored fields and other sorts go to Repliers', () => {
   assert.equal(esSearchPlan({ ...pageParams, 'raw.WaterfrontYN': 'Y' }), null)
-  assert.equal(esSearchPlan({ ...pageParams, minSqft: 1500 }), null)
   assert.equal(esSearchPlan({ ...pageParams, search: 'golf' }), null)
   assert.equal(esSearchPlan({ ...pageParams, fields: 'mlsNumber,rooms' }), null)
   assert.equal(esSearchPlan({ ...pageParams, fields: 'mlsNumber,history' }), null)
@@ -47,6 +46,57 @@ test('two map rings without OR go to Repliers; with OR they stay on ES', () => {
   const twoRings = `[${ring},${ring}]`
   assert.equal(esSearchPlan({ ...pageParams, map: twoRings }), null)
   assert.ok(esSearchPlan({ ...pageParams, map: twoRings, mapOperator: 'OR' }))
+})
+
+test('More Filters checked against Repliers stay on ES; odd values do not', () => {
+  const extra = {
+    minSqft: 1500, maxSqft: 3000, minYearBuilt: 1995, maxYearBuilt: 2020,
+    minLotSizeSqft: 10000, maxLotSizeSqft: 43560, minGarageSpaces: 2, minParkingSpaces: 2,
+    minListDate: '2026-12-09', lastPriceChangeType: 'decrease', minPriceChangeDateTime: '2026-11-16',
+    minOpenHouseDate: '2026-12-16', maxOpenHouseDate: '2026-12-23',
+    'raw.PoolPrivateYN': 'true', 'raw.WaterfrontYN': 'false',
+    'raw.PropertySubType': ['not:Timeshare', 'not:CoOwnership'], zip: 'not:33326',
+  }
+  assert.ok(esSearchPlan({ ...pageParams, ...extra }))
+  assert.equal(esSearchPlan({ ...pageParams, 'raw.PoolPrivateYN': ['true', 'false'] }), null)
+  assert.equal(esSearchPlan({ ...pageParams, 'raw.WaterfrontYN': 'Y' }), null)
+  assert.equal(esSearchPlan({ ...pageParams, minSqft: 'big' }), null)
+  assert.equal(esSearchPlan({ ...pageParams, minListDate: 'soon' }), null)
+  assert.equal(esSearchPlan({ ...pageParams, lastPriceChangeType: 'any' }), null)
+  assert.equal(esSearchPlan({ ...pageParams, 'raw.PropertySubType': 'contains:Villa' }), null)
+  assert.equal(esSearchPlan({ ...pageParams, minBathroomsHalf: 1 }), null)
+})
+
+test('lot size reads acres first, then size (Repliers minLotSizeSqft)', () => {
+  const svc = new ElasticsearchListingsService({} as never)
+  const toDoc = (svc as unknown as { toDoc: (l: unknown, b: number, s: string) => Record<string, unknown> }).toDoc
+  const lot = (l: Record<string, unknown>) => toDoc.call(svc, { mlsNumber: 'X', address: {}, map: {}, lot: l }, 175, 's')['lotSqft']
+  assert.equal(Math.round(lot({ acres: 0.23, size: 9912 }) as number), 10019)
+  assert.equal(lot({ acres: '0', size: '5000' }), 5000)
+  assert.equal(lot({}), null)
+})
+
+test('price drop = the latest price change, open house dates indexed', () => {
+  const svc = new ElasticsearchListingsService({} as never)
+  const doc = (svc as unknown as { toDoc: (l: unknown, b: number, s: string) => Record<string, unknown> }).toDoc(
+    {
+      mlsNumber: 'X', address: {}, map: {},
+      listPriceLog: [
+        { updatedOn: '2026-12-14T14:57:01Z', type: 'decrease' },
+        { updatedOn: '2026-12-01T10:00:00Z', type: 'increase' },
+      ],
+      openHouse: [{ date: '2026-12-20' }, { date: null }],
+      raw: { PoolPrivateYN: 'True', PropertySubType: 'SingleFamilyResidence', BathroomsFull: '2' },
+    },
+    175,
+    's',
+  )
+  assert.equal(doc['lastPriceChangeType'], 'decrease')
+  assert.equal(doc['lastPriceChangeDate'], '2026-12-14T14:57:01Z')
+  assert.deepEqual(doc['openHouseDates'], ['2026-12-20'])
+  assert.equal(doc['poolPrivate'], 'true')
+  assert.equal(doc['propertySubType'], 'singlefamilyresidence')
+  assert.equal(doc['fullBaths'], 2)
 })
 
 test('exact-bed searches (maxBedsPlus=0) stay on ES', () => {
@@ -78,7 +128,7 @@ test('ES doc reads back as a Repliers listing with card fields', () => {
     'x-slug',
   )
   assert.equal(doc['internetDisplay'], 'N')
-  assert.equal(doc['docVersion'], 2)
+  assert.equal(doc['docVersion'], 3)
   assert.deepEqual(doc['raw'], { InternetEntireListingDisplayYN: 'N', ListingTerms: 'Cash' })
 
   const listing = esDocToListing({ ...doc, location: { lat: 26.1, lon: -80.4 }, displayPublic: null })!

@@ -276,7 +276,7 @@ export default class ListingsService {
   @scrubbed('listings')
   async search(params: RplListingsSearchDto) {
     const t0 = Date.now()
-    const { app_state: _state, lean, fieldsOnly, ...rplParams } = params
+    const { app_state: _state, lean, fieldsOnly, allowEs, ...rplParams } = params
     rplParams.displayInternetEntireListing = RplYesNo.Y
     const trimToCallerFields =
       fieldsOnly === true && Boolean(sanitizeRepliersFieldsParam(rplParams.fields ?? '')?.trim())
@@ -301,7 +301,9 @@ export default class ListingsService {
     // ── 0. Elasticsearch copy of the active listings ─────────────────────────
     // Answers plain filter searches in one fast query, fresher than the 1 h
     // result cache below. Anything it cannot answer exactly goes to Repliers.
-    const esPlan = esSearchPlan(rplParams as unknown as Record<string, unknown>)
+    // Opt-in: alert emails and other background jobs need the newest listings
+    // and stay on Repliers.
+    const esPlan = allowEs === true ? esSearchPlan(rplParams as unknown as Record<string, unknown>) : null
     if (esPlan) {
       const tEs = Date.now()
       const { elasticsearchListingsService } = await import('./instances.js')

@@ -673,6 +673,19 @@ export class ElasticsearchListingsService {
         index: LISTINGS_INDEX,
         properties: {
           docVersion: { type: 'integer' },
+          sqftNum: { type: 'float' },
+          fullBaths: { type: 'float' },
+          yearBuiltNum: { type: 'integer' },
+          lotSqft: { type: 'float' },
+          garageSpaces: { type: 'float' },
+          parkingSpaces: { type: 'float' },
+          poolPrivate: { type: 'keyword' },
+          waterfrontYN: { type: 'keyword' },
+          propertySubType: { type: 'keyword' },
+          rawPropertyType: { type: 'keyword' },
+          openHouseDates: { type: 'date' },
+          lastPriceChangeType: { type: 'keyword' },
+          lastPriceChangeDate: { type: 'date' },
           internetDisplay: { type: 'keyword' },
           updatedOn: { type: 'date' },
           listingEntryDate: { type: 'date' },
@@ -751,7 +764,7 @@ export class ElasticsearchListingsService {
         track_total_hits: true,
         query: this.buildHistogramQuery(plan.filters, clubNeighborhoods),
         sort: plan.sort as never,
-        _source_excludes: ['history', 'slug', 'location', 'syncedAt', 'docVersion', 'internetDisplay', 'listingEntryDate', 'displayPublic'],
+        _source_excludes: ['history', ...[...ES_INTERNAL_FIELDS].filter((f) => f !== 'location')],
       })
       const count =
         typeof result.hits.total === 'number'
@@ -870,14 +883,21 @@ export class ElasticsearchListingsService {
       if (boards.length) filterClauses.push({ terms: { boardId: boards } })
     }
 
-    const cities = asStringList(filters['city'])
-    if (cities.length) {
-      filterClauses.push({ terms: { 'address.city.keyword': cities } })
+    // Repliers `not:X` values exclude (agent widget: "leave out these cities").
+    const includeExclude = (field: string, values: string[], lower = false) => {
+      const norm = (v: string) => (lower ? v.toLowerCase() : v)
+      const include = values.filter((v) => !v.startsWith('not:')).map(norm)
+      const exclude = values.filter((v) => v.startsWith('not:')).map((v) => norm(v.slice(4).trim())).filter(Boolean)
+      if (include.length) filterClauses.push({ terms: { [field]: include } })
+      if (exclude.length) mustNot.push({ terms: { [field]: exclude } })
     }
+
+    const cities = asStringList(filters['city'])
+    if (cities.length) includeExclude('address.city.keyword', cities)
 
     const neighborhoods = asStringList(filters['neighborhood'])
     if (neighborhoods.length) {
-      filterClauses.push({ terms: { 'address.neighborhood': neighborhoods } })
+      includeExclude('address.neighborhood', neighborhoods)
     } else if (clubNeighborhoods.length) {
       filterClauses.push({
         terms: { 'address.neighborhood': clubNeighborhoods },
@@ -885,10 +905,38 @@ export class ElasticsearchListingsService {
     }
 
     const zips = asStringList(filters['zip'])
-    if (zips.length) filterClauses.push({ terms: { 'address.zip': zips } })
+    if (zips.length) includeExclude('address.zip', zips)
 
     const areas = asStringList(filters['area'])
-    if (areas.length) filterClauses.push({ terms: { 'address.area': areas } })
+    if (areas.length) includeExclude('address.area', areas)
+
+    // ── More Filters / agent widget (docVersion 3 fields) ─────────────────
+    const range = (field: string, gte: number | string | null, lte: number | string | null) => {
+      if (gte == null && lte == null) return
+      filterClauses.push({
+        range: { [field]: { ...(gte != null ? { gte } : {}), ...(lte != null ? { lte } : {}) } },
+      })
+    }
+    range('sqftNum', asNumber(filters['minSqft']), asNumber(filters['maxSqft']))
+    range('yearBuiltNum', asNumber(filters['minYearBuilt']), asNumber(filters['maxYearBuilt']))
+    range('lotSqft', asNumber(filters['minLotSizeSqft']), asNumber(filters['maxLotSizeSqft']))
+    range('garageSpaces', asNumber(filters['minGarageSpaces']), null)
+    range('parkingSpaces', asNumber(filters['minParkingSpaces']), null)
+    const asDate = (value: unknown) => (value == null || value === '' ? null : String(value))
+    range('listDate', asDate(filters['minListDate']), null)
+    range('lastPriceChangeDate', asDate(filters['minPriceChangeDateTime']), null)
+    // Any open house date inside the window (range matches one array value).
+    range('openHouseDates', asDate(filters['minOpenHouseDate']), asDate(filters['maxOpenHouseDate']))
+    const priceChange = asStringList(filters['lastPriceChangeType'])
+    if (priceChange.length) filterClauses.push({ terms: { lastPriceChangeType: priceChange } })
+    const pool = asStringList(filters['raw.PoolPrivateYN']).map((v) => v.toLowerCase())
+    if (pool.length) filterClauses.push({ terms: { poolPrivate: pool } })
+    const waterfront = asStringList(filters['raw.WaterfrontYN']).map((v) => v.toLowerCase())
+    if (waterfront.length) filterClauses.push({ terms: { waterfrontYN: waterfront } })
+    const subTypes = asStringList(filters['raw.PropertySubType'])
+    if (subTypes.length) includeExclude('propertySubType', subTypes, true)
+    const rawTypes = asStringList(filters['raw.PropertyType'])
+    if (rawTypes.length) includeExclude('rawPropertyType', rawTypes, true)
 
     const minPrice = asNumber(filters['minPrice'])
     if (minPrice != null) {
@@ -925,22 +973,12 @@ export class ElasticsearchListingsService {
       })
     }
 
+    // Full baths, as the listings service sends it to Repliers: raw.BathroomsFull
+    // minus lower counts, which also drops homes with no value
+    // (Weston 2+: Repliers 518 of 570, 31 have none).
     const minBaths = asNumber(filters['minBaths'])
     if (minBaths != null && minBaths > 0) {
-      // numBathrooms is full + half. Full baths are the difference.
-      const full = Math.floor(minBaths)
-      filterClauses.push({
-        script: {
-          script: {
-            lang: 'painless',
-            source:
-              "double total = doc['details.numBathrooms'].size() == 0 ? 0 : doc['details.numBathrooms'].value;" +
-              "double half = doc['details.numBathroomsHalf'].size() == 0 ? 0 : doc['details.numBathroomsHalf'].value;" +
-              'return (total - half) >= params.min;',
-            params: { min: full },
-          },
-        },
-      })
+      filterClauses.push({ range: { fullBaths: { gte: Math.floor(minBaths) } } })
     }
 
     const propertyTypes = asStringList(filters['propertyType'])
@@ -1145,7 +1183,7 @@ function esDocToMapPin(src: Record<string, unknown> | null | undefined): Record<
 
 
 /** Bump when toDoc gains fields the results list depends on. */
-export const SEARCH_DOC_VERSION = 2
+export const SEARCH_DOC_VERSION = 3
 
 /** Card / scrubber fields stored so a results page needs no Repliers call. */
 function searchCardFields(listing: RplListingsSingle): Record<string, unknown> {
@@ -1157,8 +1195,42 @@ function searchCardFields(listing: RplListingsSingle): Record<string, unknown> {
   }
   const timestamps = (src['timestamps'] as Record<string, unknown> | undefined) ?? {}
   const pick = (key: string) => (src[key] === undefined ? null : src[key])
+  const details = (src['details'] as Record<string, unknown> | undefined) ?? {}
+  const lot = (src['lot'] as Record<string, unknown> | undefined) ?? {}
+  const numberOrNull = (value: unknown): number | null => {
+    if (value == null || value === '') return null
+    const n = Number(String(value).replace(/,/g, ''))
+    return Number.isFinite(n) ? n : null
+  }
+  // Repliers' lot-size filter reads acres first (0.23 ac = 10,019 sq ft beats
+  // a 9,912 size), else lot.size. Matched 127/280 Weston counts at 10,000.
+  const acres = numberOrNull(lot['acres'])
+  const lotSqft = acres ? acres * 43_560 : numberOrNull(lot['size'])
+  const openHouseDates = (Array.isArray(src['openHouse']) ? src['openHouse'] : [])
+    .map((o) => (o && typeof o === 'object' ? (o as Record<string, unknown>)['date'] : null))
+    .filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}/.test(d))
+  // "Price Recently Reduced" = the latest price change is a decrease.
+  const priceLog = (Array.isArray(src['listPriceLog']) ? src['listPriceLog'] : [])
+    .filter((e): e is Record<string, unknown> => Boolean(e) && typeof e === 'object')
+    .sort((a, b) => String(b['updatedOn'] ?? '').localeCompare(String(a['updatedOn'] ?? '')))
+  const lastChange = priceLog[0]
+  const lowerOrNull = (value: unknown) =>
+    value == null || value === '' ? null : String(value).toLowerCase()
   return {
     docVersion: SEARCH_DOC_VERSION,
+    sqftNum: numberOrNull(details['sqft']),
+    fullBaths: numberOrNull(rawSrc['BathroomsFull']),
+    yearBuiltNum: numberOrNull(details['yearBuilt']),
+    lotSqft,
+    garageSpaces: numberOrNull(details['numGarageSpaces']),
+    parkingSpaces: numberOrNull(details['numParkingSpaces']),
+    poolPrivate: lowerOrNull(rawSrc['PoolPrivateYN']),
+    waterfrontYN: lowerOrNull(rawSrc['WaterfrontYN']),
+    propertySubType: lowerOrNull(rawSrc['PropertySubType']),
+    rawPropertyType: lowerOrNull(rawSrc['PropertyType']),
+    openHouseDates,
+    lastPriceChangeType: lowerOrNull(lastChange?.['type']),
+    lastPriceChangeDate: lastChange?.['updatedOn'] || null,
     internetDisplay: isInternetDisplayOptedOut(src as never) ? 'N' : 'Y',
     listingEntryDate: timestamps['listingEntryDate'] || null,
     updatedOn: pick('updatedOn'),
@@ -1175,13 +1247,21 @@ function searchCardFields(listing: RplListingsSingle): Record<string, unknown> {
   }
 }
 
+/** Fields the index adds for querying; never part of a listing response. */
+const ES_INTERNAL_FIELDS = new Set([
+  'location', 'slug', 'syncedAt', 'docVersion', 'internetDisplay', 'listingEntryDate',
+  'displayPublic', 'sqftNum', 'fullBaths', 'yearBuiltNum', 'lotSqft', 'garageSpaces', 'parkingSpaces',
+  'poolPrivate', 'waterfrontYN', 'propertySubType', 'rawPropertyType', 'openHouseDates',
+  'lastPriceChangeType', 'lastPriceChangeDate',
+])
+
 /** ES doc → Repliers listing shape (map instead of geo_point, no nulls). */
 export function esDocToListing(src: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
   if (!src?.['mlsNumber']) return null
   const out: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(src)) {
     if (value === null || value === undefined) continue
-    if (['location', 'slug', 'syncedAt', 'docVersion', 'internetDisplay', 'listingEntryDate', 'displayPublic'].includes(key)) continue
+    if (ES_INTERNAL_FIELDS.has(key)) continue
     out[key] = value
   }
   const loc = src['location'] as { lat?: number; lon?: number } | undefined
