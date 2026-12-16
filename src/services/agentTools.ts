@@ -8,11 +8,11 @@
  *   each with the buyers in our database who fit it, and who owns each buyer.
  * - Alert the owner: when a buyer belongs to another agent (not the listing
  *   agent's own lead, not in a pond), the listing agent can nudge that agent
- *   to send the home to their client: a SureSend note + task on the buyer and
- *   an email to the owning agent. Writes only when REVERSE_PROSPECTING_LIVE=1.
+ *   to send the home to their client: a SureSend note on the buyer that
+ *   @mentions the owning agent. Writes only when REVERSE_PROSPECTING_LIVE=1.
  */
 import config from '../config.js'
-import { repliersListings, sendgridService } from './instances.js'
+import { repliersListings } from './instances.js'
 import { RplStatus, RplType } from '../types/repliers.js'
 import type { RplListingsSingle } from './repliers/listings.js'
 import { TeamMemberModel } from '../models/TeamMember.js'
@@ -22,7 +22,7 @@ import { CoopListingAlertModel } from '../models/CoopListingAlert.js'
 import { listingUrl } from './leadActivity.js'
 import {
   createNoteForPerson,
-  createTaskForPerson,
+  mentionHtml,
   doNotContactPondIds,
   findPersonRoutingByEmail,
   listUsers,
@@ -244,10 +244,14 @@ async function groupHits(hits: Array<Record<string, any>>) {
   return [...byLead.values()]
 }
 
-/** Pure: the note, task and email for a co-op nudge. Exported for tests. */
+/**
+ * Pure: the SureSend note for a co-op nudge. It @mentions the owning agent,
+ * which notifies them in SureSend (Andy 2026-12-15: simpler than a task or
+ * email). Exported for tests.
+ */
 export function buildOwnerAlert(input: {
   listingAgent: string
-  ownerName?: string
+  owner: { id: string; email?: string; name?: string }
   buyerName?: string
   buyerEmail: string
   home: { address: string; listPrice: number; mlsNumber: string }
@@ -256,18 +260,15 @@ export function buildOwnerAlert(input: {
 }) {
   const buyer = input.buyerName?.trim() || input.buyerEmail
   const subject = `Team listing fits your client ${buyer}`
+  const mention = mentionHtml({ id: input.owner.id, email: input.owner.email, name: input.owner.name || 'agent' })
   const lines = [
-    `${input.listingAgent} has a listing that looks like a fit for ${buyer}:`,
-    `${input.home.address} (${money(input.home.listPrice)}, MLS ${input.home.mlsNumber})`,
-    input.reasons.length ? `Why: ${input.reasons.join('; ')}` : '',
-    input.url || '',
-    `Send it to ${buyer} and loop in ${input.listingAgent} for showings.`,
+    `${mention} ${escapeHtml(input.listingAgent)} has a listing that looks like a fit for ${escapeHtml(buyer)}:`,
+    `${escapeHtml(input.home.address)} (${money(input.home.listPrice)}, MLS ${escapeHtml(input.home.mlsNumber)})`,
+    input.reasons.length ? `Why: ${escapeHtml(input.reasons.join('; '))}` : '',
+    input.url ? `<a href="${escapeHtml(input.url)}">${escapeHtml(input.url)}</a>` : '',
+    `Send it to ${escapeHtml(buyer)} and loop in ${escapeHtml(input.listingAgent)} for showings.`,
   ].filter(Boolean)
-  return {
-    subject,
-    note: lines.join('\n'),
-    task: `Send ${input.home.address} to ${buyer} (team listing, ${input.listingAgent})`,
-  }
+  return { subject, html: lines.map((l) => `<p>${l}</p>`).join('') }
 }
 
 export type AlertResult =
@@ -287,9 +288,9 @@ export async function alertLeadOwner(user: ToolUser, mlsNumber: string, buyerEma
   if (buyer.ownerAlertedAt) return { ok: false, status: 409, error: 'Their agent was already alerted about this home.' }
 
   const owner = (await users().catch(() => [] as SureSendUser[])).find((u) => u.id === buyer.owner.agentId)
-  const text = buildOwnerAlert({
+  const note = buildOwnerAlert({
     listingAgent: result.agentName || 'A teammate',
-    ownerName: buyer.owner.agentName,
+    owner: { id: buyer.owner.agentId, email: owner?.email, name: buyer.owner.agentName },
     buyerName: buyer.name,
     buyerEmail: buyer.email,
     home: listing,
@@ -300,25 +301,7 @@ export async function alertLeadOwner(user: ToolUser, mlsNumber: string, buyerEma
     return { ok: true, dryRun: true, ownerName: buyer.owner.agentName, message: 'Test mode: nothing was sent.' }
   }
 
-  await createNoteForPerson(buyer.owner.personId, text.subject, text.note)
-  await createTaskForPerson(buyer.owner.personId, text.task, 'todo', new Date().toISOString())
-  if (owner?.email) {
-    const html = text.note
-      .split('\n')
-      .map((line) => (line.startsWith('http') ? `<p><a href="${line}">${line}</a></p>` : `<p>${escapeHtml(line)}</p>`))
-      .join('')
-    await sendgridService
-      .send({
-        to: { email: owner.email, name: buyer.owner.agentName },
-        fromName: result.agentName || 'FloridaHomeFinder',
-        subject: text.subject,
-        html,
-        text: text.note,
-        signInLinks: false,
-        ...(user.email ? { replyTo: user.email } : {}),
-      })
-      .catch(() => undefined) // The SureSend task already carries the nudge.
-  }
+  await createNoteForPerson(buyer.owner.personId, note.subject, note.html, true)
   await CoopListingAlertModel.updateOne(
     { email: buyer.email, mlsNumber, listPrice: listing.listPrice },
     { $setOnInsert: { ownerUserId: buyer.owner.agentId, listingAgentUserId: user.id, personId: buyer.owner.personId } },

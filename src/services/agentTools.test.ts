@@ -36,9 +36,10 @@ describe('rankBuyers', () => {
 })
 
 describe('buildOwnerAlert', () => {
-  it('names the listing, why it fits, the link, and asks the owner to send it', () => {
+  it('@mentions the owning agent the way SureSend saves mentions, with the home, why, and link', () => {
     const a = buildOwnerAlert({
       listingAgent: 'Sam Agent',
+      owner: { id: 'u2', email: 'pat@team.com', name: 'Pat Owner' },
       buyerName: 'Jane Doe',
       buyerEmail: 'jane@x.com',
       home: { address: '123 Main St, Boca Raton', listPrice: 650000, mlsNumber: 'A1' },
@@ -46,9 +47,10 @@ describe('buildOwnerAlert', () => {
       url: 'https://www.floridahomefinder.com/listing/A1',
     })
     assert.equal(a.subject, 'Team listing fits your client Jane Doe')
-    assert.match(a.note, /Sam Agent has a listing that looks like a fit for Jane Doe/)
-    assert.match(a.note, /\$650,000, MLS A1/)
-    assert.match(a.note, /Send it to Jane Doe and loop in Sam Agent/)
-    assert.equal(a.task, 'Send 123 Main St, Boca Raton to Jane Doe (team listing, Sam Agent)')
+    assert.match(a.html, /^<p><span class="mention" data-mention-id="u2" data-mention-email="pat@team.com">@Pat Owner<\/span> Sam Agent has a listing/)
+    assert.match(a.html, /\$650,000, MLS A1/)
+    assert.match(a.html, /Why: Saved search &quot;Boca&quot;/)
+    assert.match(a.html, /<a href="https:\/\/www.floridahomefinder.com\/listing\/A1">/)
+    assert.match(a.html, /Send it to Jane Doe and loop in Sam Agent/)
   })
 })
