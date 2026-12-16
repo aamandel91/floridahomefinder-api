@@ -30,7 +30,7 @@ import { ApiError } from '../lib/errors.js'
 import { savedSearchAreas } from './savedSearchMap.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
 
-export const AGENT_FREQUENCIES = ['daily', 'weekly', 'biweekly', 'monthly'] as const
+export const AGENT_FREQUENCIES = ['instant', 'daily', 'weekly', 'biweekly', 'monthly'] as const
 export type AgentFrequency = (typeof AGENT_FREQUENCIES)[number]
 
 /** Homes queued for the first email when the agent sends current matches. */

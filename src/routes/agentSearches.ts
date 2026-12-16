@@ -11,6 +11,12 @@ import {
   type AgentContext,
 } from '../services/agentSearches.js'
 import { mlsCriteriaOptions } from '../services/mlsCriteria.js'
+import { isMlsValueField, mlsFieldValues } from '../services/mlsValues.js'
+import {
+  createAgentHomeValue,
+  listAgentHomeValues,
+  stopAgentHomeValue,
+} from '../services/agentHomeValues.js'
 
 /**
  * Agent controls for a lead's saved searches. Called server-to-server by the
@@ -57,6 +63,55 @@ function requireEmail(ctx: AgentContext, res: Response): boolean {
 /** GET /agent-searches/options — criteria choices for the agent form. */
 router.get('/options', (_req, res) => {
   res.json(mlsCriteriaOptions())
+})
+
+/**
+ * GET /agent-searches/values?field=city|zip|mlsArea|subdivision|street|officeName|officeId&q=
+ * Real MLS values for a pick list, A-Z. Typed fields need q (2+ letters).
+ */
+router.get('/values', async (req, res, next) => {
+  try {
+    const field = req.query['field']
+    if (!isMlsValueField(field)) return res.status(400).json({ error: 'Unknown field' })
+    res.json({ values: await mlsFieldValues(field, req.query['q']) })
+  } catch (err) {
+    next(err)
+  }
+})
+
+/** GET /agent-searches/home-values?email= — the lead's active home value alerts. */
+router.get('/home-values', async (req, res, next) => {
+  try {
+    const ctx = agentContext(req)
+    if (!requireEmail(ctx, res)) return
+    res.json({ homeValues: await listAgentHomeValues(ctx.email) })
+  } catch (err) {
+    next(err)
+  }
+})
+
+/** POST /agent-searches/home-values { email, address, city, zip, unit?, lat, long, beds, baths, sqft, yearBuilt, biweekly } */
+router.post('/home-values', async (req, res, next) => {
+  try {
+    const ctx = agentContext(req)
+    if (!requireEmail(ctx, res)) return
+    res.status(201).json({ homeValue: await createAgentHomeValue(ctx, req.body || {}) })
+  } catch (err) {
+    next(err)
+  }
+})
+
+/** DELETE /agent-searches/home-values/:id?email= — stop one alert. */
+router.delete('/home-values/:id', async (req, res, next) => {
+  try {
+    const ctx = agentContext(req)
+    if (!requireEmail(ctx, res)) return
+    const ok = await stopAgentHomeValue(ctx, String(req.params['id']))
+    if (!ok) return res.status(404).json({ error: 'Home value alert not found' })
+    res.status(204).end()
+  } catch (err) {
+    next(err)
+  }
 })
 
 /** POST /agent-searches/count { criteria } — live count, 30-day volume, sample. */

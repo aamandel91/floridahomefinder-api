@@ -985,19 +985,30 @@ export function mirrorSiteFilters(c: MlsCriteria): Record<string, unknown> {
   return f
 }
 
-/** Options for the agent screen, served by GET /agent-searches/options. */
+/** A-Z by label (numbers in order), the way agents scan a list. */
+const byLabel = <T extends { label: string }>(list: readonly T[]): T[] =>
+  [...list].sort((a, b) => a.label.localeCompare(b.label, 'en', { numeric: true, sensitivity: 'base' }))
+const az = (list: readonly string[]): string[] =>
+  [...list].sort((a, b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' }))
+
+/**
+ * Options for the agent screen, served by GET /agent-searches/options.
+ * Every list is A-Z except statuses, which keep the listing life-cycle order.
+ */
 export function mlsCriteriaOptions() {
   return {
     statuses: MLS_STATUSES,
-    propertyTypes: MLS_PROPERTY_TYPES,
-    subTypes: MLS_SUBTYPES,
-    flags: Object.entries(MLS_FLAGS).map(([key, f]) => ({ key, label: f.label })),
-    furnished: MLS_FURNISHED,
-    featureGroups: Object.entries(MLS_FEATURE_GROUPS).map(([key, g]) => ({
-      key,
-      label: g.label,
-      options: g.options,
-    })),
-    counties: ['Palm Beach', 'Broward', 'Miami-Dade', 'Martin', 'St. Lucie'],
+    propertyTypes: byLabel(MLS_PROPERTY_TYPES),
+    subTypes: byLabel(MLS_SUBTYPES),
+    flags: byLabel(Object.entries(MLS_FLAGS).map(([key, f]) => ({ key, label: f.label }))),
+    furnished: az(MLS_FURNISHED),
+    featureGroups: byLabel(
+      Object.entries(MLS_FEATURE_GROUPS).map(([key, g]) => ({
+        key,
+        label: g.label,
+        options: byLabel(g.options),
+      })),
+    ),
+    counties: az(['Palm Beach', 'Broward', 'Miami-Dade', 'Martin', 'St. Lucie']),
   }
 }
