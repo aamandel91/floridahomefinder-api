@@ -49,6 +49,27 @@ const FILTER_KEYS = new Set([
   'raw.PropertyType',
 ])
 
+/**
+ * MLS raw fields the copy indexes as written (comma-joined strings) so More
+ * Filters can run on ES. Values follow Repliers: plain = exact, `contains:` =
+ * case-insensitive substring, `not:` = exclude, `notContains:` only with
+ * `operator=and:raw.<field>`. Filter-only: never part of a listing response.
+ */
+export const ES_FILTER_RAW_FIELDS = [
+  'InteriorFeatures', 'ExteriorFeatures', 'CommunityFeatures', 'AssociationAmenities',
+  'Appliances', 'LotFeatures', 'PatioAndPorchFeatures', 'PoolFeatures', 'View',
+  'WaterfrontFeatures', 'SeniorCommunityYN', 'PetsAllowedYN', 'PetsAllowed',
+  'SpecialListingConditions', 'Furnished', 'EntryLevel', 'StoriesTotal',
+  'NewConstructionYN', 'AssociationYN', 'CustomProperty_Restrictions',
+  'CustomProperty_StormProtection', 'CustomProperty_MembershipRequiredYN',
+] as const
+const FILTER_RAW = new Set<string>(ES_FILTER_RAW_FIELDS)
+const RAW_VALUE_PREFIX = /^([a-z]+):/i
+const RAW_VALUE_PREFIXES = new Set(['contains', 'notContains', 'not'])
+
+/** Docs written before these fields were indexed can't answer them. */
+export const FILTER_DOC_VERSION = 5
+
 const NUMBER_KEYS = [
   'minSqft', 'maxSqft', 'minYearBuilt', 'maxYearBuilt', 'minLotSizeSqft',
   'maxLotSizeSqft', 'minGarageSpaces', 'minParkingSpaces',
@@ -116,6 +137,8 @@ const CLASS_VALUES: Record<string, string> = {
 
 export interface EsSearchPlan {
   filters: Record<string, unknown>
+  /** Lowest docVersion every searched doc needs. */
+  minDocVersion?: number
   sort: object[]
   from: number
   size: number
@@ -132,6 +155,12 @@ function list(value: unknown): string[] {
   return (Array.isArray(value) ? value : String(value).split(','))
     .map((v) => String(v).trim())
     .filter(Boolean)
+}
+
+/** Raw filter values: a string is one value (`contains:,Washer` has a comma). */
+export function rawValues(value: unknown): string[] {
+  if (value == null || value === '') return []
+  return (Array.isArray(value) ? value : [value]).map((v) => String(v).trim()).filter(Boolean)
 }
 
 function fieldStored(field: string): boolean {
@@ -160,9 +189,35 @@ export function esClassValues(value: unknown): string[] | null {
  * answer it (unknown param, unstored field, other sort, non-active status).
  */
 export function esSearchPlan(params: Record<string, unknown>): EsSearchPlan | null {
+  const rawKeys: string[] = []
   for (const [key, value] of Object.entries(params)) {
     if (!hasValue(value)) continue
+    if (key.startsWith('raw.') && FILTER_RAW.has(key.slice(4))) {
+      rawKeys.push(key)
+      continue
+    }
+    if (key === 'operator' || key === 'maxMaintenanceFee') continue
     if (!FILTER_KEYS.has(key) && !CONTROL_KEYS.has(key)) return null
+  }
+
+  // operator=and:raw.<field> ANDs that field's values (No Leasing).
+  const andFields = new Set<string>()
+  for (const op of list(params['operator'])) {
+    const field = op.match(/^and:(raw\.[A-Za-z_]+)$/)?.[1]
+    if (!field || !FILTER_RAW.has(field.slice(4))) return null
+    andFields.add(field)
+  }
+  for (const key of rawKeys) {
+    for (const v of rawValues(params[key])) {
+      const prefix = v.match(RAW_VALUE_PREFIX)?.[1]
+      if (prefix && !RAW_VALUE_PREFIXES.has(prefix)) return null
+      if (prefix === 'notContains' && !andFields.has(key)) return null
+    }
+  }
+  if ([...andFields].some((f) => !rawKeys.includes(f))) return null
+  if (hasValue(params['maxMaintenanceFee'])) {
+    const cap = Number(params['maxMaintenanceFee'])
+    if (!Number.isFinite(cap) || cap < 0) return null
   }
 
   // The copy holds every active listing; off-market rows are partial.
@@ -218,10 +273,15 @@ export function esSearchPlan(params: Record<string, unknown>): EsSearchPlan | nu
   for (const key of FILTER_KEYS) {
     if (hasValue(params[key])) filters[key] = params[key]
   }
+  for (const key of [...rawKeys, 'operator', 'maxMaintenanceFee']) {
+    if (hasValue(params[key])) filters[key] = params[key]
+  }
   filters['status'] = 'A'
+  const usesNewFields = rawKeys.length > 0 || hasValue(params['maxMaintenanceFee'])
 
   return {
     filters,
+    ...(usesNewFields ? { minDocVersion: FILTER_DOC_VERSION } : {}),
     sort: [...sortClauses, { mlsNumber: { order: 'asc' } }],
     from: (page - 1) * (size || 1),
     size,

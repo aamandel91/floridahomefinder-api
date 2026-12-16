@@ -10,7 +10,14 @@ import {
 } from '../../config/excludedPropertyTypes.js'
 import { RplLastStatus, RplStandardStatus, RplType } from '../../types/repliers.js'
 import { parseRepliersMap, type Ring } from '../../lib/polygonSearch.js'
-import { esClassValues, ES_STORED_RAW_FIELDS, type EsSearchPlan } from './listingSearchPlan.js'
+import {
+  esClassValues,
+  ES_FILTER_RAW_FIELDS,
+  ES_STORED_RAW_FIELDS,
+  FILTER_DOC_VERSION,
+  rawValues,
+  type EsSearchPlan,
+} from './listingSearchPlan.js'
 import { isInternetDisplayOptedOut } from '../scrubber/sellerFlags.js'
 
 const EXCLUDED_STYLE_MUST_NOT = {
@@ -714,6 +721,12 @@ export class ElasticsearchListingsService {
           duplicates: stored,
           raw: stored,
           imageInsights: stored,
+          // More Filters (docVersion 5): raw MLS strings, HOA fee per month.
+          rawq: {
+            properties: Object.fromEntries(ES_FILTER_RAW_FIELDS.map((f) => [f, { type: 'keyword' }])),
+          },
+          hoaFeeNum: { type: 'float' },
+          hoaMonthly: { type: 'float' },
         },
       })
       this._searchMappingsReady = true
@@ -725,16 +738,17 @@ export class ElasticsearchListingsService {
     }
   }
 
-  private _searchReady: { ok: boolean; at: number } | null = null
+  private _searchReady = new Map<number, { ok: boolean; at: number }>()
 
   /**
    * True when nearly every active doc carries the card fields (docVersion 2).
    * Until a full copy has run, the results list stays on Repliers.
    */
-  async searchReady(): Promise<boolean> {
+  async searchReady(minDocVersion = CARD_DOC_VERSION): Promise<boolean> {
     const now = Date.now()
-    if (this._searchReady && now - this._searchReady.at < 10 * 60 * 1000) {
-      return this._searchReady.ok
+    const cached = this._searchReady.get(minDocVersion)
+    if (cached && now - cached.at < 10 * 60 * 1000) {
+      return cached.ok
     }
     let ok = false
     try {
@@ -747,7 +761,7 @@ export class ElasticsearchListingsService {
               bool: {
                 filter: [
                   { term: { status: 'A' } },
-                  { range: { docVersion: { gte: SEARCH_DOC_VERSION } } },
+                  { range: { docVersion: { gte: minDocVersion } } },
                 ],
               },
             },
@@ -759,7 +773,7 @@ export class ElasticsearchListingsService {
       const msg = err instanceof Error ? err.message : String(err)
       console.warn('[elasticsearch] searchReady failed:', msg)
     }
-    this._searchReady = { ok, at: now }
+    this._searchReady.set(minDocVersion, { ok, at: now })
     return ok
   }
 
@@ -770,7 +784,7 @@ export class ElasticsearchListingsService {
     plan: EsSearchPlan,
     clubNeighborhoods: string[] = []
   ): Promise<{ page: number; numPages: number; pageSize: number; count: number; listings: object[] } | null> {
-    if (!(await this.searchReady())) return null
+    if (!(await this.searchReady(plan.minDocVersion))) return null
     try {
       const result = await this.client.search({
         index: LISTINGS_INDEX,
@@ -953,6 +967,56 @@ export class ElasticsearchListingsService {
     if (subTypes.length) includeExclude('propertySubType', subTypes, true)
     const rawTypes = asStringList(filters['raw.PropertyType'])
     if (rawTypes.length) includeExclude('rawPropertyType', rawTypes, true)
+
+    // ── More Filters raw MLS fields (docVersion 5), Repliers semantics ────
+    const andFields = new Set(asStringList(filters['operator']).map((op) => op.replace(/^and:/, '')))
+    const wildcardEscape = (v: string) => v.replace(/[\\*?]/g, (c) => `\\${c}`)
+    for (const name of ES_FILTER_RAW_FIELDS) {
+      const values = rawValues(filters[`raw.${name}`])
+      if (!values.length) continue
+      const field = `rawq.${name}`
+      const exact = (v: string) => ({ term: { [field]: { value: v, case_insensitive: true } } })
+      const contains = (v: string) => ({
+        wildcard: { [field]: { value: `*${wildcardEscape(v)}*`, case_insensitive: true } },
+      })
+      const include: object[] = []
+      const exclude: object[] = []
+      for (const v of values) {
+        if (v.startsWith('contains:')) include.push(contains(v.slice(9)))
+        else if (v.startsWith('notContains:')) exclude.push(contains(v.slice(12)))
+        else if (v === 'not:null') include.push({ exists: { field } })
+        else if (v.startsWith('not:')) exclude.push(exact(v.slice(4)))
+        else include.push(exact(v))
+      }
+      if (andFields.has(`raw.${name}`)) filterClauses.push(...include)
+      else if (include.length) filterClauses.push({ bool: { should: include, minimum_should_match: 1 } })
+      mustNot.push(...exclude)
+    }
+
+    // Max HOA is a monthly cap that keeps no-fee homes (repliers/hoaFeeFilter.ts);
+    // 0 = no fee and not flagged AssociationYN=true.
+    const hoaCap = asNumber(filters['maxMaintenanceFee'])
+    if (hoaCap != null) {
+      const noFee = {
+        bool: {
+          should: [
+            { bool: { must_not: { exists: { field: 'hoaFeeNum' } } } },
+            { term: { hoaFeeNum: 0 } },
+          ],
+          minimum_should_match: 1,
+        },
+      }
+      if (hoaCap === 0) {
+        filterClauses.push(noFee)
+        if (!rawValues(filters['raw.AssociationYN']).length) {
+          mustNot.push({ term: { 'rawq.AssociationYN': { value: 'true', case_insensitive: true } } })
+        }
+      } else {
+        filterClauses.push({
+          bool: { should: [noFee, { range: { hoaMonthly: { lte: hoaCap } } }], minimum_should_match: 1 },
+        })
+      }
+    }
 
     const minPrice = asNumber(filters['minPrice'])
     if (minPrice != null) {
@@ -1199,7 +1263,12 @@ function esDocToMapPin(src: Record<string, unknown> | null | undefined): Record<
 
 
 /** Bump when toDoc gains fields the results list depends on. */
-export const SEARCH_DOC_VERSION = 4
+export const SEARCH_DOC_VERSION = FILTER_DOC_VERSION
+/** Docs from this version on carry the card fields plain searches read. */
+const CARD_DOC_VERSION = 4
+
+/** MLS AssociationFeeFrequency → months, as repliers/hoaFeeFilter.ts. */
+const HOA_FEE_PERIOD_MONTHS: Record<string, number> = { Quarterly: 3, SemiAnnually: 6, Annually: 12 }
 
 /** Card / scrubber fields stored so a results page needs no Repliers call. */
 function searchCardFields(listing: RplListingsSingle): Record<string, unknown> {
@@ -1235,6 +1304,12 @@ function searchCardFields(listing: RplListingsSingle): Record<string, unknown> {
     ?.summary?.quality?.qualitative
   const lowerOrNull = (value: unknown) =>
     value == null || value === '' ? null : String(value).toLowerCase()
+  const rawq: Record<string, string> = {}
+  for (const key of ES_FILTER_RAW_FIELDS) {
+    if (rawSrc[key] != null && rawSrc[key] !== '') rawq[key] = String(rawSrc[key])
+  }
+  const hoaFeeNum = numberOrNull(rawSrc['AssociationFee'])
+  const hoaMonths = HOA_FEE_PERIOD_MONTHS[String(rawSrc['AssociationFeeFrequency'] ?? '')] ?? 1
   return {
     docVersion: SEARCH_DOC_VERSION,
     imageInsights: qualitative ? { summary: { quality: { qualitative } } } : null,
@@ -1264,6 +1339,9 @@ function searchCardFields(listing: RplListingsSingle): Record<string, unknown> {
     permissions: pick('permissions'),
     duplicates: pick('duplicates'),
     raw,
+    rawq,
+    hoaFeeNum,
+    hoaMonthly: hoaFeeNum == null ? null : hoaFeeNum / hoaMonths,
   }
 }
 
@@ -1272,7 +1350,7 @@ const ES_INTERNAL_FIELDS = new Set([
   'location', 'slug', 'syncedAt', 'docVersion', 'internetDisplay', 'listingEntryDate',
   'displayPublic', 'sqftNum', 'fullBaths', 'yearBuiltNum', 'lotSqft', 'garageSpaces', 'parkingSpaces',
   'poolPrivate', 'waterfrontYN', 'propertySubType', 'rawPropertyType', 'openHouseDates',
-  'lastPriceChangeType', 'lastPriceChangeDate',
+  'lastPriceChangeType', 'lastPriceChangeDate', 'rawq', 'hoaFeeNum', 'hoaMonthly',
 ])
 
 /** ES doc → Repliers listing shape (map instead of geo_point, no nulls). */
