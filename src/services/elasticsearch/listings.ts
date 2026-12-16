@@ -816,6 +816,21 @@ export class ElasticsearchListingsService {
     }
   }
 
+  /** Active docs per docVersion, to see how far a full copy got. */
+  async activeDocVersions(): Promise<{ active: number; byVersion: Record<string, number> } | null> {
+    if (!await this.isAvailable()) return null
+    const result = await this.client.search({
+      index: LISTINGS_INDEX,
+      size: 0,
+      track_total_hits: true,
+      query: { term: { status: 'A' } },
+      aggs: { v: { terms: { field: 'docVersion', missing: 0, size: 20 } } },
+    })
+    const total = typeof result.hits.total === 'number' ? result.hits.total : (result.hits.total?.value ?? 0)
+    const buckets = (result.aggregations?.['v'] as { buckets?: Array<{ key: number; doc_count: number }> })?.buckets ?? []
+    return { active: total, byVersion: Object.fromEntries(buckets.map((b) => [String(b.key), b.doc_count])) }
+  }
+
   /**
    * Search-bar address lookup: every typed word must match the street
    * number, direction, street name, unit, city, ZIP or MLS number.
