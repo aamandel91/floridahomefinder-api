@@ -55,6 +55,13 @@ assert.equal(merged.price, 1199000)
 assert.equal(merged.address, l.address)
 assert.match(mergeListing({ mlsNumber: 'Z9' }, undefined).url!, /\/listing\/Z9$/)
 
+// Home type: style wins, bare "Residential" is never shown.
+assert.equal(listingSummaryFromRepliers({ ...raw, details: { style: 'Single Family Residence', propertyType: 'Residential' } })!.propertyType, 'Single Family Home')
+assert.equal(listingSummaryFromRepliers({ ...raw, details: { style: ['Condominium'], propertyType: 'Residential' } })!.propertyType, 'Condo')
+assert.equal(listingSummaryFromRepliers({ ...raw, details: { propertyType: 'Residential' } })!.propertyType, undefined)
+assert.equal(listingSummaryFromRepliers({ ...raw, details: { propertyType: 'Residential Income' } })!.propertyType, 'Residential Income')
+assert.equal(mergeListing({ mlsNumber: 'A12138455', propertyType: 'Residential' }, l).propertyType, 'Single Family')
+
 assert.equal(fallbackEventMessage('login', { provider: 'google' }), 'Came back to the site (signed in with google)')
 assert.equal(fallbackEventMessage('email_open', { campaign: 'saved-search' }), 'Opened an email: saved-search')
 assert.equal(fallbackEventMessage('custom_thing', {}), undefined)
