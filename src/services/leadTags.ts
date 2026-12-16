@@ -134,7 +134,7 @@ export function buildFixerUpperNote(input: {
   return {
     subject: `Investor: Fixer-Upper Interest — ${input.homes.length} homes needing work`,
     body: [
-      `Viewed ${input.homes.length} different homes rated Fair or Poor by AI photo scoring in the last ${windowDays} days:`,
+      `Viewed ${input.homes.length} different homes rated Fair or Poor (overall, kitchen or bathroom) by AI photo scoring in the last ${windowDays} days:`,
       ...lines,
     ].join('\n'),
   }
@@ -362,6 +362,7 @@ export async function evaluateViewRules(input: {
   }
 
   // "Investor: Fixer-Upper Interest" — 3+ different Fair/Poor homes in 30 days.
+  // condition = lowest of overall / kitchen / bathroom (web worstConditionLabel).
   try {
     if (isFixerCondition(input.condition) && !input.forRent) {
       const homes = await listingsViewedWithConditionSince({
