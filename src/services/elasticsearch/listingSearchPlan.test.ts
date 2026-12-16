@@ -49,6 +49,10 @@ test('two map rings without OR go to Repliers; with OR they stay on ES', () => {
   assert.ok(esSearchPlan({ ...pageParams, map: twoRings, mapOperator: 'OR' }))
 })
 
+test('exact-bed searches (maxBedsPlus=0) stay on ES', () => {
+  assert.ok(esSearchPlan({ ...pageParams, minBeds: 3, maxBeds: 3, maxBedsPlus: 0 }))
+})
+
 test('count-only and capped page size', () => {
   assert.equal(esSearchPlan({ ...pageParams, listings: false })!.size, 0)
   assert.equal(esSearchPlan({ ...pageParams, resultsPerPage: 500 })!.size, 100)
@@ -87,5 +91,7 @@ test('ES doc reads back as a Repliers listing with card fields', () => {
 })
 
 test('search-bar words', () => {
-  assert.deepEqual(typeaheadTokens('5115 NW 125th Ave, #4'), ['5115', 'nw', '125th', 'ave', '4'])
+  // Street types and "FL" are skipped: no indexed field holds them as typed.
+  assert.deepEqual(typeaheadTokens('5115 NW 125th Ave, #4'), ['5115', 'nw', '125th', '4'])
+  assert.deepEqual(typeaheadTokens('123 Main St. Boca Raton FL 33432'), ['123', 'main', 'boca', 'raton', '33432'])
 })

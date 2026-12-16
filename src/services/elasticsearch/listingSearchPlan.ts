@@ -23,6 +23,7 @@ const FILTER_KEYS = new Set([
   'maxPrice',
   'minBeds',
   'maxBeds',
+  'maxBedsPlus',
   'minBaths',
   'propertyType',
   'style',

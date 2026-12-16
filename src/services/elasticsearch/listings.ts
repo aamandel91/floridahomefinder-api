@@ -781,7 +781,8 @@ export class ElasticsearchListingsService {
   async typeahead(q: string, limit = 10): Promise<object[] | null> {
     const tokens = typeaheadTokens(q)
     if (!tokens.length) return []
-    if (!(await this.ensureSearchMappings())) return null
+    // Older docs lack permissions / seller flags; wait for the full copy.
+    if (!(await this.searchReady())) return null
     const visible = this.buildHistogramQuery({}, []) as { bool: Record<string, unknown> }
     try {
       const result = await this.client.search({
@@ -910,6 +911,20 @@ export class ElasticsearchListingsService {
         range: { 'details.numBedrooms': { lte: maxBeds } },
       })
     }
+    // Exact-bed searches send maxBedsPlus=0: no den / plus rooms.
+    const maxBedsPlus = asNumber(filters['maxBedsPlus'])
+    if (maxBedsPlus != null) {
+      filterClauses.push({
+        bool: {
+          should: [
+            { range: { 'details.numBedroomsPlus': { lte: maxBedsPlus } } },
+            { bool: { must_not: { exists: { field: 'details.numBedroomsPlus' } } } },
+          ],
+          minimum_should_match: 1,
+        },
+      })
+    }
+
     const minBaths = asNumber(filters['minBaths'])
     if (minBaths != null && minBaths > 0) {
       // numBathrooms is full + half. Full baths are the difference.
@@ -1185,13 +1200,24 @@ const DIRECTION_WORDS: Record<string, string> = {
   n: 'N', s: 'S', e: 'E', w: 'W', ne: 'NE', nw: 'NW', se: 'SE', sw: 'SW',
 }
 
+/**
+ * Words a visitor types that no indexed address part holds as typed
+ * ("St", "Avenue", "FL"). Requiring them would return nothing.
+ */
+const TYPEAHEAD_SKIP_WORDS = new Set([
+  'st', 'street', 'ave', 'av', 'avenue', 'rd', 'road', 'dr', 'drive', 'ln', 'lane',
+  'blvd', 'boulevard', 'ct', 'court', 'ter', 'terr', 'terrace', 'way', 'pl', 'place',
+  'cir', 'circle', 'pkwy', 'parkway', 'hwy', 'highway', 'trl', 'trail', 'cv', 'cove',
+  'apt', 'unit', 'ste', 'suite', 'fl', 'florida',
+])
+
 export function typeaheadTokens(q: string): string[] {
   return q
     .toLowerCase()
     .replace(/[#,]/g, ' ')
     .split(/\s+/)
     .map((t) => t.replace(/\.$/, ''))
-    .filter(Boolean)
+    .filter((t) => t && !TYPEAHEAD_SKIP_WORDS.has(t))
     .slice(0, 8)
 }
 
