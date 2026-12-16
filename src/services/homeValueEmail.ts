@@ -42,6 +42,8 @@ export interface HomeValueEmailPayload {
   subscriptionId?: string
   /** Footer and From name; sendHomeValueEmail looks it up when missing. */
   agent?: EmailAgent
+  /** Site buyers looking for a home like this one (3+ only; else omitted). */
+  buyers?: number | null
 }
 
 function money(n: number | undefined | null): string {
@@ -152,9 +154,16 @@ export function buildHomeValueEmailHtml(payload: HomeValueEmailPayload): {
         <div style="font-family:${SANS};font-size:14px;color:#333333;margin:10px 0 0;">${esc(payload.propertyAddress)}</div>
       </td></tr>
     </table>`
+  const buyersLine =
+    payload.buyers && payload.buyers >= 3
+      ? `${payload.buyers} buyers on ${brand.siteName} are looking for a home like yours right now.`
+      : ''
   const body = [
     paragraph(`${greeting} ${esc(leadLine)}`),
     valueBox,
+    buyersLine
+      ? `<div style="font-family:${SANS};font-size:16px;color:${BLACK};text-align:center;margin:0 0 22px;"><span style="font-family:${SERIF};font-style:italic;font-size:30px;color:${GOLD_TEXT};">${payload.buyers}</span> ${esc(buyersLine.replace(/^\d+ /, ''))}</div>`
+      : '',
     button(payload.isUpdate ? 'See my updated report' : 'See my full report', viewUrl),
     `<div style="height:26px;line-height:26px;font-size:0;">&nbsp;</div>`,
     sectionTitle(`Recently sold near ${nearLabel}`),
@@ -181,6 +190,7 @@ export function buildHomeValueEmailHtml(payload: HomeValueEmailPayload): {
     '',
     `Estimated value: ${money(payload.value)} (likely ${money(payload.low)} to ${money(payload.high)})`,
     ...(changeLine ? [changeLine] : []),
+    ...(buyersLine ? [buyersLine] : []),
     '',
     "Please reach out with any questions you may have about your home and market trends we're seeing in your neighborhood.",
     '',

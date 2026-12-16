@@ -6,7 +6,7 @@
  * - FHF saved searches: the buyer-count matcher (`savedSearchFitsHome`), plus
  *   the search's own minimum beds.
  * - FHF browsing: zips where the lead viewed 2+ for-sale homes in 60 days
- *   (same rule as the buyer count), narrowed to ±15% of the median price of
+ *   (same rule as the buyer count), narrowed to ± PRICE_TOLERANCE (of the home's price) of the median price of
  *   the homes they viewed, and at least the fewest beds they viewed.
  * - Ruuster saved searches (when RUUSTER_API_KEY is set): Ruuster's own
  *   prospects call, matched to SureSend by email. Optional and off by
@@ -28,7 +28,7 @@ import { TeamMemberModel } from '../models/TeamMember.js'
 import { LeadTagStateModel } from '../models/LeadTagState.js'
 import { TAG_FIXER_UPPER_INVESTOR } from './leadTags.js'
 import { ReverseProspectHitModel } from '../models/ReverseProspectHit.js'
-import { savedSearchFitsHome, VIEW_LOOKBACK_DAYS, MIN_ZIP_VIEWS } from './areaBuyers.js'
+import { savedSearchFitsHome, PRICE_TOLERANCE, VIEW_LOOKBACK_DAYS, MIN_ZIP_VIEWS } from './areaBuyers.js'
 import { countyIsSelected } from '../lib/countyName.js'
 import { dayKeyET } from './repeatView.js'
 import { listingUrl } from './leadActivity.js'
@@ -41,7 +41,7 @@ import {
 import { ruusterEnabled, ruusterProspectsForMls } from './ruusterProspects.js'
 
 export const COUNTIES = ['Broward', 'Palm Beach']
-export const BROWSING_PRICE_BAND = 0.15
+export const BROWSING_PRICE_BAND = PRICE_TOLERANCE
 export const MAX_HOMES_PER_LEAD = 3
 export const MAX_TASKS_PER_AGENT = 15
 export const SKIP_STAGE_RE = /closed|trash|do not contact|\bdnc\b|archiv/i
@@ -211,7 +211,7 @@ export function buildViewerProfile(
 /** Pure: why this browsing profile fits the home, or null. Exported for tests. */
 export function browsingReason(p: ViewerProfile, c: Candidate): string | null {
   if (!c.zip || !p.zips.has(c.zip) || !p.medianPrice) return null
-  if (Math.abs(c.listPrice - p.medianPrice) > p.medianPrice * BROWSING_PRICE_BAND) return null
+  if (Math.abs(c.listPrice - p.medianPrice) > c.listPrice * BROWSING_PRICE_BAND) return null
   if (p.minBeds && c.beds && c.beds < p.minBeds) return null
   return `Viewed ${p.zipCounts.get(c.zip)} homes in ${c.zip}, typically around ${money(p.medianPrice)}`
 }
