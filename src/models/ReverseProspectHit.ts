@@ -46,6 +46,7 @@ const ReverseProspectHitSchema = new Schema<IReverseProspectHit>(
 
 ReverseProspectHitSchema.index({ email: 1, mlsNumber: 1, listPrice: 1 }, { unique: true })
 ReverseProspectHitSchema.index({ runDay: -1 })
+ReverseProspectHitSchema.index({ assignedUserId: 1, createdAt: -1 })
 
 export const ReverseProspectHitModel: Model<IReverseProspectHit> =
   (mongoose.models['ReverseProspectHit'] as Model<IReverseProspectHit>) ||

@@ -24,6 +24,7 @@ import type { RplListingsSingle } from './repliers/listings.js'
 import { SavedSearchModel, type ISavedSearch } from '../models/SavedSearch.js'
 import { LeadViewEventModel } from '../models/LeadViewEvent.js'
 import { SiteUserModel } from '../models/SiteUser.js'
+import { TeamMemberModel } from '../models/TeamMember.js'
 import { ReverseProspectHitModel } from '../models/ReverseProspectHit.js'
 import { savedSearchFitsHome, VIEW_LOOKBACK_DAYS, MIN_ZIP_VIEWS } from './areaBuyers.js'
 import { countyIsSelected } from '../lib/countyName.js'
@@ -41,7 +42,7 @@ export const COUNTIES = ['Broward', 'Palm Beach']
 export const BROWSING_PRICE_BAND = 0.15
 export const MAX_HOMES_PER_LEAD = 3
 export const MAX_TASKS_PER_AGENT = 15
-const SKIP_STAGE_RE = /closed|trash|do not contact|\bdnc\b|archiv/i
+export const SKIP_STAGE_RE = /closed|trash|do not contact|\bdnc\b|archiv/i
 const DAY_MS = 24 * 60 * 60 * 1000
 
 export type Candidate = {
@@ -54,6 +55,10 @@ export type Candidate = {
   lat?: number
   long?: number
   beds?: number
+  /** MLS agent ids on the listing (listing's agents[].agentId). */
+  agentIds?: string[]
+  /** Team member who has the listing, when it is one of ours. */
+  listedBy?: string
 }
 
 export type Source = 'fhf_saved_search' | 'fhf_browsing' | 'ruuster_saved_search'
@@ -71,33 +76,20 @@ function num(v: unknown): number | undefined {
   return typeof n === 'number' && isFinite(n) && n > 0 ? n : undefined
 }
 
-function money(n: number): string {
+export function money(n: number): string {
   return `$${Math.round(n).toLocaleString('en-US')}`
 }
 
-/** Pure: a new listing or price drop since `sinceMs`, in our counties. Exported for tests. */
-export function toCandidate(
+/** Pure: an active for-sale home in our counties, as the matcher sees it, or null. */
+export function listingToHome(
   l: Partial<RplListingsSingle> & Record<string, unknown>,
-  sinceMs: number,
-  nowMs: number,
-): Candidate | null {
+): Omit<Candidate, 'trigger'> | null {
   const addr = (l.address || {}) as Record<string, unknown>
   if (!l.mlsNumber || l.status !== RplStatus.A) return null
   if (l.type && String(l.type).toLowerCase() !== RplType.Sale) return null
   if (!countyIsSelected(String(addr['area'] || ''), COUNTIES)) return null
   const listPrice = num(l.listPrice)
   if (!listPrice) return null
-
-  // listDate is a calendar day stamped as midnight UTC: compare its date part
-  // with the Eastern day of `since`, so "listed yesterday" counts.
-  const listedDay = /^\d{4}-\d{2}-\d{2}/.test(String(l.listDate || '')) ? String(l.listDate).slice(0, 10) : ''
-  const isNew = !!listedDay && listedDay >= dayKeyET(new Date(sinceMs))
-  const cutMs = Date.parse(String(l.timestamps?.['lastPriceChanged'] || ''))
-  const original = num(l['originalPrice'])
-  const isDrop =
-    !isNaN(cutMs) && cutMs >= sinceMs && cutMs <= nowMs && !!original && listPrice < original
-  if (!isNew && !isDrop) return null
-
   const street = [addr['streetNumber'], addr['streetName'], addr['streetSuffix']]
     .filter(Boolean)
     .join(' ')
@@ -109,14 +101,52 @@ export function toCandidate(
   return {
     mlsNumber: l.mlsNumber,
     listPrice,
-    trigger: isNew ? 'new' : 'price_drop',
     address: `${street}${unit}${addr['city'] ? `, ${addr['city']}` : ''}`,
     zip: addr['zip'] ? String(addr['zip']).slice(0, 5) : undefined,
     city: addr['city'] ? String(addr['city']) : undefined,
     lat: isFinite(lat) && lat !== 0 ? lat : undefined,
     long: isFinite(long) && long !== 0 ? long : undefined,
     beds: num(details['numBedrooms']),
+    agentIds: (Array.isArray(l.agents) ? l.agents : [])
+      .map((a) => (a?.agentId ? String(a.agentId) : ''))
+      .filter(Boolean),
   }
+}
+
+/** Active team members by MLS agent id (TeamMember.repliersAgentIds). */
+export async function teamAgentsById(): Promise<Map<string, { name: string; email?: string; suresendUserId?: string }>> {
+  const members = await TeamMemberModel.find(
+    { active: true, 'repliersAgentIds.0': { $exists: true } },
+    { fullName: 1, email: 1, suresendUserId: 1, repliersAgentIds: 1 },
+  ).lean()
+  const out = new Map<string, { name: string; email?: string; suresendUserId?: string }>()
+  for (const m of members) {
+    for (const id of m.repliersAgentIds || []) {
+      out.set(String(id), { name: m.fullName, email: m.email || undefined, suresendUserId: m.suresendUserId || undefined })
+    }
+  }
+  return out
+}
+
+/** Pure: a new listing or price drop since `sinceMs`, in our counties. Exported for tests. */
+export function toCandidate(
+  l: Partial<RplListingsSingle> & Record<string, unknown>,
+  sinceMs: number,
+  nowMs: number,
+): Candidate | null {
+  const home = listingToHome(l)
+  if (!home) return null
+
+  // listDate is a calendar day stamped as midnight UTC: compare its date part
+  // with the Eastern day of `since`, so "listed yesterday" counts.
+  const listedDay = /^\d{4}-\d{2}-\d{2}/.test(String(l.listDate || '')) ? String(l.listDate).slice(0, 10) : ''
+  const isNew = !!listedDay && listedDay >= dayKeyET(new Date(sinceMs))
+  const cutMs = Date.parse(String(l.timestamps?.['lastPriceChanged'] || ''))
+  const original = num(l['originalPrice'])
+  const isDrop =
+    !isNaN(cutMs) && cutMs >= sinceMs && cutMs <= nowMs && !!original && home.listPrice < original
+  if (!isNew && !isDrop) return null
+  return { ...home, trigger: isNew ? 'new' : 'price_drop' }
 }
 
 export type ViewerProfile = { zips: Set<string>; medianPrice?: number; minBeds?: number; zipCounts: Map<string, number> }
@@ -205,6 +235,7 @@ export function buildTaskText(lead: LeadMatch): { title: string; note: string } 
       `- ${c.address} (${what}, ${money(c.listPrice)})`,
       `  Why: ${reasons.join('; ')}`,
       inAlertEmail ? '  They already got this home in their FHF alert email, so call about it rather than resend it.' : '',
+      c.listedBy ? `  Our team's listing (${c.listedBy}). Send it to them.` : '',
       url ? `  ${url}` : '',
     ]
       .filter(Boolean)
@@ -215,7 +246,7 @@ export function buildTaskText(lead: LeadMatch): { title: string; note: string } 
 
 async function fetchCandidates(since: Date, now: Date): Promise<Candidate[]> {
   const out = new Map<string, Candidate>()
-  const fields = 'mlsNumber,status,type,class,listPrice,originalPrice,listDate,timestamps,address,map,details.numBedrooms'
+  const fields = 'mlsNumber,status,type,class,listPrice,originalPrice,listDate,timestamps,address,map,details.numBedrooms,agents'
   for (const boardId of config.settings.defaults.boardId) {
     for (let page = 1, pages = 1; page <= pages; page++) {
       const result = await repliersListings.search({
@@ -258,6 +289,79 @@ async function fetchListingFacts(mlsNumbers: string[]): Promise<Map<string, { pr
   return facts
 }
 
+
+export type FhfSignals = {
+  searches: Array<Record<string, any>>
+  userById: Map<string, { email: string; name?: string; lastActivityAt?: Date }>
+  profiles: Map<string, ViewerProfile>
+}
+
+/** FHF saved searches and 60-day browsing profiles, loaded once per run. */
+export async function loadFhfSignals(now: Date): Promise<FhfSignals> {
+  const searches = await SavedSearchModel.find(
+    { deliveryStatus: 'active' },
+    { userId: 1, name: 1, filters: 1, polygons: 1, sentMlsNumbers: 1, lastDigestMlsNumbers: 1 },
+  ).lean()
+  const viewSince = new Date(now.getTime() - VIEW_LOOKBACK_DAYS * DAY_MS)
+  const views = await LeadViewEventModel.find(
+    { forRent: false, viewedAt: { $gte: viewSince } },
+    { userId: 1, mlsNumber: 1, zip: 1 },
+  ).lean()
+  const userIds = [...new Set([...searches.map((s) => String(s.userId)), ...views.map((v) => String(v.userId))])]
+  const users = await SiteUserModel.find({ _id: { $in: userIds } }, { email: 1, name: 1, lastActivityAt: 1 }).lean()
+  const userById = new Map(users.map((u) => [String(u._id), u]))
+
+  const viewsByUser = new Map<string, Array<{ mlsNumber: string; zip?: string }>>()
+  for (const v of views) {
+    const key = String(v.userId)
+    if (!viewsByUser.has(key)) viewsByUser.set(key, [])
+    viewsByUser.get(key)!.push({ mlsNumber: v.mlsNumber, zip: v.zip })
+  }
+  const facts = await fetchListingFacts([...new Set(views.map((v) => v.mlsNumber))])
+  const profiles = new Map([...viewsByUser].map(([id, vs]) => [id, buildViewerProfile(vs, facts)]))
+  return { searches, userById, profiles }
+}
+
+type AddMatch = (
+  email: string,
+  info: { name?: string; lastActivityAt?: Date },
+  c: Candidate,
+  reason: string,
+  source: Source,
+  inAlertEmail?: boolean,
+) => void
+
+/** Adds a (lead, home, reason) to `leads`, merging repeats. */
+export function leadAdder(leads: Map<string, LeadMatch>): AddMatch {
+  return (email, info, c, reason, source, inAlertEmail = false) => {
+    const key = email.trim().toLowerCase()
+    if (!key) return
+    let lead = leads.get(key)
+    if (!lead) leads.set(key, (lead = { email: key, ...info, homes: [] }))
+    let home = lead.homes.find((h) => h.candidate.mlsNumber === c.mlsNumber)
+    if (!home) lead.homes.push((home = { candidate: c, reasons: [], sources: [], inAlertEmail: false }))
+    if (!home.reasons.includes(reason)) home.reasons.push(reason)
+    if (!home.sources.includes(source)) home.sources.push(source)
+    home.inAlertEmail ||= inAlertEmail
+  }
+}
+
+/** Every FHF lead whose saved search or browsing fits this home. */
+export function matchFhfSignals(c: Candidate, signals: FhfSignals, add: AddMatch): void {
+  for (const s of signals.searches) {
+    const reason = savedSearchReason(s as unknown as ISavedSearch, c)
+    const u = signals.userById.get(String(s.userId))
+    if (!reason || !u) continue
+    const emailed = [...(s.sentMlsNumbers || []), ...(s.lastDigestMlsNumbers || [])].includes(c.mlsNumber)
+    add(u.email, { name: u.name, lastActivityAt: u.lastActivityAt }, c, reason, 'fhf_saved_search', emailed)
+  }
+  for (const [id, profile] of signals.profiles) {
+    const reason = browsingReason(profile, c)
+    const u = signals.userById.get(id)
+    if (reason && u) add(u.email, { name: u.name, lastActivityAt: u.lastActivityAt }, c, reason, 'fhf_browsing')
+  }
+}
+
 export type RunSummary = {
   runDay: string
   live: boolean
@@ -285,64 +389,16 @@ export async function runReverseProspecting(now: Date = new Date()): Promise<Run
   const candidates = await fetchCandidates(since, now)
   summary.candidates = candidates.length
   if (!candidates.length) return summary
-
-  // ── FHF signals ────────────────────────────────────────────────────────
-  const searches = await SavedSearchModel.find(
-    { deliveryStatus: 'active' },
-    { userId: 1, name: 1, filters: 1, polygons: 1, sentMlsNumbers: 1, lastDigestMlsNumbers: 1 },
-  ).lean()
-  const viewSince = new Date(now.getTime() - VIEW_LOOKBACK_DAYS * DAY_MS)
-  const views = await LeadViewEventModel.find(
-    { forRent: false, viewedAt: { $gte: viewSince } },
-    { userId: 1, mlsNumber: 1, zip: 1 },
-  ).lean()
-  const userIds = [...new Set([...searches.map((s) => String(s.userId)), ...views.map((v) => String(v.userId))])]
-  const users = await SiteUserModel.find({ _id: { $in: userIds } }, { email: 1, name: 1, lastActivityAt: 1 }).lean()
-  const userById = new Map(users.map((u) => [String(u._id), u]))
-
-  const viewsByUser = new Map<string, Array<{ mlsNumber: string; zip?: string }>>()
-  for (const v of views) {
-    const key = String(v.userId)
-    if (!viewsByUser.has(key)) viewsByUser.set(key, [])
-    viewsByUser.get(key)!.push({ mlsNumber: v.mlsNumber, zip: v.zip })
-  }
-  const facts = await fetchListingFacts([...new Set(views.map((v) => v.mlsNumber))])
-  const profiles = new Map([...viewsByUser].map(([id, vs]) => [id, buildViewerProfile(vs, facts)]))
-
-  const leads = new Map<string, LeadMatch>()
-  const add = (
-    email: string,
-    info: { name?: string; lastActivityAt?: Date },
-    c: Candidate,
-    reason: string,
-    source: Source,
-    inAlertEmail = false,
-  ) => {
-    const key = email.trim().toLowerCase()
-    if (!key) return
-    let lead = leads.get(key)
-    if (!lead) leads.set(key, (lead = { email: key, ...info, homes: [] }))
-    let home = lead.homes.find((h) => h.candidate.mlsNumber === c.mlsNumber)
-    if (!home) lead.homes.push((home = { candidate: c, reasons: [], sources: [], inAlertEmail: false }))
-    if (!home.reasons.includes(reason)) home.reasons.push(reason)
-    if (!home.sources.includes(source)) home.sources.push(source)
-    home.inAlertEmail ||= inAlertEmail
-  }
-
+  const team = await teamAgentsById()
   for (const c of candidates) {
-    for (const s of searches) {
-      const reason = savedSearchReason(s as unknown as ISavedSearch, c)
-      const u = userById.get(String(s.userId))
-      if (!reason || !u) continue
-      const emailed = [...(s.sentMlsNumbers || []), ...(s.lastDigestMlsNumbers || [])].includes(c.mlsNumber)
-      add(u.email, { name: u.name, lastActivityAt: u.lastActivityAt }, c, reason, 'fhf_saved_search', emailed)
-    }
-    for (const [id, profile] of profiles) {
-      const reason = browsingReason(profile, c)
-      const u = userById.get(id)
-      if (reason && u) add(u.email, { name: u.name, lastActivityAt: u.lastActivityAt }, c, reason, 'fhf_browsing')
-    }
+    const id = c.agentIds?.find((a) => team.has(a))
+    if (id) c.listedBy = team.get(id)!.name
   }
+
+  const signals = await loadFhfSignals(now)
+  const leads = new Map<string, LeadMatch>()
+  const add = leadAdder(leads)
+  for (const c of candidates) matchFhfSignals(c, signals, add)
 
   // ── Ruuster saved searches (throttled; ~10 listings a minute) ─────────
   if (ruusterEnabled()) {

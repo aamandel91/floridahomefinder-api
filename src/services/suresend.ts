@@ -728,14 +728,14 @@ export async function findPersonIdByEmail(email: string): Promise<string | null>
   return existing[0]?.id || null
 }
 
-/** A person's id, stage and assigned agent by exact email. Null when no match. */
+/** A person's id, stage, assigned agent and pond by exact email. Null when no match. */
 export async function findPersonRoutingByEmail(
   email: string,
-): Promise<{ id: string; stage?: string; assignedUserId?: string } | null> {
+): Promise<{ id: string; stage?: string; assignedUserId?: string; pondId?: string } | null> {
   const normalized = email.trim().toLowerCase()
   if (!normalized) return null
   const hit = (await searchByEmail(normalized))[0]
-  return hit ? { id: hit.id, stage: hit.stage, assignedUserId: hit.assignedUserId } : null
+  return hit ? { id: hit.id, stage: hit.stage, assignedUserId: hit.assignedUserId, pondId: hit.pondId } : null
 }
 
 let relationshipsLogged = false

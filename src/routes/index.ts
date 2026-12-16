@@ -64,6 +64,7 @@ import seoPagesRouter from './seoPages.js'
 import siteCoBuyersRouter from './siteCoBuyers.js'
 import browseRouter from './browse.js'
 import agentSearchesRouter from './agentSearches.js'
+import agentToolsRouter from './agentTools.js'
 
 const router = Router()
 
@@ -81,6 +82,7 @@ router.use('/admin/market-comparisons', requireAdminApi, marketComparisonsAdminR
 router.use('/listings', listingsRouter)
 router.use('/browse', browseRouter)
 router.use('/agent-searches', agentSearchesRouter)
+router.use('/agent-tools', agentToolsRouter)
 router.use('/ai-assistant', aiAssistantRouter)
 router.use('/favorites', favoritesRouter)
 router.use('/searches', searchesRouter)
