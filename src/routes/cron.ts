@@ -251,6 +251,9 @@ router.post('/listings-sync', requireCronSecret, async (req: Request, res: Respo
   if (req.query['recent'] === '1' || req.query['recent'] === 'true') {
     return syncRecentListings(res)
   }
+  if (req.query['stale'] === '1' || req.query['stale'] === 'true') {
+    return syncStaleListings(res)
+  }
   const full =
     req.query['full'] === '1' ||
     req.query['full'] === 'true' ||
@@ -468,6 +471,64 @@ async function syncRecentListings(res: Response): Promise<void> {
     skipped,
     excluded,
     updatedSince: since.toISOString(),
+    durationMs: Date.now() - startedAt,
+    errors: errors.length ? errors : undefined,
+  })
+}
+
+/**
+ * `?stale=1`: re-copy only the active docs an older copy wrote (docVersion
+ * below the current one), 100 MLS numbers per Repliers call, instead of a
+ * full copy. Active or off-market, each comes back with its current status.
+ */
+async function syncStaleListings(res: Response): Promise<void> {
+  const startedAt = Date.now()
+  await elasticsearchListingsService.ensureIndex()
+  await elasticsearchListingsService.ensureSearchMappings()
+  const stale = await elasticsearchListingsService.staleActiveListings()
+  if (!stale) {
+    res.status(503).json({ ok: false, error: 'elasticsearch_unavailable' })
+    return
+  }
+  let indexed = 0
+  let skipped = 0
+  let notFound = 0
+  const errors: string[] = []
+  const byBoard = new Map<number, string[]>()
+  for (const { mlsNumber, boardId } of stale) {
+    byBoard.set(boardId, [...(byBoard.get(boardId) ?? []), mlsNumber])
+  }
+  for (const [boardId, mlsNumbers] of byBoard) {
+    for (let i = 0; i < mlsNumbers.length; i += 100) {
+      const batch = mlsNumbers.slice(i, i + 100)
+      try {
+        const result = await after429(() => repliersListings.search({
+          boardId: [boardId],
+          mlsNumber: batch,
+          status: [RplStatus.A, RplStatus.U],
+          resultsPerPage: 100,
+          listings: true,
+          fields: ES_SYNC_FIELDS,
+        } as unknown as Parameters<typeof repliersListings.search>[0]))
+        const listings = (result.listings || []) as Array<RplListingsSingle>
+        notFound += batch.length - listings.length
+        const out = await elasticsearchListingsService.bulkUpsert(listings.map((l) => ({ ...l, boardId })))
+        indexed += out.indexed
+        skipped += out.skipped
+        await new Promise((r) => setTimeout(r, 300))
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err)
+        errors.push(`board ${boardId} batch ${i / 100 + 1}: ${msg}`)
+      }
+    }
+  }
+  res.json({
+    ok: true,
+    mode: 'stale',
+    stale: stale.length,
+    indexed,
+    skipped,
+    notFound,
     durationMs: Date.now() - startedAt,
     errors: errors.length ? errors : undefined,
   })
