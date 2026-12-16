@@ -20,6 +20,7 @@ import { SiteUserModel } from '../models/SiteUser.js'
 import { ReverseProspectHitModel } from '../models/ReverseProspectHit.js'
 import { CoopListingAlertModel } from '../models/CoopListingAlert.js'
 import { listingUrl } from './leadActivity.js'
+import { extractBuildingFacts, lookupPublicRecordByPoint } from './publicRecord.js'
 import {
   createNoteForPerson,
   mentionHtml,
@@ -312,4 +313,87 @@ export async function alertLeadOwner(user: ToolUser, mlsNumber: string, buyerEma
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+}
+
+// ── Seller presentation: how many of our buyers fit this home ────────────
+
+export type SellerHome = {
+  address?: string
+  zip?: string
+  city?: string
+  lat?: number
+  long?: number
+  price: number
+  beds?: number
+}
+
+export type SellerDemand = {
+  total: number
+  savedSearch: number
+  browsing: number
+  activeLast30Days: number
+  priceLow: number
+  priceHigh: number
+}
+
+/** Pure: buyer counts for a seller presentation (no names). Exported for tests. */
+export function summarizeDemand(leads: LeadMatch[], price: number, now: Date): SellerDemand {
+  const recent = now.getTime() - 30 * DAY_MS
+  let savedSearch = 0
+  let browsing = 0
+  let active = 0
+  for (const lead of leads) {
+    const sources = new Set(lead.homes.flatMap((h) => h.sources))
+    if (sources.has('fhf_saved_search')) savedSearch++
+    if (sources.has('fhf_browsing')) browsing++
+    if ((lead.lastActivityAt?.getTime() ?? 0) >= recent) active++
+  }
+  return {
+    total: leads.length,
+    savedSearch,
+    browsing,
+    activeLast30Days: active,
+    priceLow: Math.round(price * 0.85),
+    priceHigh: Math.round(price * 1.15),
+  }
+}
+
+/** Buyers in our database who fit a seller's home, as counts only. */
+export async function sellerDemand(home: SellerHome): Promise<SellerDemand> {
+  const leads = new Map<string, LeadMatch>()
+  matchFhfSignals(
+    {
+      mlsNumber: 'seller-presentation',
+      listPrice: home.price,
+      trigger: 'new',
+      address: home.address || '',
+      zip: home.zip?.slice(0, 5),
+      city: home.city,
+      lat: home.lat,
+      long: home.long,
+      beds: home.beds,
+    },
+    await signals(),
+    leadAdder(leads),
+  )
+  return summarizeDemand([...leads.values()], home.price, new Date())
+}
+
+/** County-record facts for a home, to prefill the seller form (no owner data). */
+export async function propertyFacts(lat: number, long: number, publicRecordId?: string) {
+  const rows = await lookupPublicRecordByPoint(lat, long)
+  const row = rows.find((r) => publicRecordId && r.locationId === publicRecordId) || rows[0]
+  const pr = (row?.publicRecord || {}) as Record<string, unknown>
+  const n = (v: unknown) => {
+    const x = Number(v)
+    return Number.isFinite(x) && x > 0 ? x : null
+  }
+  const facts = extractBuildingFacts(row)
+  return {
+    found: !!row,
+    beds: n(pr['numberOfBedroom']),
+    baths: n(pr['numberOfBaths']),
+    sqft: facts.sqft,
+    yearBuilt: facts.yearBuilt,
+  }
 }
