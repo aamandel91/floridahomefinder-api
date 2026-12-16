@@ -46,6 +46,26 @@ function str(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() ? v.trim() : undefined
 }
 
+/**
+ * Buyer-facing home type, same rule as the website's homeTypeLabel:
+ * details.style is the real type; "Residential" is only the umbrella
+ * (every house and condo), so it is never shown on its own.
+ */
+const STYLE_LABELS: Record<string, string> = {
+  'single family residence': 'Single Family Home',
+  condominium: 'Condo',
+  'stock cooperative': 'Co-op',
+  'multi family': 'Multi-Family',
+}
+const UMBRELLA_TYPES = new Set(['residential', 'residential lease'])
+
+export function homeTypeLabel(style: unknown, propertyType: unknown): string | undefined {
+  const first = str(Array.isArray(style) ? style[0] : style)
+  if (first) return STYLE_LABELS[first.toLowerCase()] ?? first
+  const type = str(propertyType)
+  return type && !UMBRELLA_TYPES.has(type.toLowerCase()) ? type : undefined
+}
+
 /** Repliers listing -> summary. Pure; exported for tests. */
 export function listingSummaryFromRepliers(raw: Record<string, unknown>): ListingSummary | undefined {
   const mlsNumber = str(raw['mlsNumber'])
@@ -89,7 +109,7 @@ export function listingSummaryFromRepliers(raw: Record<string, unknown>): Listin
     beds: num(d['numBedrooms']),
     baths: fullBaths != null ? fullBaths + (halfBaths ? halfBaths / 2 : 0) : undefined,
     sqft: num(d['sqft']),
-    propertyType: str(d['style']) || str(d['propertyType']),
+    propertyType: homeTypeLabel(d['style'], d['propertyType']),
     status: str(raw['standardStatus']),
     imageUrl,
     url: listingLink(mlsNumber),
@@ -134,6 +154,10 @@ export function mergeListing(
   looked: ListingSummary | undefined,
 ): ListingSummary {
   const out: ListingSummary = { ...(looked || { mlsNumber: known.mlsNumber }) }
+  // A bare "Residential" from a caller says nothing; keep the looked-up type.
+  if (known.propertyType && UMBRELLA_TYPES.has(known.propertyType.trim().toLowerCase())) {
+    known = { ...known, propertyType: undefined }
+  }
   for (const [k, v] of Object.entries(known)) {
     if (v !== undefined && v !== null && v !== '') (out as Record<string, unknown>)[k] = v
   }
@@ -148,7 +172,12 @@ export function mergeListing(
 export async function enrichListing(
   known: Partial<ListingSummary> & { mlsNumber: string },
 ): Promise<ListingSummary> {
-  const complete = known.address && known.price && known.imageUrl && known.beds != null
+  const complete =
+    known.address &&
+    known.price &&
+    known.imageUrl &&
+    known.beds != null &&
+    homeTypeLabel(undefined, known.propertyType)
   return mergeListing(known, complete ? undefined : await fetchListingSummary(known.mlsNumber))
 }
 
