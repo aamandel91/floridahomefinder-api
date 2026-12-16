@@ -21,7 +21,7 @@ import { CommunityAliasModel } from '../models/CommunityAlias.js'
 import type { MergeType } from '../models/CommunityAlias.js'
 import { activeCities, activeCounties, mlsPlaceName, slugify } from '../config/activeMarkets.js'
 import { countyIsSelected } from '../lib/countyName.js'
-import { buildSubTypeFilters } from '../config/subTypes.js'
+import { PHOTO_SCORE_MIN_COVERAGE, buildSubTypeFilters, usesPhotoScores } from '../config/subTypes.js'
 import { getNiches } from '../services/niches.js'
 import { KITCHEN_OTHER, KITCHEN_PREMIUM_MIN_SALES, KITCHEN_UPDATED, buildKitchenPremium, ppsfGroupFrom } from '../services/kitchenPremium.js'
 import type { SearchAreaBounds } from '../types/searchArea.js'
@@ -857,10 +857,37 @@ router.post(
           }
         }
 
+        // 4a. Share of active sale listings with Repliers photo scores (Miami
+        // MLS yes, Beaches MLS no). Photo-score niches only count above
+        // PHOTO_SCORE_MIN_COVERAGE; the site hides quality sort/filters
+        // below 50% (web qualityScoresAvailable).
+        let photoScoreCoverage: number | null = null
+        if (totalCount > 0) {
+          try {
+            const scored = (await repliersListings.search(
+              {
+                ...cityBaseScope,
+                standardStatus: activeCs,
+                boardId: boardIds,
+                listings: false,
+                resultsPerPage: 1,
+                minQuality: 1,
+              } as unknown as Parameters<typeof repliersListings.search>[0],
+              false,
+            )) as unknown as { count?: number }
+            photoScoreCoverage = Math.round(((scored.count ?? 0) / totalCount) * 1000) / 1000
+          } catch (covErr: unknown) {
+            const msg = covErr instanceof Error ? covErr.message : String(covErr)
+            errors.push(`${entry.name}/photo-score-coverage: ${msg}`)
+          }
+        }
+        const photoScoresCovered = (photoScoreCoverage ?? 0) >= PHOTO_SCORE_MIN_COVERAGE
+
         // 4. Per-subtype counts and median prices
         const subTypeCounts: Record<string, number> = {}
         const subTypeMedianPrices: Record<string, number> = {}
         for (const subType of niches) {
+          if (!photoScoresCovered && usesPhotoScores(subType)) continue
           try {
             const filters = buildSubTypeFilters(subType)
             // buildSubTypeFilters supplies type (sale/lease) + style etc. —
@@ -941,6 +968,7 @@ router.post(
               subTypeCounts,
               subTypeMedianPrices,
               kitchenPremium,
+              photoScoreCoverage,
               pageDataUpdatedAt: new Date(),
             },
             $setOnInsert: {

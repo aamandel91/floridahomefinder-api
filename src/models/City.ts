@@ -72,6 +72,8 @@ export interface ICity extends Document {
    * Unset when either group has too few rated sales (see kitchenPremium.ts).
    */
   kitchenPremium?: IKitchenPremium | null
+  /** Share (0-1) of active sale listings with Repliers photo scores. */
+  photoScoreCoverage?: number | null
   /** Timestamp of last full page-data sync (zips + neighborhoods + subtype counts). */
   pageDataUpdatedAt?: Date
   featured: boolean
@@ -126,6 +128,7 @@ const CitySchema = new Schema<ICity>(
     subTypeCounts:        { type: Schema.Types.Mixed, default: {} },
     subTypeMedianPrices:  { type: Schema.Types.Mixed, default: {} },
     kitchenPremium:       { type: Schema.Types.Mixed, default: null },
+    photoScoreCoverage:   { type: Number, default: null },
     pageDataUpdatedAt: { type: Date },
     featured: { type: Boolean, default: false },
     orderIndex: { type: Number, default: 0 },
