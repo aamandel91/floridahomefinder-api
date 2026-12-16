@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { buildAlertText, keywordAction, twilioSignature, verifyTwilioSignature, withinTextHours } from './smsAlerts.js'
+import { buildAgentText, buildAlertText, keywordAction, twilioSignature, verifyTwilioSignature, withinTextHours } from './smsAlerts.js'
 
 test('texts only 8 AM to 8 PM Eastern, winter and summer', () => {
   assert.equal(withinTextHours(new Date('2026-12-14T12:59:00Z')), false) // 7:59 AM EST
@@ -39,4 +39,18 @@ test('Twilio signature check (twilio-node test vector)', () => {
   assert.equal(sig, '0/KCTR6DLpKmkAf8muzZqo1nDgQ=')
   assert.equal(verifyTwilioSignature('12345', url, params, sig), true)
   assert.equal(verifyTwilioSignature('12345', url, { ...params, Digits: '9' }, sig), false)
+})
+
+test('buildAgentText says what went to the lead, with the first home link', () => {
+  const t = buildAgentText({
+    count: 3,
+    leadName: 'Jane Doe',
+    searchName: 'Homes near Boca “West”',
+    firstAddress: '123 NW 5th Ave, Boca Raton',
+    firstUrl: 'https://floridahomefinder.com/listing/A1',
+  })
+  assert.match(t, /emailed 3 new homes to Jane Doe \("Homes near Boca West"\)\./)
+  assert.match(t, /123 NW 5th Ave, Boca Raton https:\/\/floridahomefinder\.com\/listing\/A1$/)
+  assert.ok(!/[^\x20-\x7e]/.test(t))
+  assert.match(buildAgentText({ count: 1 }), /emailed 1 new home to your lead\.$/)
 })

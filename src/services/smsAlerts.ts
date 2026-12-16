@@ -49,6 +49,37 @@ export function buildAlertText(input: { count: number; searchName?: string; sear
   ].join(' ')
 }
 
+/**
+ * Text to the agent who ticked "Text me" on a lead's search (their own
+ * choice in the SureSend widget, so no buyer opt-in rules): what just went
+ * to the lead, with the first home's link.
+ */
+export function buildAgentText(input: {
+  count: number
+  leadName?: string
+  searchName?: string
+  firstAddress?: string
+  firstUrl?: string
+}): string {
+  const plain = (v?: string, max = 30) =>
+    (v || '').replace(/[^\x20-\x7e]/g, '').replace(/"/g, "'").trim().slice(0, max).trim()
+  const homes = input.count === 1 ? '1 new home' : `${input.count} new homes`
+  const lead = plain(input.leadName, 30) || 'your lead'
+  const search = plain(input.searchName, 30)
+  return [
+    `${tenant.brand.siteName}: emailed ${homes} to ${lead}${search ? ` ("${search}")` : ''}.`,
+    input.firstAddress ? `${plain(input.firstAddress, 40)}${input.firstUrl ? ` ${input.firstUrl}` : ''}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
+/** Send the agent's text. No quiet hours: the agent turned it on for themselves. */
+export async function sendAgentText(phone: string, body: string): Promise<{ sent: boolean; reason?: string }> {
+  const r = await sendSms(phone, body)
+  return 'reason' in r ? { sent: false, reason: r.reason } : { sent: true }
+}
+
 /** "STOP" → 'stop', "start" → 'start', anything else → null. */
 export function keywordAction(body: string | undefined): 'stop' | 'start' | null {
   const word = String(body || '').trim().toUpperCase()

@@ -21,7 +21,8 @@ import {
   type MlsCriteria,
 } from './mlsCriteria.js'
 import { autoSearchTag, describeAutoSearch, type AutoSearchFilters } from './autoSearchProfile.js'
-import { applyTagsToPerson, findHouseholdContactsByEmail, findPersonIdByEmail } from './suresend.js'
+import { applyTagsToPerson, findHouseholdContactsByEmail, findPersonIdByEmail, listUsers } from './suresend.js'
+import { toE164 } from './sms.js'
 import { findLeadSite, type LeadSite } from './leadSite.js'
 import { RplSortBy } from '../types/repliers.js'
 import { applyHouseholdChoices, cleanCcEmails, hasInvalidCc } from './alertCopies.js'
@@ -61,6 +62,8 @@ export type AgentSearchRow = {
   ccEmails: string[]
   /** Who gets the agent's copy, if anyone. */
   agentCopyEmail?: string
+  /** The agent gets a text when this search emails the lead. */
+  agentText?: boolean
   /** Copies stopped on this search (by the copied person or the agent). */
   copyStoppedEmails: string[]
   /** Which site's emails this search sends. */
@@ -131,6 +134,7 @@ function toRow(doc: ISavedSearch): AgentSearchRow {
     createdAt: doc.createdAt,
     ccEmails: doc.ccEmails || [],
     agentCopyEmail: doc.agentCopyEmail || undefined,
+    agentText: Boolean(doc.agentTextPhone),
     copyStoppedEmails: doc.copyStoppedEmails || [],
   }
 }
@@ -280,12 +284,34 @@ export type AgentContext = {
   agentEmail?: string
 }
 
-type CopyOptions = { cc?: unknown; agentCopy?: unknown; household?: unknown }
+type CopyOptions = { cc?: unknown; agentCopy?: unknown; agentText?: unknown; household?: unknown }
 
 /**
  * CC list and agent copy from the form. Throws 400 on a typo'd address so the
  * agent isn't left thinking someone is copied when they aren't.
  */
+/** The signed-in agent's mobile from their SureSend profile (E.164), or throws 400. */
+async function agentMobile(ctx: AgentContext): Promise<string> {
+  const agentEmail = normEmail(ctx.agentEmail)
+  if (!agentEmail) throw new ApiError('Could not tell which agent is signed in', { status: 400 })
+  const users = await listUsers()
+  const me = users.find((u) => normEmail(u.email) === agentEmail)
+  const phone = toE164(me?.phone)
+  if (!phone) {
+    throw new ApiError(
+      'Your SureSend profile has no mobile number. Add it in SureSend (Settings > Profile), then turn texts on.',
+      { status: 400 },
+    )
+  }
+  return phone
+}
+
+/** "Text me" on or off. The phone is looked up before anything is saved. */
+function applyAgentText(doc: ISavedSearch, body: CopyOptions, textPhone: string | undefined): void {
+  if (textPhone) doc.agentTextPhone = textPhone
+  else if (body.agentText === false) doc.set('agentTextPhone', undefined)
+}
+
 function applyCopyOptions(doc: ISavedSearch, ctx: AgentContext, body: CopyOptions): void {
   if (body.cc !== undefined) {
     if (hasInvalidCc(body.cc)) {
@@ -354,6 +380,7 @@ export async function createAgentSearch(
   if (hasInvalidCc(body.cc)) {
     throw new ApiError('One of the CC addresses is not a valid email', { status: 400 })
   }
+  const textPhone = body.agentText === true ? await agentMobile(ctx) : undefined
   const criteria = sanitizeMlsCriteria(body.criteria)
   const name = cleanName(body.name) || 'Saved search'
   const frequency = cleanFrequency(body.frequency) || 'daily'
@@ -377,6 +404,7 @@ export async function createAgentSearch(
   doc.alertFrequency = frequency
   const notes = cleanName(body.notes)
   if (notes) doc.notes = notes
+  applyAgentText(doc, body, textPhone)
   applyCopyOptions(doc, ctx, body)
   // Optionally email the newest current matches right away, instead of only
   // listings that come on the market from now on.
@@ -417,6 +445,7 @@ export async function updateAgentSearch(
   const doc = await findLeadSearch(id, email)
   if (!doc) return null
   const agentName = ctx.agentName || 'An agent'
+  const textPhone = body.agentText === true ? await agentMobile(ctx) : undefined
 
   // Pausing or resuming the auto-search is turning it off or on for this lead.
   if (doc.autoManaged && (body.status === 'paused' || body.status === 'active')) {
@@ -452,6 +481,7 @@ export async function updateAgentSearch(
   // update() may reset the frequency to daily; keep the agent's choice.
   fresh.alertFrequency = frequency || previousFrequency
   if (ctx.agentName && (name || criteria || frequency)) fresh.agentName = ctx.agentName
+  applyAgentText(fresh, body, textPhone)
   applyCopyOptions(fresh, ctx, body)
   const sendNow =
     body.sendCurrentNow === true &&
