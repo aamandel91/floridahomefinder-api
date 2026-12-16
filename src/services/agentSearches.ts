@@ -21,10 +21,11 @@ import {
   type MlsCriteria,
 } from './mlsCriteria.js'
 import { autoSearchTag, describeAutoSearch, type AutoSearchFilters } from './autoSearchProfile.js'
-import { applyTagsToPerson, findPersonIdByEmail } from './suresend.js'
+import { applyTagsToPerson, findHouseholdContactsByEmail, findPersonIdByEmail } from './suresend.js'
 import { findLeadSite, type LeadSite } from './leadSite.js'
 import { RplSortBy } from '../types/repliers.js'
-import { cleanCcEmails, hasInvalidCc } from './alertCopies.js'
+import { applyHouseholdChoices, cleanCcEmails, hasInvalidCc } from './alertCopies.js'
+import { alertCopyRecipients } from './coBuyers.js'
 import { ApiError } from '../lib/errors.js'
 import { savedSearchAreas } from './savedSearchMap.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
@@ -60,6 +61,8 @@ export type AgentSearchRow = {
   ccEmails: string[]
   /** Who gets the agent's copy, if anyone. */
   agentCopyEmail?: string
+  /** Copies stopped on this search (by the copied person or the agent). */
+  copyStoppedEmails: string[]
   /** Which site's emails this search sends. */
   site: LeadSite
 }
@@ -72,6 +75,11 @@ export type LeadAutoState = {
   autoOn: boolean
   /** The lead stopped one of their own searches, so the auto-search stays paused. */
   held: boolean
+  /**
+   * Spouse / partner (SureSend relationships) and site co-buyers. They get a
+   * copy of every saved search unless it is unchecked on that search.
+   */
+  household?: Array<{ email: string; name?: string }>
 }
 
 function normEmail(email: unknown): string {
@@ -123,7 +131,25 @@ function toRow(doc: ISavedSearch): AgentSearchRow {
     createdAt: doc.createdAt,
     ccEmails: doc.ccEmails || [],
     agentCopyEmail: doc.agentCopyEmail || undefined,
+    copyStoppedEmails: doc.copyStoppedEmails || [],
   }
+}
+
+/** Same people sendAlertCopies copies: site co-buyers plus SureSend relationships. */
+async function leadHousehold(
+  email: string,
+  coBuyerIds: unknown[] | undefined,
+): Promise<Array<{ email: string; name?: string }>> {
+  const [coBuyers, fromCrm] = await Promise.all([
+    coBuyerIds?.length
+      ? SiteUserModel.find({ _id: { $in: coBuyerIds } }).select({ email: 1, name: 1 }).lean()
+      : [],
+    findHouseholdContactsByEmail(email).catch((err) => {
+      logger.warn({ err }, '[AgentSearches] SureSend relationships failed')
+      return []
+    }),
+  ])
+  return alertCopyRecipients({ leadEmail: email, coBuyers: [...fromCrm, ...coBuyers] })
 }
 
 async function findLeadSearch(id: string, email: string): Promise<ISavedSearch | null> {
@@ -146,18 +172,22 @@ export async function listLeadSearches(emailInput: string): Promise<{
     email ? findLeadSite(email) : ('floridahomefinder' as const),
   ])
   if (!user) return { lead: { exists: false, autoOn: true, held: false, site }, searches: [] }
-  const docs = await SavedSearchModel.find({
-    deliveryMode: 'site_digest',
-    $or: [{ userId: user._id }, { email }],
-  })
-    .sort({ autoManaged: -1, createdAt: -1 })
-    .limit(50)
+  const [docs, household] = await Promise.all([
+    SavedSearchModel.find({
+      deliveryMode: 'site_digest',
+      $or: [{ userId: user._id }, { email }],
+    })
+      .sort({ autoManaged: -1, createdAt: -1 })
+      .limit(50),
+    leadHousehold(email, user.coBuyerIds),
+  ])
   return {
     lead: {
       exists: true,
       site,
       autoOn: !user.autoSearchOptOut,
       held: Boolean(user.autoSearchHeld),
+      household,
     },
     searches: docs.map(toRow),
   }
@@ -250,7 +280,7 @@ export type AgentContext = {
   agentEmail?: string
 }
 
-type CopyOptions = { cc?: unknown; agentCopy?: unknown }
+type CopyOptions = { cc?: unknown; agentCopy?: unknown; household?: unknown }
 
 /**
  * CC list and agent copy from the form. Throws 400 on a typo'd address so the
@@ -277,6 +307,11 @@ function applyCopyOptions(doc: ISavedSearch, ctx: AgentContext, body: CopyOption
     }
   } else if (body.agentCopy === false) {
     doc.set('agentCopyEmail', undefined)
+  }
+  // Household checkboxes: { "spouse@x.com": false } stops that person's copies.
+  if (body.household !== undefined) {
+    const stopped = applyHouseholdChoices(doc.copyStoppedEmails, body.household)
+    doc.set('copyStoppedEmails', stopped.length ? stopped : undefined)
   }
 }
 

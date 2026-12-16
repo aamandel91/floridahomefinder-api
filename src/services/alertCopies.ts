@@ -64,3 +64,19 @@ export function extraCopyRecipients(input: {
   for (const cc of (input.ccEmails || []).slice(0, MAX_CC_EMAILS)) add(cc, 'cc')
   return out
 }
+
+/**
+ * The agent's household checkboxes ({ email: on }) applied to the search's
+ * stopped list: unchecked adds the email, checked takes it off again.
+ */
+export function applyHouseholdChoices(stopped: string[] | null | undefined, choices: unknown): string[] {
+  const out = new Set((stopped || []).map((e) => e.trim().toLowerCase()))
+  if (!choices || typeof choices !== 'object' || Array.isArray(choices)) return [...out]
+  for (const [raw, on] of Object.entries(choices as Record<string, unknown>)) {
+    const email = raw.trim().toLowerCase()
+    if (!EMAIL_RE.test(email) || typeof on !== 'boolean') continue
+    if (on) out.delete(email)
+    else out.add(email)
+  }
+  return [...out]
+}
