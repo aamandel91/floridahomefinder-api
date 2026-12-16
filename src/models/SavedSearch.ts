@@ -74,6 +74,8 @@ export interface ISavedSearch extends Document {
   ccEmails?: string[]
   /** Agent who asked for a copy of this search's alerts. */
   agentCopyEmail?: string
+  /** Agent's mobile (E.164): a text each time this search emails the lead new homes. */
+  agentTextPhone?: string
   /** Auto-search: why each criterion was picked, for agents. */
   autoReasons?: string[]
   /** Auto-search: registration_page | one_listing | activity */
@@ -137,6 +139,7 @@ const SavedSearchSchema = new Schema<ISavedSearch>(
     copyStoppedEmails: { type: [String], default: undefined },
     ccEmails: { type: [String], default: undefined },
     agentCopyEmail: { type: String },
+    agentTextPhone: { type: String },
     autoReasons: { type: [String], default: undefined },
     autoBasis: { type: String },
     autoPausedReason: { type: String },

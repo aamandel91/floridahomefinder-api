@@ -39,7 +39,7 @@ import { RplStatus } from '../types/repliers.js'
 import { alertPace, isEmailDue, latestDate, stageHold } from './alertPacing.js'
 import { describeCriteria } from './savedSearchSummary.js'
 import { logAlertEmail } from './alertEmailLog.js'
-import { sendSmsAlert } from './smsAlerts.js'
+import { buildAgentText, sendAgentText, sendSmsAlert } from './smsAlerts.js'
 import { emailEnabled } from './emailSwitches.js'
 import { signEngagementToken } from '../lib/emailEngagementToken.js'
 import { findHouseholdContactsByEmail, findPersonStageByEmail } from './suresend.js'
@@ -852,6 +852,24 @@ export class SiteSavedSearchDigestService {
         searchName: doc.name,
         count: listings.length,
       }).catch((err) => this.logger.warn({ err }, '[SiteDigest] text alert failed'))
+    }
+    if (doc.agentTextPhone && listings.length) {
+      const first = listings[0]
+      const base = backendTenant.brand.siteUrl.replace(/\/$/, '')
+      void sendAgentText(
+        doc.agentTextPhone,
+        buildAgentText({
+          count: listings.length,
+          leadName: user?.name || email,
+          searchName: doc.name,
+          firstAddress: first ? [first.addressLine, first.cityLine].filter(Boolean).join(', ') : undefined,
+          firstUrl: first?.urlPath ? `${base}${first.urlPath.startsWith('/') ? '' : '/'}${first.urlPath}` : undefined,
+        }),
+      )
+        .then((r) => {
+          if (!r.sent) this.logger.warn({ data: { searchId: String(doc._id), reason: r.reason } }, '[SiteDigest] agent text not sent')
+        })
+        .catch((err) => this.logger.warn({ err }, '[SiteDigest] agent text failed'))
     }
     await this.sendAlertCopies(doc, email, user, {
       criteria: describeCriteria(doc.filters || {}, doc.polygons || []),
