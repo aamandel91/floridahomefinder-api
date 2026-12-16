@@ -159,3 +159,70 @@ test('search-bar words', () => {
   assert.deepEqual(typeaheadTokens('5115 NW 125th Ave, #4'), ['5115', 'nw', '125th', '4'])
   assert.deepEqual(typeaheadTokens('123 Main St. Boca Raton FL 33432'), ['123', 'main', 'boca', 'raton', '33432'])
 })
+
+// Exactly what More Filters sends (web moreFilters.guard snapshot, 2026-12-16).
+test('More Filters raw fields and Max HOA run on ES once docs carry them', () => {
+  const plan = esSearchPlan({
+    ...pageParams,
+    'raw.InteriorFeatures': 'contains:,Bar',
+    'raw.SeniorCommunityYN': 'true',
+    'raw.EntryLevel': ['1', '2', '3'],
+    'raw.Furnished': ['Furnished', 'Partially', 'Negotiable'],
+    'raw.CustomProperty_Restrictions': ['contains:NoLease', 'notContains:NoLease1stYearOwned', 'notContains:NoLease2ndYearOwned'],
+    operator: 'and:raw.CustomProperty_Restrictions',
+    maxMaintenanceFee: 300,
+  })
+  assert.ok(plan)
+  assert.equal(plan.minDocVersion, 5)
+  assert.equal(plan.filters['raw.InteriorFeatures'], 'contains:,Bar')
+  assert.equal(plan.filters['maxMaintenanceFee'], 300)
+  // Plain searches keep the card-field readiness (no minDocVersion).
+  assert.equal(esSearchPlan(pageParams)!.minDocVersion, undefined)
+})
+
+test('raw values ES cannot match the Repliers way go to Repliers', () => {
+  assert.equal(esSearchPlan({ ...pageParams, 'raw.EntryLevel': 'gte:3' }), null)
+  assert.equal(esSearchPlan({ ...pageParams, 'raw.InteriorFeatures': 'notContains:Bar' }), null)
+  assert.equal(esSearchPlan({ ...pageParams, 'raw.Basement': 'contains:Full' }), null)
+  assert.equal(esSearchPlan({ ...pageParams, operator: 'and:raw.Basement', 'raw.Basement': 'Full' }), null)
+  assert.equal(esSearchPlan({ ...pageParams, operator: 'and:raw.InteriorFeatures' }), null)
+  assert.equal(esSearchPlan({ ...pageParams, maxMaintenanceFee: 'cheap' }), null)
+  assert.equal(esSearchPlan({ ...pageParams, amenities: ['Barbecue'] }), null)
+})
+
+test('raw filters and HOA cap build Repliers-equivalent ES clauses', () => {
+  const svc = new ElasticsearchListingsService({} as never)
+  const build = (f: Record<string, unknown>) =>
+    JSON.stringify((svc as unknown as { buildHistogramQuery: (f: Record<string, unknown>, c: string[]) => object }).buildHistogramQuery(f, []))
+  const contains = build({ 'raw.Appliances': 'contains:,Washer' })
+  assert.match(contains, /"wildcard":\{"rawq\.Appliances":\{"value":"\*,Washer\*","case_insensitive":true\}\}/)
+  const furnished = build({ 'raw.Furnished': ['Furnished', 'Partially'] })
+  assert.match(furnished, /"should":\[\{"term":\{"rawq\.Furnished"/)
+  const noLease = build({
+    'raw.CustomProperty_Restrictions': ['contains:NoLease', 'notContains:NoLease1stYearOwned'],
+    operator: 'and:raw.CustomProperty_Restrictions',
+  })
+  assert.match(noLease, /"must_not":\[.*"\*NoLease1stYearOwned\*"/)
+  const floors = build({ 'raw.StoriesTotal': ['not:0', 'not:1', 'not:null'] })
+  assert.match(floors, /"exists":\{"field":"rawq\.StoriesTotal"\}/)
+  assert.match(floors, /"must_not":\[.*"rawq\.StoriesTotal":\{"value":"0"/)
+  assert.match(build({ maxMaintenanceFee: 0 }), /"must_not":\[.*"rawq\.AssociationYN":\{"value":"true"/)
+  assert.match(build({ maxMaintenanceFee: 300 }), /"range":\{"hoaMonthly":\{"lte":300\}\}/)
+})
+
+test('doc keeps raw filter strings and a monthly HOA fee, hidden from listings', () => {
+  const svc = new ElasticsearchListingsService({} as never)
+  const doc = (svc as unknown as { toDoc: (l: unknown, b: number, s: string) => Record<string, unknown> }).toDoc(
+    {
+      mlsNumber: 'X', address: {}, map: {},
+      raw: { InteriorFeatures: 'BreakfastBar,WalkInClosets', AssociationFee: '795', AssociationFeeFrequency: 'Quarterly', AssociationYN: 'True' },
+    },
+    177,
+    's',
+  )
+  assert.deepEqual(doc['rawq'], { InteriorFeatures: 'BreakfastBar,WalkInClosets', AssociationYN: 'True' })
+  assert.equal(doc['hoaFeeNum'], 795)
+  assert.equal(doc['hoaMonthly'], 265)
+  const listing = esDocToListing(doc)!
+  for (const key of ['rawq', 'hoaFeeNum', 'hoaMonthly']) assert.equal(key in listing, false, key)
+})

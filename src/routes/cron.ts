@@ -28,7 +28,7 @@ import type { IRoomPremium } from '../models/City.js'
 import type { SearchAreaBounds } from '../types/searchArea.js'
 import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
 import { priceSegments, type PriceRange } from '../lib/repliersPriceSegments.js'
-import { ES_STORED_RAW_FIELDS } from '../services/elasticsearch/listingSearchPlan.js'
+import { ES_FILTER_RAW_FIELDS, ES_STORED_RAW_FIELDS } from '../services/elasticsearch/listingSearchPlan.js'
 import { CONDITION_FIELDS } from '../services/listingCondition.js'
 import { setInRedis, invalidatePattern, getFromRedis, setListingSingleInRedis } from '../lib/listingsRedisCache.js'
 import { refreshListingSitemapEsCache } from '../services/listingSitemapEs.js'
@@ -237,6 +237,8 @@ const ES_SYNC_FIELDS = [
   'openHouse', 'estimate', 'lot', 'agents', 'updatedOn', 'imagesScore',
   'photoCount', 'duplicates',
   ...ES_STORED_RAW_FIELDS.map((key) => `raw.${key}`),
+  ...ES_FILTER_RAW_FIELDS.map((key) => `raw.${key}`),
+  'raw.AssociationFee', 'raw.AssociationFeeFrequency',
   CONDITION_FIELDS,
 ].join(',')
 
