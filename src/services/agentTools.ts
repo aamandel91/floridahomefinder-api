@@ -27,6 +27,7 @@ import {
   mentionHtml,
   doNotContactPondIds,
   findPersonRoutingByEmail,
+  listStageNames,
   listUsers,
   type SureSendUser,
 } from './suresend.js'
@@ -58,6 +59,7 @@ export type ToolUser = { id?: string; email?: string }
 let signalsCache: { at: number; value: Promise<FhfSignals> } | null = null
 let usersCache: { at: number; value: Promise<SureSendUser[]> } | null = null
 let dncCache: { at: number; value: Promise<Set<string>> } | null = null
+let stagesCache: { at: number; value: Promise<string[]> } | null = null
 const routingCache = new Map<string, { at: number; value: Promise<Awaited<ReturnType<typeof findPersonRoutingByEmail>>> }>()
 
 function cached<T>(slot: { at: number; value: Promise<T> } | null, load: () => Promise<T>): { at: number; value: Promise<T> } {
@@ -75,6 +77,11 @@ function signals(): Promise<FhfSignals> {
 function users(): Promise<SureSendUser[]> {
   usersCache = cached(usersCache, () => listUsers())
   return usersCache.value
+}
+
+function stageNames(): Promise<string[]> {
+  stagesCache = cached(stagesCache, () => listStageNames().catch(() => []))
+  return stagesCache.value
 }
 
 function dncPonds(): Promise<Set<string>> {
@@ -210,7 +217,20 @@ export async function matchesForAgent(user: ToolUser) {
     .sort({ createdAt: -1 })
     .limit(300)
     .lean()
-  return { leads: await groupHits(hits) }
+  const leads = await groupHits(hits)
+  // Each lead's current SureSend stage, so agents can sort and filter by it.
+  for (let i = 0; i < leads.length; i += 5) {
+    await Promise.all(
+      leads.slice(i, i + 5).map(async (lead) => {
+        try {
+          ;(lead as { stage?: string }).stage = (await routing(lead.email))?.stage || undefined
+        } catch {
+          // No stage: the lead still shows, under "No stage".
+        }
+      }),
+    )
+  }
+  return { leads, stages: await stageNames() }
 }
 
 /** Recent daily matches for one lead (contact tab in SureSend). */

@@ -481,6 +481,36 @@ export function nextBusinessDay(): string {
   return date.toISOString()
 }
 
+type StageRow = { name?: string; position?: number; parentId?: string | null; id?: string; active?: boolean; subStages?: StageRow[] }
+
+/**
+ * Pure: person stage names in pipeline order (each root stage by position,
+ * then its sub-stages by position). Takes the nested (subStages) or flat
+ * (parentId) shape. Exported for tests.
+ */
+export function orderStageNames(rows: StageRow[]): string[] {
+  const live = rows.filter((r) => r?.name && r.active !== false)
+  const byPos = (a: StageRow, b: StageRow) => (a.position ?? 0) - (b.position ?? 0)
+  const out: string[] = []
+  for (const root of live.filter((r) => !r.parentId).sort(byPos)) {
+    out.push(root.name as string)
+    const kids = [...(root.subStages || []), ...live.filter((r) => r.parentId && r.parentId === root.id)]
+    const seen = new Set<string>()
+    for (const k of kids.filter((k) => k?.name && k.active !== false).sort(byPos)) {
+      if (seen.has(k.name as string)) continue
+      seen.add(k.name as string)
+      out.push(k.name as string)
+    }
+  }
+  return out
+}
+
+/** Person stage names in pipeline order (GET /stages). */
+export async function listStageNames(): Promise<string[]> {
+  const raw = await request<{ stages?: StageRow[] }>('/stages?entityType=person')
+  return orderStageNames(Array.isArray(raw.stages) ? raw.stages : [])
+}
+
 export async function listUsers(): Promise<SureSendUser[]> {
   const users: SureSendUser[] = []
   let offset = 0
