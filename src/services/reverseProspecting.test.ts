@@ -8,6 +8,9 @@ import {
   rankLeads,
   savedSearchReason,
   toCandidate,
+  fixerRoomsOf,
+  leadAdder,
+  matchInvestorLeads,
   MAX_HOMES_PER_LEAD,
   type Candidate,
   type LeadMatch,
@@ -138,5 +141,41 @@ describe('readProspects (Ruuster)', () => {
       },
     })
     assert.deepEqual(rows, [{ email: 'a@x.com', name: 'Ann Lee', searchName: 'Boca pools' }])
+  })
+})
+
+describe('investor (fixer-upper) matches', () => {
+  const ii = (overall: string, kitchen?: string, bathroom?: string) => ({
+    imageInsights: { summary: { quality: { qualitative: { overall, features: { kitchen, bathroom } } } } },
+  })
+  it('finds Fair/Poor overall, kitchen or bathroom', () => {
+    assert.deepEqual(fixerRoomsOf(ii('average', 'poor', 'below average')), ['kitchen', 'bathroom'])
+    assert.deepEqual(fixerRoomsOf(ii('poor')), ['overall'])
+    assert.equal(fixerRoomsOf(ii('average', 'excellent')), undefined)
+    assert.equal(fixerRoomsOf({}), undefined)
+    const c = toCandidate({ ...base, listDate: '2026-12-11', ...ii('average', 'poor') } as never, since, now)
+    assert.deepEqual(c?.fixerRooms, ['kitchen'])
+  })
+
+  it('matches investor leads by viewed ZIP or saved-search city, as fhf_investor', () => {
+    const leads = new Map()
+    const add = leadAdder(leads)
+    const c = { mlsNumber: 'F1', listPrice: 400000, trigger: 'new', address: '1 A St, Hollywood', zip: '33021', city: 'Hollywood', fixerRooms: ['kitchen'] } as Candidate
+    matchInvestorLeads(c, [
+      { email: 'zip@x.com', zips: new Set(['33021']), cities: new Set() },
+      { email: 'city@x.com', zips: new Set(), cities: new Set(['hollywood']) },
+      { email: 'far@x.com', zips: new Set(['33496']), cities: new Set(['boca raton']) },
+    ], add)
+    assert.deepEqual([...leads.keys()].sort(), ['city@x.com', 'zip@x.com'])
+    const home = leads.get('city@x.com').homes[0]
+    assert.deepEqual(home.sources, ['fhf_investor'])
+    assert.match(home.reasons[0], /Fixer-upper \(rated Fair\/Poor: kitchen\); investor-tagged lead saved a search in Hollywood/)
+  })
+
+  it('ignores homes that are not fixer-uppers', () => {
+    const leads = new Map()
+    matchInvestorLeads({ mlsNumber: 'N1', listPrice: 1, trigger: 'new', address: '', zip: '33021' } as Candidate,
+      [{ email: 'zip@x.com', zips: new Set(['33021']), cities: new Set() }], leadAdder(leads))
+    assert.equal(leads.size, 0)
   })
 })
