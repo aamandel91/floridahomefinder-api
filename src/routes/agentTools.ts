@@ -1,6 +1,16 @@
 import { Router, type NextFunction, type Request, type Response } from 'express'
 import config from '../config.js'
-import { alertLeadOwner, matchesForAgent, matchesForLead, myListingBuyers, type ToolUser } from '../services/agentTools.js'
+import {
+  alertLeadOwner,
+  matchesForAgent,
+  matchesForLead,
+  myListingBuyers,
+  propertyFacts,
+  sellerDemand,
+  type ToolUser,
+} from '../services/agentTools.js'
+import { autosuggestService } from '../services/instances.js'
+import { autosuggestAddressSchema } from '../validate/autosuggest.js'
 
 /**
  * Reverse prospecting tool inside SureSend. Called server-to-server by the
@@ -84,6 +94,71 @@ router.post('/alert-owner', async (req, res) => {
       return
     }
     res.json(result)
+  } catch (err) {
+    fail(res, err)
+  }
+})
+
+/** GET /agent-tools/address?q= — county-record address suggestions (seller presentation). */
+router.get('/address', async (req, res) => {
+  const { error, value } = autosuggestAddressSchema.validate({ q: req.query['q'] })
+  if (error) {
+    res.status(400).json({ error: error.message })
+    return
+  }
+  try {
+    res.json({ suggestions: await autosuggestService.address(value) })
+  } catch (err) {
+    fail(res, err)
+  }
+})
+
+const num = (v: unknown) => {
+  const n = Number(v)
+  return Number.isFinite(n) ? n : undefined
+}
+
+/** GET /agent-tools/property?lat=&long=&publicRecordId= — beds/baths/sqft/year from county records. */
+router.get('/property', async (req, res) => {
+  const lat = num(req.query['lat'])
+  const long = num(req.query['long'])
+  if (lat == null || long == null) {
+    res.status(400).json({ error: 'lat and long are required' })
+    return
+  }
+  try {
+    const id = typeof req.query['publicRecordId'] === 'string' ? req.query['publicRecordId'] : undefined
+    res.json(await propertyFacts(lat, long, id))
+  } catch (err) {
+    fail(res, err)
+  }
+})
+
+/** POST /agent-tools/seller-demand { address, zip, city, lat, long, price, beds } — buyer counts, no names. */
+router.post('/seller-demand', async (req, res) => {
+  const b = (req.body || {}) as Record<string, unknown>
+  const price = num(b['price'])
+  const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 120) : undefined)
+  if (!price || price < 10_000) {
+    res.status(400).json({ error: 'Enter the expected list price' })
+    return
+  }
+  if (!text(b['zip']) && !text(b['city']) && num(b['lat']) == null) {
+    res.status(400).json({ error: 'Pick an address first' })
+    return
+  }
+  try {
+    res.json(
+      await sellerDemand({
+        address: text(b['address']),
+        zip: text(b['zip']),
+        city: text(b['city']),
+        lat: num(b['lat']),
+        long: num(b['long']),
+        price,
+        beds: num(b['beds']),
+      }),
+    )
   } catch (err) {
     fail(res, err)
   }

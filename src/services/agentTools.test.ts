@@ -1,7 +1,7 @@
 import './reverseProspecting.env.js'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildOwnerAlert, classifyOwner, rankBuyers, MAX_BUYERS_PER_LISTING } from './agentTools.js'
+import { buildOwnerAlert, classifyOwner, rankBuyers, summarizeDemand, MAX_BUYERS_PER_LISTING } from './agentTools.js'
 
 const names = (id: string) => ({ u2: 'Pat Owner' })[id]
 
@@ -52,5 +52,21 @@ describe('buildOwnerAlert', () => {
     assert.match(a.html, /Why: Saved search &quot;Boca&quot;/)
     assert.match(a.html, /<a href="https:\/\/www.floridahomefinder.com\/listing\/A1">/)
     assert.match(a.html, /Send it to Jane Doe and loop in Sam Agent/)
+  })
+})
+
+describe('summarizeDemand', () => {
+  it('counts buyers by source and recent activity, with a ±15% band', () => {
+    const now = new Date('2026-12-15T12:00:00Z')
+    const lead = (sources: string[], at?: string) => ({
+      email: 'x', lastActivityAt: at ? new Date(at) : undefined,
+      homes: [{ candidate: {} as never, reasons: [], sources: sources as never, inAlertEmail: false }],
+    })
+    const d = summarizeDemand(
+      [lead(['fhf_saved_search'], '2026-12-10'), lead(['fhf_browsing', 'fhf_saved_search']), lead(['fhf_browsing'], '2026-10-01')],
+      600000,
+      now,
+    )
+    assert.deepEqual(d, { total: 3, savedSearch: 2, browsing: 2, activeLast30Days: 1, priceLow: 510000, priceHigh: 690000 })
   })
 })
