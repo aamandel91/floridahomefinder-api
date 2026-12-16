@@ -29,6 +29,7 @@ import type { SearchAreaBounds } from '../types/searchArea.js'
 import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
 import { priceSegments, type PriceRange } from '../lib/repliersPriceSegments.js'
 import { ES_STORED_RAW_FIELDS } from '../services/elasticsearch/listingSearchPlan.js'
+import { CONDITION_FIELDS } from '../services/listingCondition.js'
 import { setInRedis, invalidatePattern, getFromRedis, setListingSingleInRedis } from '../lib/listingsRedisCache.js'
 import { refreshListingSitemapEsCache } from '../services/listingSitemapEs.js'
 import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
@@ -226,7 +227,7 @@ async function after429<T>(call: () => Promise<T>): Promise<T> {
 /**
  * Fields copied into ES: map pins, results cards (open house, price drop,
  * estimate, agents) and the seller display flags the scrubber reads.
- * Repliers caps `fields` at 500 characters.
+ * The list is ~600 characters; Repliers accepted it (checked 2026-12-16).
  */
 const ES_SYNC_FIELDS = [
   'mlsNumber', 'status', 'lastStatus', 'standardStatus', 'listDate',
@@ -236,6 +237,7 @@ const ES_SYNC_FIELDS = [
   'openHouse', 'estimate', 'lot', 'agents', 'updatedOn', 'imagesScore',
   'photoCount', 'duplicates',
   ...ES_STORED_RAW_FIELDS.map((key) => `raw.${key}`),
+  CONDITION_FIELDS,
 ].join(',')
 
 /** `recent` runs copy listings Repliers changed in this many minutes. */

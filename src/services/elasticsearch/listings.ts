@@ -699,6 +699,7 @@ export class ElasticsearchListingsService {
           permissions: stored,
           duplicates: stored,
           raw: stored,
+          imageInsights: stored,
         },
       })
       this._searchMappingsReady = true
@@ -1183,7 +1184,7 @@ function esDocToMapPin(src: Record<string, unknown> | null | undefined): Record<
 
 
 /** Bump when toDoc gains fields the results list depends on. */
-export const SEARCH_DOC_VERSION = 3
+export const SEARCH_DOC_VERSION = 4
 
 /** Card / scrubber fields stored so a results page needs no Repliers call. */
 function searchCardFields(listing: RplListingsSingle): Record<string, unknown> {
@@ -1214,10 +1215,14 @@ function searchCardFields(listing: RplListingsSingle): Record<string, unknown> {
     .filter((e): e is Record<string, unknown> => Boolean(e) && typeof e === 'object')
     .sort((a, b) => String(b['updatedOn'] ?? '').localeCompare(String(a['updatedOn'] ?? '')))
   const lastChange = priceLog[0]
+  // Only the AI quality labels (card condition tag), not per-photo data.
+  const qualitative = (src['imageInsights'] as { summary?: { quality?: { qualitative?: unknown } } } | undefined)
+    ?.summary?.quality?.qualitative
   const lowerOrNull = (value: unknown) =>
     value == null || value === '' ? null : String(value).toLowerCase()
   return {
     docVersion: SEARCH_DOC_VERSION,
+    imageInsights: qualitative ? { summary: { quality: { qualitative } } } : null,
     sqftNum: numberOrNull(details['sqft']),
     fullBaths: numberOrNull(rawSrc['BathroomsFull']),
     yearBuiltNum: numberOrNull(details['yearBuilt']),

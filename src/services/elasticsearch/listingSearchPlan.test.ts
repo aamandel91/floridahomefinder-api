@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { esSearchPlan } from './listingSearchPlan.js'
-import { ElasticsearchListingsService, esDocToListing, typeaheadTokens } from './listings.js'
+import { ElasticsearchListingsService, SEARCH_DOC_VERSION, esDocToListing, typeaheadTokens } from './listings.js'
 
 // What the search page sends for "all homes for sale" (web processParams).
 const pageParams = {
@@ -103,6 +103,14 @@ test('exact-bed searches (maxBedsPlus=0) stay on ES', () => {
   assert.ok(esSearchPlan({ ...pageParams, minBeds: 3, maxBeds: 3, maxBedsPlus: 0 }))
 })
 
+test("the site's results-list fields stay on ES", () => {
+  // web src/configs/defaults/filters.ts listingFields (2026-12-16)
+  const fields = 'mlsNumber,status,standardStatus,type,class,listPrice,listDate,lastStatus,soldPrice,soldDate,address,map,images[10],photoCount,openHouse,originalPrice,listPriceLog,estimate,details.yearBuilt,details.alternateURLVideoLink,raw.VirtualTourURLBranded,raw.VirtualTourURLUnbranded,imagesScore,imageInsights.summary.quality.qualitative,details.numBathrooms,details.numBathroomsHalf,details.numBathroomsPlus,raw.BathroomsFull,details.numBedrooms,details.numBedroomsPlus,details.propertyType,details.sqft,details.style,lot,daysOnMarket,boardId,updatedOn,timestamps,office,agents,permissions,raw.DelayedMarketingYN,raw.InternetEntireListingDisplayYN,raw.InternetAddressDisplayYN,raw.InternetAutomatedValuationDisplayYN,raw.ListingTerms'
+  assert.ok(esSearchPlan({ ...pageParams, fields }))
+  assert.equal(esSearchPlan({ ...pageParams, fields: 'mlsNumber,imageInsights' }), null)
+  assert.equal(esSearchPlan({ ...pageParams, fields: 'mlsNumber,imageInsights.images' }), null)
+})
+
 test('count-only and capped page size', () => {
   assert.equal(esSearchPlan({ ...pageParams, listings: false })!.size, 0)
   assert.equal(esSearchPlan({ ...pageParams, resultsPerPage: 500 })!.size, 100)
@@ -123,18 +131,24 @@ test('ES doc reads back as a Repliers listing with card fields', () => {
       updatedOn: '2026-12-15T10:00:00Z',
       timestamps: { listingEntryDate: '2026-12-01T00:00:00Z' },
       raw: { InternetEntireListingDisplayYN: 'N', View: 'Golf', ListingTerms: 'Cash' },
+      imageInsights: {
+        images: [{ image: 'a.jpg' }],
+        summary: { quality: { score: 4, qualitative: { overall: 'excellent' } } },
+      },
     },
     177,
     'x-slug',
   )
   assert.equal(doc['internetDisplay'], 'N')
-  assert.equal(doc['docVersion'], 3)
+  assert.equal(doc['docVersion'], SEARCH_DOC_VERSION)
   assert.deepEqual(doc['raw'], { InternetEntireListingDisplayYN: 'N', ListingTerms: 'Cash' })
 
   const listing = esDocToListing({ ...doc, location: { lat: 26.1, lon: -80.4 }, displayPublic: null })!
   assert.deepEqual(listing['map'], { latitude: 26.1, longitude: -80.4 })
   assert.deepEqual(listing['openHouse'], [{ date: '2026-12-20' }])
   assert.equal(listing['originalPrice'], 500000)
+  // Only the quality labels the card's condition tag reads.
+  assert.deepEqual(listing['imageInsights'], { summary: { quality: { qualitative: { overall: 'excellent' } } } })
   for (const key of ['slug', 'location', 'docVersion', 'internetDisplay', 'syncedAt', 'displayPublic']) {
     assert.equal(key in listing, false, key)
   }
