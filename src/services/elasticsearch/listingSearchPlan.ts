@@ -1,0 +1,173 @@
+/**
+ * Decide whether a /listings/search call can be answered from the ES copy of
+ * the active listings instead of Repliers, and translate it when it can.
+ *
+ * Allowlist, not denylist: any parameter, field, sort or value not listed here
+ * sends the search to Repliers, so a filter ES does not know is never ignored.
+ */
+
+import { parseRepliersMap } from '../../lib/polygonSearch.js'
+
+/** Search params ES answers exactly (buildHistogramQuery applies each). */
+const FILTER_KEYS = new Set([
+  'boardId',
+  'status',
+  'standardStatus',
+  'type',
+  'class',
+  'city',
+  'zip',
+  'area',
+  'neighborhood',
+  'minPrice',
+  'maxPrice',
+  'minBeds',
+  'maxBeds',
+  'minBaths',
+  'propertyType',
+  'style',
+  'map',
+])
+
+/** Params that shape the response, not which homes match. */
+const CONTROL_KEYS = new Set([
+  'pageNum',
+  'resultsPerPage',
+  'sortBy',
+  'listings',
+  'fields',
+  'displayInternetEntireListing',
+  'mapOperator',
+])
+
+/** Repliers sortBy → ES sort. createdOn is the MLS entry time. */
+const SORTS: Record<string, object[]> = {
+  createdOnDesc: [
+    { listingEntryDate: { order: 'desc', missing: '_last' } },
+    { listDate: { order: 'desc', missing: '_last' } },
+  ],
+  updatedOnDesc: [{ updatedOn: { order: 'desc', missing: '_last' } }],
+  listPriceAsc: [{ listPrice: { order: 'asc', missing: '_last' } }],
+  listPriceDesc: [{ listPrice: { order: 'desc', missing: '_last' } }],
+  bedsDesc: [
+    { 'details.numBedrooms': { order: 'desc', missing: '_last' } },
+    { listingEntryDate: { order: 'desc', missing: '_last' } },
+  ],
+}
+
+/** Listing fields an ES doc stores (top-level names). */
+export const ES_STORED_FIELDS = new Set([
+  'mlsNumber', 'boardId', 'status', 'lastStatus', 'standardStatus', 'type',
+  'class', 'listPrice', 'listDate', 'soldPrice', 'soldDate', 'daysOnMarket',
+  'originalPrice', 'listPriceLog', 'address', 'map', 'details', 'images',
+  'imagesScore', 'photoCount', 'openHouse', 'estimate', 'lot', 'agents',
+  'office', 'timestamps', 'updatedOn', 'permissions', 'duplicates',
+])
+
+/** The only raw.* keys the copy keeps (card badges + seller display flags). */
+export const ES_STORED_RAW_FIELDS = [
+  'DelayedMarketingYN',
+  'InternetEntireListingDisplayYN',
+  'InternetAddressDisplayYN',
+  'InternetAutomatedValuationDisplayYN',
+  'VirtualTourURLBranded',
+  'VirtualTourURLUnbranded',
+  'BathroomsFull',
+  'ListingTerms',
+] as const
+const STORED_RAW = new Set<string>(ES_STORED_RAW_FIELDS)
+
+const CLASS_VALUES: Record<string, string> = {
+  condo: 'CondoProperty',
+  residential: 'ResidentialProperty',
+  commercial: 'CommercialProperty',
+}
+
+export interface EsSearchPlan {
+  filters: Record<string, unknown>
+  sort: object[]
+  from: number
+  size: number
+}
+
+function hasValue(value: unknown): boolean {
+  if (value == null || value === '') return false
+  if (Array.isArray(value)) return value.length > 0
+  return true
+}
+
+function list(value: unknown): string[] {
+  if (value == null || value === '') return []
+  return (Array.isArray(value) ? value : String(value).split(','))
+    .map((v) => String(v).trim())
+    .filter(Boolean)
+}
+
+function fieldStored(field: string): boolean {
+  const name = field.trim()
+  if (!name) return true
+  if (name.startsWith('raw.')) return STORED_RAW.has(name.slice(4))
+  const capped = name.match(/^([A-Za-z0-9_]+)\[\d+\]$/)
+  const top = (capped ? capped[1]! : name).split('.')[0]!
+  return ES_STORED_FIELDS.has(top)
+}
+
+/** Translate Repliers class names; null when one is unknown. */
+export function esClassValues(value: unknown): string[] | null {
+  const out: string[] = []
+  for (const v of list(value)) {
+    const mapped = CLASS_VALUES[v.toLowerCase()]
+    if (!mapped) return null
+    out.push(mapped)
+  }
+  return out
+}
+
+/**
+ * The ES query for a Repliers-shaped search, or null when Repliers must
+ * answer it (unknown param, unstored field, other sort, non-active status).
+ */
+export function esSearchPlan(params: Record<string, unknown>): EsSearchPlan | null {
+  for (const [key, value] of Object.entries(params)) {
+    if (!hasValue(value)) continue
+    if (!FILTER_KEYS.has(key) && !CONTROL_KEYS.has(key)) return null
+  }
+
+  // The copy holds every active listing; off-market rows are partial.
+  const statuses = list(params['status'])
+  if (statuses.some((s) => s !== 'A')) return null
+
+  if (hasValue(params['class']) && !esClassValues(params['class'])) return null
+
+  // ES joins several map rings with OR; any other operator goes to Repliers.
+  const mapOperator = hasValue(params['mapOperator']) ? String(params['mapOperator']).toUpperCase() : ''
+  if (mapOperator && mapOperator !== 'OR') return null
+  if (!mapOperator && parseRepliersMap(params['map']).length > 1) return null
+
+  const sortBy = hasValue(params['sortBy']) ? String(params['sortBy']) : 'updatedOnDesc'
+  const sortClauses = SORTS[sortBy]
+  if (!sortClauses) return null
+
+  const fields = params['fields']
+  if (hasValue(fields) && !String(fields).split(',').every(fieldStored)) return null
+
+  const countOnly = params['listings'] === false || params['listings'] === 'false'
+  const sizeRaw = Number(params['resultsPerPage'] ?? 100)
+  // Repliers serves at most 100 rows a page.
+  const size = countOnly ? 0 : Math.min(Math.max(Number.isFinite(sizeRaw) ? Math.floor(sizeRaw) : 100, 1), 100)
+  const pageRaw = Number(params['pageNum'] ?? 1)
+  const page = Number.isFinite(pageRaw) && pageRaw >= 1 ? Math.floor(pageRaw) : 1
+
+  const filters: Record<string, unknown> = {}
+  for (const key of FILTER_KEYS) {
+    if (hasValue(params[key])) filters[key] = params[key]
+  }
+  filters['status'] = 'A'
+
+  return {
+    filters,
+    sort: [...sortClauses, { mlsNumber: { order: 'asc' } }],
+    from: (page - 1) * (size || 1),
+    size,
+  }
+}

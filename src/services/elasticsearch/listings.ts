@@ -6,6 +6,8 @@ import {
 } from '../../config/excludedPropertyStyles.js'
 import { RplLastStatus, RplStandardStatus, RplType } from '../../types/repliers.js'
 import { parseRepliersMap, type Ring } from '../../lib/polygonSearch.js'
+import { esClassValues, ES_STORED_RAW_FIELDS, type EsSearchPlan } from './listingSearchPlan.js'
+import { isInternetDisplayOptedOut } from '../scrubber/sellerFlags.js'
 
 const EXCLUDED_STYLE_MUST_NOT = {
   terms: { 'details.style.keyword': [...EXCLUDED_PROPERTY_STYLES] },
@@ -224,6 +226,7 @@ export class ElasticsearchListingsService {
       history: listing.history || [],
       office: listing.office,
       timestamps: listing.timestamps,
+      ...searchCardFields(listing),
       syncedAt: new Date().toISOString()
     }
   }
@@ -438,6 +441,9 @@ export class ElasticsearchListingsService {
           must: mustClauses,
           must_not: [
             { term: { displayPublic: 'N' } },
+      // Seller opted out of internet display (Repliers drops these with
+      // displayInternetEntireListing=Y).
+      { term: { internetDisplay: 'N' } },
             { terms: { standardStatus: [...HIDDEN_STANDARD_STATUSES] } },
             { terms: { lastStatus: [...HIDDEN_LAST_STATUSES] } },
             EXCLUDED_STYLE_MUST_NOT,
@@ -496,6 +502,9 @@ export class ElasticsearchListingsService {
     ]
     const must_not: object[] = [
       { term: { displayPublic: 'N' } },
+      // Seller opted out of internet display (Repliers drops these with
+      // displayInternetEntireListing=Y).
+      { term: { internetDisplay: 'N' } },
       EXCLUDED_STYLE_MUST_NOT,
       // Exclude listings with known off-market standardStatus values.
       { terms: { standardStatus: [...HIDDEN_STANDARD_STATUSES] } },
@@ -649,6 +658,159 @@ export class ElasticsearchListingsService {
     }
   }
 
+  private _searchMappingsReady = false
+
+  /**
+   * Mappings for the fields the results list and search bar read. Card-only
+   * objects are stored, not indexed, so they add no mapped fields.
+   */
+  async ensureSearchMappings(): Promise<boolean> {
+    if (this._searchMappingsReady) return true
+    if (!(await this.ensureHistogramMappings())) return false
+    try {
+      const stored = { type: 'object' as const, enabled: false }
+      await this.client.indices.putMapping({
+        index: LISTINGS_INDEX,
+        properties: {
+          docVersion: { type: 'integer' },
+          internetDisplay: { type: 'keyword' },
+          updatedOn: { type: 'date' },
+          listingEntryDate: { type: 'date' },
+          originalPrice: { type: 'float' },
+          imagesScore: { type: 'float', index: false },
+          openHouse: stored,
+          listPriceLog: stored,
+          estimate: stored,
+          lot: stored,
+          agents: stored,
+          permissions: stored,
+          duplicates: stored,
+          raw: stored,
+        },
+      })
+      this._searchMappingsReady = true
+      return true
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.warn('[elasticsearch] putMapping(search) failed:', msg)
+      return false
+    }
+  }
+
+  private _searchReady: { ok: boolean; at: number } | null = null
+
+  /**
+   * True when nearly every active doc carries the card fields (docVersion 2).
+   * Until a full copy has run, the results list stays on Repliers.
+   */
+  async searchReady(): Promise<boolean> {
+    const now = Date.now()
+    if (this._searchReady && now - this._searchReady.at < 10 * 60 * 1000) {
+      return this._searchReady.ok
+    }
+    let ok = false
+    try {
+      if (await this.ensureSearchMappings()) {
+        const [all, current] = await Promise.all([
+          this.client.count({ index: LISTINGS_INDEX, query: { term: { status: 'A' } } }),
+          this.client.count({
+            index: LISTINGS_INDEX,
+            query: {
+              bool: {
+                filter: [
+                  { term: { status: 'A' } },
+                  { range: { docVersion: { gte: SEARCH_DOC_VERSION } } },
+                ],
+              },
+            },
+          }),
+        ])
+        ok = all.count > 50_000 && current.count >= all.count * 0.99
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.warn('[elasticsearch] searchReady failed:', msg)
+    }
+    this._searchReady = { ok, at: now }
+    return ok
+  }
+
+  /**
+   * One results page in Repliers' response shape, or null to use Repliers.
+   */
+  async searchListings(
+    plan: EsSearchPlan,
+    clubNeighborhoods: string[] = []
+  ): Promise<{ page: number; numPages: number; pageSize: number; count: number; listings: object[] } | null> {
+    if (!(await this.searchReady())) return null
+    try {
+      const result = await this.client.search({
+        index: LISTINGS_INDEX,
+        from: plan.size ? plan.from : 0,
+        size: plan.size,
+        track_total_hits: true,
+        query: this.buildHistogramQuery(plan.filters, clubNeighborhoods),
+        sort: plan.sort as never,
+        _source_excludes: ['history', 'slug', 'location', 'syncedAt', 'docVersion', 'internetDisplay', 'listingEntryDate', 'displayPublic'],
+      })
+      const count =
+        typeof result.hits.total === 'number'
+          ? result.hits.total
+          : (result.hits.total?.value ?? 0)
+      const pageSize = plan.size
+      return {
+        page: pageSize ? Math.floor(plan.from / pageSize) + 1 : 1,
+        numPages: pageSize ? Math.ceil(count / pageSize) : 1,
+        pageSize,
+        count,
+        listings: result.hits.hits
+          .map((hit) => esDocToListing(hit._source as Record<string, unknown>))
+          .filter((l): l is Record<string, unknown> => l != null),
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.warn('[elasticsearch] searchListings failed:', msg)
+      return null
+    }
+  }
+
+  /**
+   * Search-bar address lookup: every typed word must match the street
+   * number, direction, street name, unit, city, ZIP or MLS number.
+   */
+  async typeahead(q: string, limit = 10): Promise<object[] | null> {
+    const tokens = typeaheadTokens(q)
+    if (!tokens.length) return []
+    if (!(await this.ensureSearchMappings())) return null
+    const visible = this.buildHistogramQuery({}, []) as { bool: Record<string, unknown> }
+    try {
+      const result = await this.client.search({
+        index: LISTINGS_INDEX,
+        size: Math.min(Math.max(limit, 1), 50),
+        query: {
+          bool: {
+            ...visible.bool,
+            // Off-market rows have no list price filter to pass.
+            filter: [],
+            must: tokens.map(typeaheadTokenQuery),
+          },
+        },
+        sort: [
+          { _score: { order: 'desc' } },
+          { listingEntryDate: { order: 'desc', missing: '_last' } },
+        ] as never,
+        _source: ['mlsNumber', 'boardId', 'address', 'listPrice', 'soldPrice', 'soldDate', 'lastStatus', 'status', 'standardStatus', 'type', 'permissions', 'location'],
+      })
+      return result.hits.hits
+        .map((hit) => esDocToListing(hit._source as Record<string, unknown>))
+        .filter((l): l is Record<string, unknown> => l != null)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.warn('[elasticsearch] typeahead failed:', msg)
+      return null
+    }
+  }
+
   /** Translate Repliers-shaped histogram filters into an ES bool query. */
   private buildHistogramQuery(
     filters: Record<string, unknown>,
@@ -657,6 +819,9 @@ export class ElasticsearchListingsService {
     const filterClauses: object[] = [{ exists: { field: 'listPrice' } }]
     const mustNot: object[] = [
       { term: { displayPublic: 'N' } },
+      // Seller opted out of internet display (Repliers drops these with
+      // displayInternetEntireListing=Y).
+      { term: { internetDisplay: 'N' } },
       { terms: { standardStatus: [...HIDDEN_STANDARD_STATUSES] } },
       EXCLUDED_STYLE_MUST_NOT,
       // lastStatus is only authoritative when standardStatus is missing. A
@@ -686,6 +851,9 @@ export class ElasticsearchListingsService {
       const n = typeof value === 'number' ? value : parseFloat(String(value ?? ''))
       return Number.isFinite(n) ? n : null
     }
+
+    const classes = esClassValues(filters['class'])
+    if (classes?.length) filterClauses.push({ terms: { class: classes } })
 
     const types = asStringList(filters['type']).map(normalizeListingType)
     if (types.length) filterClauses.push({ terms: { type: types } })
@@ -958,4 +1126,90 @@ function esDocToMapPin(src: Record<string, unknown> | null | undefined): Record<
       soldDate: timestamps['soldDate'],
     },
   }
+}
+
+
+/** Bump when toDoc gains fields the results list depends on. */
+export const SEARCH_DOC_VERSION = 2
+
+/** Card / scrubber fields stored so a results page needs no Repliers call. */
+function searchCardFields(listing: RplListingsSingle): Record<string, unknown> {
+  const src = listing as unknown as Record<string, unknown>
+  const rawSrc = (src['raw'] as Record<string, unknown> | undefined) ?? {}
+  const raw: Record<string, unknown> = {}
+  for (const key of ES_STORED_RAW_FIELDS) {
+    if (rawSrc[key] !== undefined && rawSrc[key] !== null) raw[key] = rawSrc[key]
+  }
+  const timestamps = (src['timestamps'] as Record<string, unknown> | undefined) ?? {}
+  const pick = (key: string) => (src[key] === undefined ? null : src[key])
+  return {
+    docVersion: SEARCH_DOC_VERSION,
+    internetDisplay: isInternetDisplayOptedOut(src as never) ? 'N' : 'Y',
+    listingEntryDate: timestamps['listingEntryDate'] || null,
+    updatedOn: pick('updatedOn'),
+    originalPrice: src['originalPrice'] != null ? parseFloat(String(src['originalPrice'])) || null : null,
+    imagesScore: Array.isArray(src['imagesScore']) ? src['imagesScore'] : null,
+    openHouse: pick('openHouse'),
+    listPriceLog: pick('listPriceLog'),
+    estimate: pick('estimate'),
+    lot: pick('lot'),
+    agents: pick('agents'),
+    permissions: pick('permissions'),
+    duplicates: pick('duplicates'),
+    raw,
+  }
+}
+
+/** ES doc → Repliers listing shape (map instead of geo_point, no nulls). */
+export function esDocToListing(src: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
+  if (!src?.['mlsNumber']) return null
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(src)) {
+    if (value === null || value === undefined) continue
+    if (['location', 'slug', 'syncedAt', 'docVersion', 'internetDisplay', 'listingEntryDate', 'displayPublic'].includes(key)) continue
+    out[key] = value
+  }
+  const loc = src['location'] as { lat?: number; lon?: number } | undefined
+  if (typeof loc?.lat === 'number' && typeof loc?.lon === 'number') {
+    out['map'] = { latitude: loc.lat, longitude: loc.lon }
+  }
+  if (out['raw'] && typeof out['raw'] === 'object' && !Object.keys(out['raw'] as object).length) {
+    delete out['raw']
+  }
+  return out
+}
+
+const DIRECTION_WORDS: Record<string, string> = {
+  north: 'N', south: 'S', east: 'E', west: 'W',
+  northeast: 'NE', northwest: 'NW', southeast: 'SE', southwest: 'SW',
+  n: 'N', s: 'S', e: 'E', w: 'W', ne: 'NE', nw: 'NW', se: 'SE', sw: 'SW',
+}
+
+export function typeaheadTokens(q: string): string[] {
+  return q
+    .toLowerCase()
+    .replace(/[#,]/g, ' ')
+    .split(/\s+/)
+    .map((t) => t.replace(/\.$/, ''))
+    .filter(Boolean)
+    .slice(0, 8)
+}
+
+/** One typed word: any address part, unit, ZIP or MLS number may match it. */
+export function typeaheadTokenQuery(token: string): object {
+  const should: object[] = [
+    { term: { 'address.streetNumber': { value: token, boost: 3 } } },
+    // "125" finds "125th"; "coqu" finds "Coquina".
+    { prefix: { 'address.streetName': { value: token } } },
+    { prefix: { 'address.city': { value: token } } },
+    { term: { 'address.unitNumber': { value: token, case_insensitive: true } } },
+    { prefix: { 'address.zip': { value: token } } },
+    { prefix: { mlsNumber: { value: token, case_insensitive: true, boost: 3 } } },
+  ]
+  const direction = DIRECTION_WORDS[token]
+  if (direction) {
+    should.push({ term: { 'address.streetDirectionPrefix': direction } })
+    should.push({ term: { 'address.streetDirection': direction } })
+  }
+  return { bool: { should, minimum_should_match: 1 } }
 }

@@ -1317,6 +1317,28 @@ router.get('/search', optionalAuth, async (req, res, next) => {
   }
 })
 
+/**
+ * GET /listings/typeahead?q=5115 nw 125&limit=10
+ * Address / MLS# matches from Elasticsearch for the site search bar.
+ * `available: false` = ES is down; the bar falls back to /listings/search.
+ */
+router.get('/typeahead', optionalAuth, async (req, res, next) => {
+  try {
+    const q = typeof req.query['q'] === 'string' ? req.query['q'].trim().slice(0, 100) : ''
+    const limitRaw = Number(req.query['limit'] ?? 10)
+    const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 1), 50) : 10
+    if (q.length < 3) return res.json({ available: true, listings: [] })
+    const result = await listingsService.typeahead({ q, limit, app_state: { user: req.user } })
+    res.set(
+      'Cache-Control',
+      req.user ? 'private, max-age=30' : 'public, max-age=60, stale-while-revalidate=120',
+    )
+    res.json(result)
+  } catch (err) {
+    next(err)
+  }
+})
+
 router.get('/count', optionalAuth, async (req, res, next) => {
   try {
     const { error, value } = listingCountSchema.validate(req.query)

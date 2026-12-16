@@ -26,6 +26,7 @@ import { getNiches } from '../services/niches.js'
 import type { SearchAreaBounds } from '../types/searchArea.js'
 import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
 import { priceSegments, type PriceRange } from '../lib/repliersPriceSegments.js'
+import { ES_STORED_RAW_FIELDS } from '../services/elasticsearch/listingSearchPlan.js'
 import { setInRedis, invalidatePattern, getFromRedis, setListingSingleInRedis } from '../lib/listingsRedisCache.js'
 import { refreshListingSitemapEsCache } from '../services/listingSitemapEs.js'
 import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
@@ -220,8 +221,30 @@ async function after429<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * Fields copied into ES: map pins, results cards (open house, price drop,
+ * estimate, agents) and the seller display flags the scrubber reads.
+ * Repliers caps `fields` at 500 characters.
+ */
+const ES_SYNC_FIELDS = [
+  'mlsNumber', 'status', 'lastStatus', 'standardStatus', 'listDate',
+  'soldPrice', 'listPrice', 'daysOnMarket', 'type', 'class',
+  'address', 'details', 'images', 'history', 'office', 'timestamps',
+  'boardId', 'map', 'permissions', 'originalPrice', 'listPriceLog',
+  'openHouse', 'estimate', 'lot', 'agents', 'updatedOn', 'imagesScore',
+  'photoCount', 'duplicates',
+  ...ES_STORED_RAW_FIELDS.map((key) => `raw.${key}`),
+].join(',')
+
+/** `recent` runs copy listings Repliers changed in this many minutes. */
+const RECENT_SYNC_WINDOW_MIN = 40
+const RECENT_SYNC_MAX_PAGES = 50
+
 router.post('/listings-sync', requireCronSecret, async (req: Request, res: Response) => {
   const startedAt = Date.now()
+  if (req.query['recent'] === '1' || req.query['recent'] === 'true') {
+    return syncRecentListings(res)
+  }
   const full =
     req.query['full'] === '1' ||
     req.query['full'] === 'true' ||
@@ -257,6 +280,7 @@ router.post('/listings-sync', requireCronSecret, async (req: Request, res: Respo
 
   try {
     await elasticsearchListingsService.ensureIndex()
+    await elasticsearchListingsService.ensureSearchMappings()
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
     res.status(500).json({ error: `Failed to ensure ES index: ${msg}` })
@@ -310,12 +334,7 @@ router.post('/listings-sync', requireCronSecret, async (req: Request, res: Respo
             pageNum: page,
             resultsPerPage: pageSize,
             listings: true,
-            fields: [
-              'mlsNumber', 'status', 'lastStatus', 'standardStatus', 'listDate',
-              'soldPrice', 'listPrice', 'daysOnMarket', 'type', 'class',
-              'address', 'details', 'images', 'history', 'office', 'timestamps',
-              'boardId', 'map', 'permissions'
-            ].join(',')
+            fields: ES_SYNC_FIELDS
           } as unknown as Parameters<typeof repliersListings.search>[0]))
 
           const listings = (result.listings || []) as Array<RplListingsSingle>
@@ -369,6 +388,84 @@ router.post('/listings-sync', requireCronSecret, async (req: Request, res: Respo
     console.error('[cron/listings-sync] sitemap ES refresh failed:', msg)
   })
 })
+
+/**
+ * `?recent=1` — every 15 minutes: newest Repliers changes first, stop at the
+ * first listing older than the window. Keeps the ES results list current
+ * without re-walking the day's ~24k updates.
+ */
+async function syncRecentListings(res: Response): Promise<void> {
+  const startedAt = Date.now()
+  const since = dayjs().subtract(RECENT_SYNC_WINDOW_MIN, 'minute')
+  const boardIds = config.settings.defaults.boardId
+  let indexed = 0
+  let skipped = 0
+  let excluded = 0
+  const errors: string[] = []
+
+  let mapParam: string | undefined
+  let excludePolygon: [number, number][][] | null = null
+  try {
+    const searchArea = await adminSettingsService.getSearchAreaConfig()
+    if (searchArea.bounds) mapParam = boundsToMapParam(searchArea.bounds)
+    excludePolygon = searchArea.excludePolygon ?? null
+  } catch {
+    // Non-fatal, same as the hourly run.
+  }
+  await elasticsearchListingsService.ensureIndex()
+  await elasticsearchListingsService.ensureSearchMappings()
+  const esScopeParams: Record<string, unknown> = {}
+  await applyClubCommunityScope(esScopeParams)
+
+  for (const boardId of boardIds) {
+    for (let page = 1; page <= RECENT_SYNC_MAX_PAGES; page++) {
+      try {
+        const result = await after429(() => repliersListings.search({
+          boardId: [boardId],
+          status: [RplStatus.A, RplStatus.U],
+          // A date: the day before also covers a UTC/ET day boundary.
+          minUpdatedOn: since.subtract(1, 'day').format('YYYY-MM-DD'),
+          sortBy: 'updatedOnDesc',
+          ...(mapParam ? { map: mapParam } : {}),
+          ...esScopeParams,
+          pageNum: page,
+          resultsPerPage: 100,
+          listings: true,
+          fields: ES_SYNC_FIELDS,
+        } as unknown as Parameters<typeof repliersListings.search>[0]))
+        const listings = (result.listings || []) as Array<RplListingsSingle>
+        const fresh = listings.filter((l) => {
+          const updated = (l as { updatedOn?: string }).updatedOn
+          return !updated || !dayjs(updated).isBefore(since)
+        })
+        const kept = fresh.filter((l) => {
+          if (isListingExcluded(l, excludePolygon)) { excluded++; return false }
+          return true
+        })
+        const out = await elasticsearchListingsService.bulkUpsert(kept.map((l) => ({ ...l, boardId })))
+        indexed += out.indexed
+        skipped += out.skipped
+        if (fresh.length < listings.length || page >= (result.numPages ?? 1)) break
+        await new Promise((r) => setTimeout(r, 300))
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err)
+        errors.push(`board ${boardId} page ${page}: ${msg}`)
+        break
+      }
+    }
+  }
+
+  res.json({
+    ok: true,
+    mode: 'recent',
+    indexed,
+    skipped,
+    excluded,
+    updatedSince: since.toISOString(),
+    durationMs: Date.now() - startedAt,
+    errors: errors.length ? errors : undefined,
+  })
+}
 
 /**
  * POST /cron/listings-sitemap-es-refresh

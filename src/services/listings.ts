@@ -33,6 +33,7 @@ import { applyClubCommunityScope, getClubNeighborhoods } from '../lib/clubCommun
 import { isExcludedPropertyStyle } from '../config/excludedPropertyStyles.js'
 import { SOUTH_FL_MAP } from '../lib/polygonSearch.js'
 import { rewriteZeroResultRawFilters } from './repliers/zeroResultRawFilters.js'
+import { esSearchPlan } from './elasticsearch/listingSearchPlan.js'
 import { MlsCityModel } from '../models/City.js'
 const debug = _debug('repliers:services:listings')
 
@@ -261,6 +262,17 @@ export default class ListingsService {
     )
   }
 
+  /**
+   * Search-bar address matches from the ES copy (actives + recent off-market),
+   * scrubbed like search. Null when ES is down; the bar keeps its Repliers lookup.
+   */
+  @scrubbed('listings')
+  async typeahead(params: { q: string; limit: number; app_state?: unknown }) {
+    const { elasticsearchListingsService } = await import('./instances.js')
+    const listings = await elasticsearchListingsService.typeahead(params.q, params.limit)
+    return { available: listings !== null, listings: listings ?? [] }
+  }
+
   @scrubbed('listings')
   async search(params: RplListingsSearchDto) {
     const t0 = Date.now()
@@ -285,6 +297,21 @@ export default class ListingsService {
       ;(rplParams as any).map = clampMapToSouthFl(rplParams.map as any)
     }
     this.ensureRequiredFields(rplParams, lean === true, trimToCallerFields)
+
+    // ── 0. Elasticsearch copy of the active listings ─────────────────────────
+    // Answers plain filter searches in one fast query, fresher than the 1 h
+    // result cache below. Anything it cannot answer exactly goes to Repliers.
+    const esPlan = esSearchPlan(rplParams as unknown as Record<string, unknown>)
+    if (esPlan) {
+      const tEs = Date.now()
+      const { elasticsearchListingsService } = await import('./instances.js')
+      const esResult = await elasticsearchListingsService.searchListings(esPlan)
+      if (esResult) {
+        console.log('[search:service] result=es', JSON.stringify({ esMs: Date.now() - tEs, count: esResult.count }))
+        return esResult
+      }
+    }
+
     // Full baths, not total. Rewrite before the cache key so a stored
     // minBaths=3 response (which included 2 full + 1 half) is not reused.
     const fullBathParams = rewriteZeroResultRawFilters(
