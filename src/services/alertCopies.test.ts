@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { cleanCcEmails, extraCopyRecipients, hasInvalidCc, MAX_CC_EMAILS } from './alertCopies.js'
+import {
+  applyHouseholdChoices,
+  cleanCcEmails,
+  extraCopyRecipients,
+  hasInvalidCc,
+  MAX_CC_EMAILS,
+} from './alertCopies.js'
 
 test('cleanCcEmails splits, lower-cases, drops bad and duplicate addresses', () => {
   assert.deepEqual(cleanCcEmails('A@x.com, b@y.com;  a@x.com nope c@z.org'), [
@@ -45,4 +51,18 @@ test('extraCopyRecipients: agent who is also CC gets one copy', () => {
     agentCopyEmail: 'agent@team.com',
   })
   assert.deepEqual(out, [{ email: 'agent@team.com', role: 'agent' }])
+})
+
+test('applyHouseholdChoices: unchecked stops copies, checked turns them back on', () => {
+  assert.deepEqual(
+    applyHouseholdChoices(['old@x.com', 'Spouse@x.com'], {
+      'spouse@x.com': true,
+      'Partner@X.com': false,
+      'bad-email': false,
+      'skip@x.com': 'no',
+    }),
+    ['old@x.com', 'partner@x.com'],
+  )
+  assert.deepEqual(applyHouseholdChoices(undefined, undefined), [])
+  assert.deepEqual(applyHouseholdChoices(['a@x.com'], ['a@x.com']), ['a@x.com'])
 })

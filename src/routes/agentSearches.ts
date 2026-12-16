@@ -79,7 +79,7 @@ router.get('/', async (req, res, next) => {
   }
 })
 
-/** POST /agent-searches { email, name, criteria, frequency, sendCurrentNow, notes, cc?, agentCopy? } */
+/** POST /agent-searches { email, name, criteria, frequency, sendCurrentNow, notes, cc?, agentCopy?, household? } */
 router.post('/', async (req, res, next) => {
   try {
     const ctx = agentContext(req)
@@ -101,7 +101,7 @@ router.put('/lead-auto', async (req, res, next) => {
   }
 })
 
-/** PATCH /agent-searches/:id { email, name?, criteria?, frequency?, status?, sendCurrentNow?, cc?, agentCopy? } */
+/** PATCH /agent-searches/:id { email, name?, criteria?, frequency?, status?, sendCurrentNow?, cc?, agentCopy?, household? } */
 router.patch('/:id', async (req, res, next) => {
   try {
     const ctx = agentContext(req)
