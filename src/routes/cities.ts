@@ -69,6 +69,29 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
  *    their own county, appended after the selected-county groups.
  *  - If neither is configured → return all published cities (backward-compat).
  */
+/**
+ * GET /cities/photo-coverage
+ * { coverage: { "weston": 0.69, ... } } keyed by lowercased city name without periods: share
+ * of active sale listings with Repliers photo scores, from the nightly sync.
+ * The site shows quality sort/filters only where most homes are scored.
+ */
+router.get('/photo-coverage', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const cities = await MlsCityModel.find(
+      { status: 'published', photoScoreCoverage: { $ne: null } },
+      { name: 1, photoScoreCoverage: 1 },
+    ).lean()
+    const coverage: Record<string, number> = {}
+    for (const c of cities) {
+      if (typeof c.photoScoreCoverage === 'number') coverage[c.name.replace(/\./g, '').trim().toLowerCase()] = c.photoScoreCoverage
+    }
+    res.set('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400')
+    res.json({ coverage })
+  } catch (err) {
+    next(err)
+  }
+})
+
 router.get('/by-county', async (_req: Request, res: Response, next: NextFunction) => {
   try {
     // Load search-area config to know which counties/cities are in scope.

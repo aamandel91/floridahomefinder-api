@@ -21,9 +21,10 @@ import { CommunityAliasModel } from '../models/CommunityAlias.js'
 import type { MergeType } from '../models/CommunityAlias.js'
 import { activeCities, activeCounties, mlsPlaceName, slugify } from '../config/activeMarkets.js'
 import { countyIsSelected } from '../lib/countyName.js'
-import { buildSubTypeFilters } from '../config/subTypes.js'
+import { PHOTO_SCORE_MIN_COVERAGE, buildSubTypeFilters, usesPhotoScores } from '../config/subTypes.js'
 import { getNiches } from '../services/niches.js'
-import { KITCHEN_OTHER, KITCHEN_PREMIUM_MIN_SALES, KITCHEN_UPDATED, buildKitchenPremium, ppsfGroupFrom } from '../services/kitchenPremium.js'
+import { ROOM_OTHER, ROOM_PREMIUM_MIN_SALES, ROOM_PREMIUM_ROOMS, ROOM_UPDATED, SQFT_BANDS, buildRoomPremium, ppsfGroupFrom } from '../services/roomPremiums.js'
+import type { IRoomPremium } from '../models/City.js'
 import type { SearchAreaBounds } from '../types/searchArea.js'
 import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
 import { priceSegments, type PriceRange } from '../lib/repliersPriceSegments.js'
@@ -857,10 +858,37 @@ router.post(
           }
         }
 
+        // 4a. Share of active sale listings with Repliers photo scores (Miami
+        // MLS yes, Beaches MLS no). Photo-score niches only count above
+        // PHOTO_SCORE_MIN_COVERAGE; the site hides quality sort/filters
+        // below 50% (web qualityScoresAvailable).
+        let photoScoreCoverage: number | null = null
+        if (totalCount > 0) {
+          try {
+            const scored = (await repliersListings.search(
+              {
+                ...cityBaseScope,
+                standardStatus: activeCs,
+                boardId: boardIds,
+                listings: false,
+                resultsPerPage: 1,
+                minQuality: 1,
+              } as unknown as Parameters<typeof repliersListings.search>[0],
+              false,
+            )) as unknown as { count?: number }
+            photoScoreCoverage = Math.round(((scored.count ?? 0) / totalCount) * 1000) / 1000
+          } catch (covErr: unknown) {
+            const msg = covErr instanceof Error ? covErr.message : String(covErr)
+            errors.push(`${entry.name}/photo-score-coverage: ${msg}`)
+          }
+        }
+        const photoScoresCovered = (photoScoreCoverage ?? 0) >= PHOTO_SCORE_MIN_COVERAGE
+
         // 4. Per-subtype counts and median prices
         const subTypeCounts: Record<string, number> = {}
         const subTypeMedianPrices: Record<string, number> = {}
         for (const subType of niches) {
+          if (!photoScoresCovered && usesPhotoScores(subType)) continue
           try {
             const filters = buildSubTypeFilters(subType)
             // buildSubTypeFilters supplies type (sale/lease) + style etc. —
@@ -894,12 +922,17 @@ router.post(
           }
         }
 
-        // 5. "What an updated kitchen is worth": sold single-family $/sq ft,
-        // kitchen rated Excellent vs Average or lower (photo room scores).
-        // The second call is skipped when the first has too few rated sales.
-        let kitchenPremium: ReturnType<typeof buildKitchenPremium> = null
+        // 5. "What updated kitchens / bathrooms are worth": sold single-family
+        // $/sq ft, room rated Excellent vs Average or lower, within size bands.
+        // One unbanded call per room first; the 8 banded calls are skipped when
+        // the city has too few rated sales (Beaches MLS cities today).
+        const roomPremiums: { kitchen?: IRoomPremium; bathroom?: IRoomPremium } = {}
         try {
-          const soldPpsf = async (kitchenQuality: readonly string[]) =>
+          const soldPpsf = async (
+            param: string,
+            values: readonly string[],
+            band?: readonly [number, number],
+          ) =>
             ppsfGroupFrom(
               (await repliersListings.search(
                 {
@@ -907,7 +940,9 @@ router.post(
                   standardStatus: [RplStandardStatus.Closed],
                   minSoldDate: dayjs().subtract(12, 'month').format('YYYY-MM-DD'),
                   style: ['Single Family Residence'],
-                  kitchenQuality: [...kitchenQuality],
+                  [param]: [...values],
+                  ...(band?.[0] ? { minSqft: band[0] } : {}),
+                  ...(band?.[1] ? { maxSqft: band[1] } : {}),
                   boardId: boardIds,
                   listings: false,
                   resultsPerPage: 1,
@@ -916,13 +951,22 @@ router.post(
                 false,
               )) as unknown as Parameters<typeof ppsfGroupFrom>[0],
             )
-          const updated = await soldPpsf(KITCHEN_UPDATED)
-          if ((updated.count ?? 0) >= KITCHEN_PREMIUM_MIN_SALES) {
-            kitchenPremium = buildKitchenPremium(updated, await soldPpsf(KITCHEN_OTHER))
+          for (const { room, param } of ROOM_PREMIUM_ROOMS) {
+            const all = await soldPpsf(param, ROOM_UPDATED)
+            if ((all.count ?? 0) < ROOM_PREMIUM_MIN_SALES) continue
+            const bands = []
+            for (const band of SQFT_BANDS) {
+              bands.push({
+                updated: await soldPpsf(param, ROOM_UPDATED, band),
+                other: await soldPpsf(param, ROOM_OTHER, band),
+              })
+            }
+            const premium = buildRoomPremium(bands)
+            if (premium) roomPremiums[room] = premium
           }
-        } catch (kpErr: unknown) {
-          const msg = kpErr instanceof Error ? kpErr.message : String(kpErr)
-          errors.push(`${entry.name}/kitchen-premium: ${msg}`)
+        } catch (rpErr: unknown) {
+          const msg = rpErr instanceof Error ? rpErr.message : String(rpErr)
+          errors.push(`${entry.name}/room-premiums: ${msg}`)
         }
 
         // 6. Upsert City document
@@ -940,9 +984,12 @@ router.post(
               neighborhoods,
               subTypeCounts,
               subTypeMedianPrices,
-              kitchenPremium,
+              roomPremiums: Object.keys(roomPremiums).length ? roomPremiums : null,
+              photoScoreCoverage,
               pageDataUpdatedAt: new Date(),
             },
+            // Replaced by roomPremiums (size-matched, kitchen + bathroom).
+            $unset: { kitchenPremium: 1 },
             $setOnInsert: {
               name: entry.name,
               slug,
