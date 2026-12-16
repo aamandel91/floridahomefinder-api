@@ -29,6 +29,7 @@ import {
   findPersonRoutingByEmail,
   listStageNames,
   listUsers,
+  sendEmailToPerson,
   type SureSendUser,
 } from './suresend.js'
 import {
@@ -223,7 +224,11 @@ export async function matchesForAgent(user: ToolUser) {
     await Promise.all(
       leads.slice(i, i + 5).map(async (lead) => {
         try {
-          ;(lead as { stage?: string }).stage = (await routing(lead.email))?.stage || undefined
+          const person = await routing(lead.email)
+          Object.assign(lead, {
+            stage: person?.stage || undefined,
+            phone: person?.phone || undefined,
+          })
         } catch {
           // No stage: the lead still shows, under "No stage".
         }
@@ -330,6 +335,62 @@ export async function alertLeadOwner(user: ToolUser, mlsNumber: string, buyerEma
     { upsert: true },
   )
   return { ok: true, dryRun: false, ownerName: buyer.owner.agentName, message: 'Alert sent.' }
+}
+
+// ── Send a home to a lead: Text (logged) and Email (sent) buttons ─────────
+
+/** Pure: the message for one home, same wording as the tool's Copy text. Exported for tests. */
+export function homeMessage(
+  home: { address?: string; mlsNumber: string; listPrice: number; trigger?: string; url?: string },
+  leadName?: string,
+): string {
+  const first = (leadName || '').trim().split(/\s+/)[0] || ''
+  const hi = first ? `Hi ${first}, ` : ''
+  const what = home.trigger === 'price_drop' ? 'just dropped its price and' : 'just hit the market and'
+  return `${hi}${hi ? 'this' : 'This'} home ${what} looks like a great fit for you: ${
+    home.address || `MLS ${home.mlsNumber}`
+  }, ${money(home.listPrice)}. ${home.url || ''}`.trim()
+}
+
+type SendResult = { ok: true; message: string } | { ok: false; status: number; error: string }
+
+/** The newest match of this home for this lead, and the lead in SureSend. */
+async function matchedHome(buyerEmail: string, mlsNumber: string) {
+  const email = buyerEmail.toLowerCase()
+  const hit = await ReverseProspectHitModel.findOne({ email, mlsNumber }).sort({ createdAt: -1 }).lean()
+  if (!hit) return { error: 'That home is not a match for this lead.' }
+  const person = await routing(email)
+  if (!person) return { error: 'This lead is not in SureSend.' }
+  const name = (await SiteUserModel.findOne({ email }, { name: 1 }).lean())?.name
+  const home = {
+    mlsNumber,
+    address: hit.address as string | undefined,
+    listPrice: hit.listPrice as number,
+    trigger: hit.trigger as string | undefined,
+    url: listingUrl(mlsNumber),
+  }
+  return { person, name: name as string | undefined, home }
+}
+
+/** Email button: sends the home to the lead from SureSend, as the agent. */
+export async function emailHomeToLead(user: ToolUser, buyerEmail: string, mlsNumber: string): Promise<SendResult> {
+  const m = await matchedHome(buyerEmail, mlsNumber)
+  if ('error' in m) return { ok: false, status: 404, error: m.error! }
+  await sendEmailToPerson({
+    personId: m.person.id,
+    userId: user.id,
+    subject: m.home.trigger === 'price_drop' ? `Price improvement: ${m.home.address || 'a home for you'}` : `New listing: ${m.home.address || 'a home for you'}`,
+    body: homeMessage(m.home, m.name),
+  })
+  return { ok: true, message: 'Email sent.' }
+}
+
+/** Text button: the agent's own Messages app sends it; this logs it on the lead. */
+export async function logHomeText(buyerEmail: string, mlsNumber: string): Promise<SendResult> {
+  const m = await matchedHome(buyerEmail, mlsNumber)
+  if ('error' in m) return { ok: false, status: 404, error: m.error! }
+  await createNoteForPerson(m.person.id, 'Texted a home (reverse prospecting)', homeMessage(m.home, m.name))
+  return { ok: true, message: 'Logged.' }
 }
 
 function escapeHtml(s: string): string {
