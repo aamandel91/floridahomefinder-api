@@ -46,7 +46,7 @@ const optionsShape = {
   soldMonths: z
     .number()
     .optional()
-    .describe('Sold-within window in months (default 6). Widens to 12 if sparse.'),
+    .describe('Sold-within window in months (default 12).'),
   livingAreaPct: z
     .number()
     .optional()
