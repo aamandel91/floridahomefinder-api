@@ -2,6 +2,8 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import config from '../config.js'
 import {
   alertLeadOwner,
+  emailHomeToLead,
+  logHomeText,
   matchesForAgent,
   matchesForLead,
   myListingBuyers,
@@ -98,6 +100,32 @@ router.post('/alert-owner', async (req, res) => {
     fail(res, err)
   }
 })
+
+/** POST /agent-tools/send-email and /log-text { userId, mlsNumber, buyerEmail } */
+for (const [path, run] of [
+  ['/send-email', (req: Request, mls: string, email: string) => emailHomeToLead(toolUser(req), email, mls)],
+  ['/log-text', (_req: Request, mls: string, email: string) => logHomeText(email, mls)],
+] as const) {
+  router.post(path, async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>
+    const mlsNumber = typeof body['mlsNumber'] === 'string' ? body['mlsNumber'].trim() : ''
+    const buyerEmail = typeof body['buyerEmail'] === 'string' ? body['buyerEmail'].trim().toLowerCase() : ''
+    if (!mlsNumber || !/@/.test(buyerEmail)) {
+      res.status(400).json({ error: 'mlsNumber and buyerEmail are required' })
+      return
+    }
+    try {
+      const result = await run(req, mlsNumber, buyerEmail)
+      if ('error' in result) {
+        res.status(result.status).json({ error: result.error })
+        return
+      }
+      res.json(result)
+    } catch (err) {
+      fail(res, err)
+    }
+  })
+}
 
 /** GET /agent-tools/address?q= — county-record address suggestions (seller presentation). */
 router.get('/address', async (req, res) => {

@@ -800,11 +800,13 @@ export async function findPersonIdByEmail(email: string): Promise<string | null>
 /** A person's id, stage, assigned agent and pond by exact email. Null when no match. */
 export async function findPersonRoutingByEmail(
   email: string,
-): Promise<{ id: string; stage?: string; assignedUserId?: string; pondId?: string } | null> {
+): Promise<{ id: string; stage?: string; assignedUserId?: string; pondId?: string; phone?: string } | null> {
   const normalized = email.trim().toLowerCase()
   if (!normalized) return null
   const hit = (await searchByEmail(normalized))[0]
-  return hit ? { id: hit.id, stage: hit.stage, assignedUserId: hit.assignedUserId, pondId: hit.pondId } : null
+  if (!hit) return null
+  const phone = (hit.phones?.find((p) => p.isPrimary) || hit.phones?.[0])?.value
+  return { id: hit.id, stage: hit.stage, assignedUserId: hit.assignedUserId, pondId: hit.pondId, ...(phone ? { phone } : {}) }
 }
 
 let relationshipsLogged = false
@@ -977,6 +979,27 @@ export async function createNoteForPerson(
   await request('/notes', {
     method: 'POST',
     body: JSON.stringify({ personId, subject, body, ...(isHtml ? { isHtml: true } : {}) }),
+  })
+}
+
+/**
+ * Send an email to a contact through the team's default SureSend email
+ * provider, attributed to the agent (userId). POST /emailMessages?send=true.
+ */
+export async function sendEmailToPerson(input: {
+  personId: string
+  userId?: string
+  subject: string
+  body: string
+}): Promise<void> {
+  await request('/emailMessages?send=true', {
+    method: 'POST',
+    body: JSON.stringify({
+      personId: input.personId,
+      ...(input.userId ? { userId: input.userId } : {}),
+      subject: input.subject,
+      body: input.body,
+    }),
   })
 }
 

@@ -1,7 +1,7 @@
 import './reverseProspecting.env.js'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildOwnerAlert, classifyOwner, publicDemand, rankBuyers, summarizeDemand, MAX_BUYERS_PER_LISTING } from './agentTools.js'
+import { buildOwnerAlert, classifyOwner, homeMessage, publicDemand, rankBuyers, summarizeDemand, MAX_BUYERS_PER_LISTING } from './agentTools.js'
 import { PRICE_TOLERANCE } from './areaBuyers.js'
 
 const names = (id: string) => ({ u2: 'Pat Owner' })[id]
@@ -75,5 +75,16 @@ describe('summarizeDemand', () => {
     const d = { total: 2, savedSearch: 2, browsing: 0, activeLast30Days: 0, priceLow: 1, priceHigh: 2 }
     assert.equal(publicDemand(d), null)
     assert.deepEqual(publicDemand({ ...d, total: 3 }), { count: 3, savedSearch: 2, browsing: 0, activeLast30Days: 0, priceLow: 1, priceHigh: 2 })
+  })
+})
+
+describe('homeMessage', () => {
+  const home = { mlsNumber: 'M1', address: '1 Main St, Boca Raton', listPrice: 650000, url: 'https://x/listing/M1' }
+  it('greets by first name and says why it is news', () => {
+    assert.equal(
+      homeMessage({ ...home, trigger: 'price_drop' }, 'Jane Carter'),
+      'Hi Jane, this home just dropped its price and looks like a great fit for you: 1 Main St, Boca Raton, $650,000. https://x/listing/M1',
+    )
+    assert.match(homeMessage({ ...home, trigger: 'new' }), /^This home just hit the market and/)
   })
 })
