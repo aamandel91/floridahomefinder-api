@@ -5,6 +5,7 @@ import {
 } from '../../config/excludedPropertyStyles.js'
 import {
   applyExcludedPropertyTypes,
+  EXCLUDED_PROPERTY_TYPES,
   scrubExcludedPropertyTypes,
 } from '../../config/excludedPropertyTypes.js'
 import { rewriteZeroResultRawFilters } from './zeroResultRawFilters.js'
@@ -263,6 +264,23 @@ export default class RepliersListings extends RepliersBase {
     scrubExcludedPropertyStyles(response)
     scrubExcludedPropertyTypes(response)
     return response
+  }
+  /**
+   * Which of these MLS numbers are commercial listings. Returns MLS numbers
+   * only, never listing rows: used to delete stored copies made before the
+   * no-commercial rule (sold sitemap index).
+   */
+  public async commercialMlsNumbers(mlsNumbers: string[], boardId: number[]): Promise<Set<string>> {
+    if (!mlsNumbers.length) return new Set()
+    const response = await this.request<RplListingsSearchResponse>('GET', '/listings', {
+      mlsNumber: mlsNumbers,
+      boardId,
+      propertyType: [...EXCLUDED_PROPERTY_TYPES],
+      status: ['A', 'U'],
+      fields: 'mlsNumber',
+      resultsPerPage: 100,
+    })
+    return new Set((response.listings ?? []).map((l) => l.mlsNumber))
   }
   public similar(params: RplListingsSimilarRequest) {
     const { propertyId, ...otherParams } = params

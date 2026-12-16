@@ -110,3 +110,13 @@ test('wiring: webhook listing alerts skip commercial', () => {
   const s = src('services/listingAlerts.ts')
   assert.match(s, /if \(isCommercialListing\(listing\)\) return/)
 })
+
+test('wiring: the sold sitemap index purges commercial rows saved before the rule', () => {
+  const s = src('services/soldListingIndex.ts')
+  assert.match(s, /const commercialPurged = await purgeCommercialRows\(state\)/)
+  assert.match(s, /SoldListingIndexModel\.deleteMany\(\{ _id: \{ \$in: ids \} \}\)/)
+  const r = src('services/repliers/listings.ts')
+  // The lookup returns MLS numbers only, never listing rows.
+  assert.match(r, /fields: 'mlsNumber',/)
+  assert.match(r, /return new Set\(\(response\.listings \?\? \[\]\)\.map\(\(l\) => l\.mlsNumber\)\)/)
+})
