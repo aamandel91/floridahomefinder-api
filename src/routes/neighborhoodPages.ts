@@ -2,11 +2,13 @@ import { Router, Request, Response, NextFunction } from 'express'
 import joi from 'joi'
 import { requireAdminApi } from '../middleware/auth.js'
 import {
+  getCondoBuildingPagesSettings,
   getNeighborhoodPagesSettings,
   getPublicNeighborhoodPage,
   listNeighborhoodPagesForAdmin,
   listPublicNeighborhoodPages,
   mergeNeighborhoodPages,
+  saveCondoBuildingPagesSettings,
   saveNeighborhoodPagesSettings,
   splitNeighborhoodName,
   syncAllNeighborhoodPages,
@@ -19,9 +21,11 @@ import {
  *   GET  /neighborhood-pages?city=boca-raton   public: approved pages (city links, sitemap)
  *   GET  /neighborhood-pages/:city/:slug       public: one approved page
  *
- *   GET  /neighborhood-pages/admin             admin: review list (?city&status&qualifies&q)
+ *   GET  /neighborhood-pages/admin             admin: review list (?city&status&kind&qualifies&q)
  *   GET  /neighborhood-pages/admin/settings    admin: price floor + min homes
  *   PUT  /neighborhood-pages/admin/settings
+ *   GET  /neighborhood-pages/admin/building-settings   admin: condo building floor
+ *   PUT  /neighborhood-pages/admin/building-settings
  *   PUT  /neighborhood-pages/admin/:id         admin: rename / URL / status / write-up / spellings
  *   POST /neighborhood-pages/admin/merge       admin: { targetId, sourceIds }
  *   POST /neighborhood-pages/admin/:id/split   admin: { mlsName } moves one spelling to its own page
@@ -37,6 +41,12 @@ const settingsSchema = joi.object({
   minActive: joi.number().integer().min(0).max(1000).required(),
 })
 
+const buildingSettingsSchema = joi.object({
+  minMedianPrice: joi.number().integer().min(0).max(100_000_000).required(),
+  minSales: joi.number().integer().min(1).max(1000).required(),
+  months: joi.number().integer().min(12).max(120).required(),
+})
+
 const editSchema = joi
   .object({
     name: joi.string().trim().min(2).max(80),
@@ -48,6 +58,7 @@ const editSchema = joi
       .pattern(/^\d{5}$/, { invert: true })
       .invalid('schools', 'market-report', 'neighborhoods', 'near', 'compare'),
     status: joi.string().valid('suggested', 'approved', 'excluded'),
+    kind: joi.string().valid('neighborhood', 'building'),
     writeUp: joi.string().allow('').max(20_000),
     writeUpStatus: joi.string().valid('none', 'draft', 'approved'),
     mlsNames: joi.array().items(joi.string().trim().min(1).max(100)).min(1).max(200),
@@ -62,6 +73,7 @@ router.get('/admin', requireAdminApi, async (req: Request, res: Response, next: 
       await listNeighborhoodPagesForAdmin({
         citySlug: typeof q['city'] === 'string' ? q['city'] : undefined,
         status: typeof q['status'] === 'string' ? q['status'] : undefined,
+        kind: typeof q['kind'] === 'string' ? q['kind'] : undefined,
         qualifies: q['qualifies'] === '1' || q['qualifies'] === 'true',
         q: typeof q['q'] === 'string' ? q['q'].slice(0, 100) : undefined,
       }),
@@ -84,6 +96,24 @@ router.put('/admin/settings', requireAdminApi, async (req: Request, res: Respons
     const { error, value } = settingsSchema.validate(req.body ?? {})
     if (error) return res.status(400).json({ error: error.message })
     res.json({ settings: await saveNeighborhoodPagesSettings(value, req.user?.email) })
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.get('/admin/building-settings', requireAdminApi, async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json({ settings: await getCondoBuildingPagesSettings() })
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.put('/admin/building-settings', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { error, value } = buildingSettingsSchema.validate(req.body ?? {})
+    if (error) return res.status(400).json({ error: error.message })
+    res.json({ settings: await saveCondoBuildingPagesSettings(value, req.user?.email) })
   } catch (err) {
     next(err)
   }
