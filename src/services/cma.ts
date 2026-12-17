@@ -321,6 +321,8 @@ interface ComparableProperty {
   photoUrl?: string
   /** Dedup key: street + unit + city + zip (lowered). */
   addressKey?: string
+  /** MLS PoolPrivateYN; undefined when the MLS left it blank. */
+  pool?: boolean
 }
 
 function formatListingAddress(address: Record<string, unknown> | undefined): string {
@@ -404,7 +406,7 @@ async function fetchComparables(
     // Repliers reads `radius` in km unless radiusUnit is set.
     radiusUnit: 'mi',
     resultsPerPage: 50,
-    fields: 'mlsNumber,soldPrice,listPrice,address,details,map,boardId,soldDate,lastStatus,images',
+    fields: 'mlsNumber,soldPrice,listPrice,address,details,map,boardId,soldDate,lastStatus,images,raw.PoolPrivateYN',
     displayInternetEntireListing: 'Y',
   }
   if (fetch.nearestFirst) params.sortBy = 'distanceAsc'
@@ -479,6 +481,7 @@ function mapComp(l: unknown): ComparableProperty {
   const address = (listing.address ?? {}) as Record<string, unknown>
 
   const soldPrice = parseFloat(String(listing.soldPrice ?? 0))
+  const extras = (listing.raw ?? listing.mlsExtras ?? {}) as Record<string, unknown>
   const sqft = parseFloat(String(details.sqft ?? details.grossArea ?? 0)) || undefined
   const beds = parseFloat(String(details.numBedrooms ?? details.numBeds ?? 0)) || undefined
   const baths = parseFloat(String(details.numBathrooms ?? details.numBaths ?? 0)) || undefined
@@ -505,7 +508,40 @@ function mapComp(l: unknown): ComparableProperty {
     long,
     soldDate,
     photoUrl: firstPhotoUrl(listing.images),
+    pool: yesNo(extras['PoolPrivateYN']),
   }
+}
+
+function yesNo(value: unknown): boolean | undefined {
+  const v = String(value ?? '').trim().toLowerCase()
+  if (v === 'true' || v === 'y' || v === 'yes') return true
+  if (v === 'false' || v === 'n' || v === 'no') return false
+  return undefined
+}
+
+/**
+ * Private pool from the form's pool answer: undefined when not answered.
+ * Community / association pools alone don't count.
+ */
+export function hasPrivatePool(answer?: string): boolean | undefined {
+  const v = (answer ?? '').trim().toLowerCase()
+  if (!v) return undefined
+  if (v === 'none') return false
+  if (v.includes('private')) return true
+  return !v.includes('community') && !v.includes('association')
+}
+
+/**
+ * A private pool adds ~5%: on 2,034 Beaches sales (Sep-Dec 2026) shifting a
+ * comp's $/sqft 5% when only one of the two has a pool cut the median miss
+ * 10.5% -> 10.2% (3% and 10% did less). Waterfront was tested the same way and
+ * made it worse (canal vs ocean vs lake vary too much), so it is not adjusted.
+ */
+export const POOL_ADJUSTMENT = 0.05
+
+export function poolFactor(subjectPool: boolean | undefined, compPool: boolean | undefined): number {
+  if (subjectPool === undefined || compPool === undefined || subjectPool === compPool) return 1
+  return subjectPool ? 1 + POOL_ADJUSTMENT : 1 - POOL_ADJUSTMENT
 }
 
 // ─── Core estimate calculator ─────────────────────────────────────────────────
@@ -541,6 +577,7 @@ function computeFromComps(
   }
 
   const totalWeight = scored.reduce((s, x) => s + x.score, 0)
+  const subjectPool = hasPrivatePool(subject.swimmingPool)
 
   let estimatedValue: number
   let pricePerSqft: number | undefined
@@ -553,7 +590,10 @@ function computeFromComps(
       // Weighted median, not mean: one odd sale (teardown, luxury rebuild)
       // can't drag the value.
       const weightedPpsf = weightedMedian(
-        validPpsf.map((x) => ({ value: x.comp.soldPrice / x.comp.sqft!, weight: x.score })),
+        validPpsf.map((x) => ({
+          value: (x.comp.soldPrice / x.comp.sqft!) * poolFactor(subjectPool, x.comp.pool),
+          weight: x.score,
+        })),
       )
       pricePerSqft = Math.round(weightedPpsf)
       estimatedValue = Math.round(weightedPpsf * subject.sqft)
