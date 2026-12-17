@@ -13,6 +13,7 @@ import {
   type IHomeValueSubscription,
 } from '../models/HomeValueSubscription.js'
 import { dueThisHour } from './alertTiming.js'
+import { lastRunHour, spacedOut } from './recentEmails.js'
 import { runCma, type CmaComparable, type CmaResult } from './cma.js'
 import { createCmaReport } from './cmaReport.js'
 import { publicSellerDemand } from './agentTools.js'
@@ -360,7 +361,8 @@ export async function unsubscribeByToken(
 
 /**
  * `bestHour` (scheduled hourly run): a due update waits for the owner's usual
- * hour that day (defaultHour without enough history); nextSendAt keeps it
+ * hour that day (defaultHour without enough history) and at least 2 hours
+ * after any other email we sent them (recentEmails.ts); nextSendAt keeps it
  * from going twice, so a missed hour is made up later the same day.
  */
 export async function processDueHomeValueUpdates(limit = 25, opts: { bestHour?: { defaultHour: number } } = {}): Promise<{
@@ -379,7 +381,10 @@ export async function processDueHomeValueUpdates(limit = 25, opts: { bestHour?: 
   })
     .sort({ nextSendAt: 1 })
     .limit(opts.bestHour ? 2000 : max)
-  if (opts.bestHour) due = (await dueThisHour(due, opts.bestHour.defaultHour, now, true)).slice(0, max)
+  if (opts.bestHour) {
+    due = await dueThisHour(due, opts.bestHour.defaultHour, now, true)
+    due = (await spacedOut(due, now, lastRunHour(opts.bestHour.defaultHour))).slice(0, max)
+  }
 
   let sent = 0
   let failed = 0

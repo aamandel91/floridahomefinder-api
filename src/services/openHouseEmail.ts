@@ -21,7 +21,8 @@ import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
 import { signEngagementToken } from '../lib/emailEngagementToken.js'
 import { RplStatus } from '../types/repliers.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
-import { dueThisHour } from './alertTiming.js'
+import { dueThisHour, startOfEasternDay } from './alertTiming.js'
+import { lastRunHour, spacedOut } from './recentEmails.js'
 import { filtersToListingsSearchParams } from './crmSavedSearchBatch.js'
 import { savedSearchCriteriaKey } from './savedSearchCriteria.js'
 import { emailEnabled } from './emailSwitches.js'
@@ -124,9 +125,10 @@ export type OpenHouseRunResult = {
  * run to one buyer (a test send still needs live + SureSend unless dryRun).
  */
 /**
- * `bestHour`: the scheduled hourly run sends only to buyers whose usual hour
- * is now (defaultHour for buyers without enough history; alertTiming.ts).
- * A manual run sends to everyone.
+ * `bestHour`: the scheduled hourly run sends to each buyer once that day,
+ * from their usual hour on (defaultHour without enough history;
+ * alertTiming.ts), at least 2 hours after any other email we sent them
+ * (recentEmails.ts). A manual run sends to everyone.
  */
 export async function processOpenHouseEmails(
   opts: { dryRun?: boolean; onlyEmail?: string; now?: Date; bestHour?: { defaultHour: number } } = {},
@@ -141,8 +143,32 @@ export async function processOpenHouseEmails(
 
   const userQuery: Record<string, unknown> = { openHouseEmailsOff: { $ne: true } }
   if (opts.onlyEmail) userQuery['email'] = opts.onlyEmail.trim().toLowerCase()
-  let users = await SiteUserModel.find(userQuery).select('email name favorites').lean()
-  if (opts.bestHour) users = await dueThisHour(users, opts.bestHour.defaultHour, now)
+  let users = await SiteUserModel.find(userQuery).select('email name favorites openHouseEmailCheckedAt').lean()
+  if (opts.bestHour) {
+    // Hourly run: buyers whose usual hour has come, not handled yet today,
+    // and not emailed by us in the last 2 hours (they wait for a later run).
+    const today = startOfEasternDay(now)
+    users = users.filter((u) => !(u.openHouseEmailCheckedAt && u.openHouseEmailCheckedAt >= today))
+    users = await dueThisHour(users, opts.bestHour.defaultHour, now, true)
+    users = await spacedOut(users, now, lastRunHour(opts.bestHour.defaultHour))
+  }
+  const out = await runOpenHouseEmails(users, opts, now, window, live, result, skip)
+  // Handled for today (a run that stopped early, e.g. no DNC pond, retries next hour).
+  if (opts.bestHour && !opts.dryRun && !out.reason && users.length) {
+    await SiteUserModel.updateMany({ _id: { $in: users.map((u) => u._id) } }, { $set: { openHouseEmailCheckedAt: now } })
+  }
+  return out
+}
+
+async function runOpenHouseEmails(
+  users: Array<{ _id: unknown; email: string; name?: string; favorites?: unknown[] }>,
+  opts: { dryRun?: boolean },
+  now: Date,
+  window: ReturnType<typeof weekendWindow>,
+  live: boolean,
+  result: OpenHouseRunResult,
+  skip: (why: string) => void,
+): Promise<OpenHouseRunResult> {
   const searches = await SavedSearchModel.find(
     {
       userId: { $in: users.map((u) => u._id) },
