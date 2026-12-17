@@ -72,7 +72,7 @@ const DEFAULTS: Record<
   city: {
     title_template: '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR}) | {BRAND}',
     description_template:
-      '{BRAND} has {COUNT} homes for sale in {CITY}, {STATE_FULL}. Every MLS listing, updated every 15 minutes.'
+      'There are currently {COUNT} homes for sale in {CITY}, {STATE_FULL}. Every MLS listing, updated every 15 minutes.'
   },
   city_subtype: {
     title_template: '{COUNT} {SUBTYPE_PLURAL} {INTENT_TITLE} in {CITY}, {STATE} ({YEAR})',
