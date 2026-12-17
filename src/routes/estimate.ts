@@ -12,7 +12,7 @@ import { requireAuth, optionalAuth } from '../middleware/auth.js'
 import { estimateService } from '../services/instances.js'
 import { CMA_BOARD_IDS, runCma, stylesForPropertyType } from '../services/cma.js'
 import { valueConfidence } from '../services/cmaRange.js'
-import { blendEstimate, lookupLastSale } from '../services/estimateBlend.js'
+import { applyListPrice, blendEstimate, lookupActiveListPrice, lookupLastSale } from '../services/estimateBlend.js'
 
 const router = Router()
 
@@ -61,6 +61,8 @@ router.post('/', optionalAuth, async (req, res, next) => {
         yearBuilt?: number
         swimmingPool?: string
         seniorCommunity?: boolean
+        lotSqft?: number
+        garageSpaces?: number
       }
       /** Owner's answer: dated | average | updated | renovated. */
       condition?: string
@@ -84,6 +86,14 @@ router.post('/', optionalAuth, async (req, res, next) => {
       boardIds: CMA_BOARD_IDS,
     })
 
+    const listPricePromise = lookupActiveListPrice({
+      streetNumber: body.address?.streetNumber,
+      streetName: body.address?.streetName,
+      unitNumber: body.address?.unitNumber,
+      zip: body.address?.zip,
+      boardIds: CMA_BOARD_IDS,
+    })
+
     const result = await runCma({
       address: {
         fullText: body.fullAddress,
@@ -103,6 +113,10 @@ router.post('/', optionalAuth, async (req, res, next) => {
         swimmingPool: body.details?.swimmingPool,
         seniorCommunity:
           typeof body.details?.seniorCommunity === 'boolean' ? body.details.seniorCommunity : undefined,
+        lotSqft: Number(body.details?.lotSqft) > 0 ? Number(body.details?.lotSqft) : undefined,
+        garageSpaces: Number.isFinite(Number(body.details?.garageSpaces)) && body.details?.garageSpaces != null
+          ? Number(body.details.garageSpaces)
+          : undefined,
       },
       lat: body.lat,
       long: body.long,
@@ -121,14 +135,14 @@ router.post('/', optionalAuth, async (req, res, next) => {
       })
     }
 
-    const blended = blendEstimate({
+    const blended = applyListPrice(blendEstimate({
       compsValue: result.value,
       low: result.low,
       high: result.high,
       label,
       condition: body.condition,
       lastSale: await lastSalePromise,
-    })
+    }), await listPricePromise)
 
     res.json({
       // Map to the shape the frontend expects
@@ -140,6 +154,7 @@ router.post('/', optionalAuth, async (req, res, next) => {
       compsEstimate: result.value,
       condition: body.condition,
       lastSale: blended.lastSale,
+      listPrice: blended.listPrice,
       comparablesUsed: result.comparablesUsed,
       pricePerSqft: result.pricePerSqft,
       comparables: result.comparables,

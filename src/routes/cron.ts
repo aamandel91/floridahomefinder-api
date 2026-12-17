@@ -810,6 +810,11 @@ router.post('/city-counts-sync', requireCronSecret, async (req: Request, res: Re
   })
 })
 
+// Long-running syncs run detached: handler replies 202 immediately and the
+// job finishes in-process, so callers (Vercel Cron proxies) never time out.
+// This set prevents overlapping runs of the same job.
+const inFlightCronJobs = new Set<string>()
+
 /**
  * POST /cron/city-page-data-sync
  *
@@ -832,6 +837,14 @@ router.post(
   '/city-page-data-sync',
   requireCronSecret,
   async (req: Request, res: Response) => {
+    // Detached like the other long syncs: it runs 5+ min and the Vercel Cron
+    // proxy times out at 300 s (504 on 2026-12-17), losing the result.
+    if (inFlightCronJobs.has('city-page-data-sync')) {
+      return res.status(409).json({ ok: false, error: 'city-page-data-sync already running' })
+    }
+    inFlightCronJobs.add('city-page-data-sync')
+    res.status(202).json({ ok: true, started: true, job: 'city-page-data-sync' })
+    try {
     const startedAt = Date.now()
     const boardIds = config.settings.defaults.boardId
     const results: Array<{
@@ -979,6 +992,9 @@ router.post(
         // PHOTO_SCORE_MIN_COVERAGE; the site hides quality sort/filters
         // below 50% (web qualityScoresAvailable).
         let photoScoreCoverage: number | null = null
+        // A failed count keeps last night's value instead of wiping it (a
+        // 2026-12-17 run blanked Coral Springs, Pembroke Pines and Tamarac).
+        let photoScoreCoverageFailed = false
         if (totalCount > 0) {
           try {
             const scored = (await repliersListings.search(
@@ -996,6 +1012,7 @@ router.post(
           } catch (covErr: unknown) {
             const msg = covErr instanceof Error ? covErr.message : String(covErr)
             errors.push(`${entry.name}/photo-score-coverage: ${msg}`)
+            photoScoreCoverageFailed = true
           }
         }
         const photoScoresCovered = (photoScoreCoverage ?? 0) >= PHOTO_SCORE_MIN_COVERAGE
@@ -1101,7 +1118,7 @@ router.post(
               subTypeCounts,
               subTypeMedianPrices,
               roomPremiums: Object.keys(roomPremiums).length ? roomPremiums : null,
-              photoScoreCoverage,
+              ...(!photoScoreCoverageFailed && { photoScoreCoverage }),
               pageDataUpdatedAt: new Date(),
             },
             // Replaced by roomPremiums (size-matched, kitchen + bathroom).
@@ -1143,15 +1160,18 @@ router.post(
 
     const totalListings = results.reduce((sum, r) => sum + r.count, 0)
 
-    res.json({
-      ok: true,
+    console.log('[cron] city-page-data-sync done', JSON.stringify({
       citiesProcessed: results.length,
       citiesSeeded: results.filter((r) => r.seeded).length,
       totalListings,
       durationMs: Date.now() - startedAt,
-      results,
       errors: errors.length ? errors : undefined,
-    })
+    }))
+    } catch (err) {
+      console.error('[cron] city-page-data-sync failed', err)
+    } finally {
+      inFlightCronJobs.delete('city-page-data-sync')
+    }
   },
 )
 
@@ -1198,10 +1218,6 @@ router.post('/zip-profiles-sync', requireCronSecret, (req: Request, res: Respons
     .catch((err) => console.error('[cron] zip-profiles-sync failed', err))
 })
 
-// Long-running syncs run detached: handler replies 202 immediately and the
-// job finishes in-process, so callers (Vercel Cron proxies) never time out.
-// This set prevents overlapping runs of the same job.
-const inFlightCronJobs = new Set<string>()
 
 /**
  * POST /cron/neighborhood-stats-sync

@@ -50,7 +50,7 @@ const optionsShape = {
   livingAreaPct: z
     .number()
     .optional()
-    .describe('Living-area band as a fraction, e.g. 0.2 = ±20% (default 0.2).'),
+    .describe('Living-area band as a fraction, e.g. 0.15 = ±15% (default 0.15, max 0.2).'),
   minComps: z.number().optional().describe('Minimum distinct comps before widening (default 3)'),
   maxComps: z.number().optional().describe('Max comps returned (default 6)'),
   autoWiden: z

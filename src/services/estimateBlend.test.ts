@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { blendEstimate, conditionFactor, marketGrowth, pickPriorSale } from './estimateBlend.js'
+import { applyListPrice, blendEstimate, conditionFactor, marketGrowth, pickPriorSale } from './estimateBlend.js'
 
 const NOW = new Date('2026-12-15T00:00:00Z')
 
@@ -111,5 +111,24 @@ describe('blendEstimate', () => {
     })
     assert.equal(r.value, 550_000)
     assert.equal(r.lastSale?.used, false)
+  })
+})
+
+describe('applyListPrice', () => {
+  const blend = { value: 600_000, low: 540_000, high: 660_000, label: 'medium' as const, lastSale: null }
+
+  it('values a listed home 90% from list x 0.96, 10% from comps', () => {
+    const r = applyListPrice(blend, 700_000)
+    assert.equal(r.value, Math.round(0.9 * 0.96 * 700_000 + 0.1 * 600_000))
+    assert.equal(r.low, Math.round(r.value * 0.95))
+    assert.equal(r.label, 'high')
+    assert.equal(r.listPrice, 700_000)
+  })
+
+  it('keeps the comps value when the home is not for sale', () => {
+    const r = applyListPrice(blend, null)
+    assert.equal(r.value, 600_000)
+    assert.equal(r.label, 'medium')
+    assert.equal(r.listPrice, null)
   })
 })

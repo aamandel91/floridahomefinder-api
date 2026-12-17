@@ -3,11 +3,11 @@
  *
  * Comp selection (Ruuster-style defaults):
  *  1. Same property type / style family, sale only (never lease), timeshares excluded
- *  2. Default 0.75 mi, sold last 12 months, living area ±20%
+ *  2. Default 0.75 mi, sold last 12 months, living area ±15% (widens to ±20%, never more)
  *  3. Score by distance, size, age, beds/baths; keep top maxComps
  *  4. If below minComps, widen radius → sold window → living-area band
  *
- * Valuation: weighted median $/sqft of sold comps (no dollar adjustments).
+ * Valuation: weighted median of comp prices adjusted for size, baths, garage, lot, age and pool (see ADJ).
  * Range is size-normalized IQR of top comps, capped by confidence (±3–12%).
  */
 
@@ -41,6 +41,9 @@ export interface CmaDetails {
   swimmingPool?: string
   /** 55+ community (from the home's MLS listing or the owner). */
   seniorCommunity?: boolean
+  /** Lot size in sq ft (MLS listing or county record). */
+  lotSqft?: number
+  garageSpaces?: number
 }
 
 export interface CmaSearchOptions {
@@ -48,7 +51,7 @@ export interface CmaSearchOptions {
   radiusMiles?: number
   /** Sold-within window in months (default 6). */
   soldMonths?: number
-  /** Living-area band as a fraction, e.g. 0.20 = ±20% (default 0.20). */
+  /** Living-area band as a fraction, e.g. 0.15 = ±15% (default 0.15, max 0.20). */
   livingAreaPct?: number
   /**
    * When true, annotate each returned comp with public-record sqft/year and
@@ -129,7 +132,9 @@ const DEFAULT_RADIUS = 0.75
 // 12 months, not 6: on 2,034 Beaches sales (Sep-Dec 2026, comps sold before
 // each sale) the median miss fell 11.4% -> 10.6% and within-10% rose 45% -> 47%.
 const DEFAULT_SOLD_MONTHS = 12
-const DEFAULT_LIVING_AREA_PCT = 0.2
+// Andy (2026-12-16): size band ±15%, widen to ±20% if needed, never more.
+const DEFAULT_LIVING_AREA_PCT = 0.15
+const MAX_LIVING_AREA_PCT = 0.2
 const DEFAULT_MIN_COMPS = 3
 const DEFAULT_MAX_COMPS = 6
 
@@ -138,7 +143,7 @@ const RADIUS_LADDER = [0.75, 1, 2, 3, 5] as const
 /** Sold-window widen ladder (months). */
 const SOLD_MONTHS_LADDER = [6, 12] as const
 /** Living-area band widen ladder. */
-const LIVING_AREA_LADDER = [0.2, 0.3, 0.4] as const
+const LIVING_AREA_LADDER = [0.15, 0.2] as const
 
 // ─── Property type → Repliers style ───────────────────────────────────────────
 
@@ -327,6 +332,9 @@ interface ComparableProperty {
   pool?: boolean
   /** MLS SeniorCommunityYN. */
   senior?: boolean
+  /** Lot size in sq ft. */
+  lotSqft?: number
+  garageSpaces?: number
 }
 
 function formatListingAddress(address: Record<string, unknown> | undefined): string {
@@ -410,7 +418,7 @@ async function fetchComparables(
     // Repliers reads `radius` in km unless radiusUnit is set.
     radiusUnit: 'mi',
     resultsPerPage: 50,
-    fields: 'mlsNumber,soldPrice,listPrice,address,details,map,boardId,soldDate,lastStatus,images,raw.PoolPrivateYN,raw.SeniorCommunityYN',
+    fields: 'mlsNumber,soldPrice,listPrice,address,details,map,boardId,soldDate,lastStatus,images,raw.PoolPrivateYN,raw.SeniorCommunityYN,lot,raw.LotSizeSquareFeet',
     displayInternetEntireListing: 'Y',
   }
   if (fetch.nearestFirst) params.sortBy = 'distanceAsc'
@@ -514,7 +522,22 @@ function mapComp(l: unknown): ComparableProperty {
     photoUrl: firstPhotoUrl(listing.images),
     pool: yesNo(extras['PoolPrivateYN']),
     senior: yesNo(extras['SeniorCommunityYN']),
+    lotSqft: lotSqftOf(listing.lot, extras['LotSizeSquareFeet']),
+    garageSpaces: Number.isFinite(parseFloat(String(details.numGarageSpaces)))
+      ? parseFloat(String(details.numGarageSpaces))
+      : undefined,
   }
+}
+
+/** Lot in sq ft from Repliers `lot` (acres first, then size) or the MLS field. */
+export function lotSqftOf(lot: unknown, mlsLotSqft?: unknown): number | undefined {
+  const l = (lot ?? {}) as Record<string, unknown>
+  const acres = parseFloat(String(l.acres ?? ''))
+  if (acres > 0) return Math.round(acres * 43_560)
+  const size = parseFloat(String(l.size ?? '').replace(/,/g, ''))
+  if (size > 0) return Math.round(size)
+  const raw = parseFloat(String(mlsLotSqft ?? '').replace(/,/g, ''))
+  return raw > 0 ? Math.round(raw) : undefined
 }
 
 function yesNo(value: unknown): boolean | undefined {
@@ -560,6 +583,74 @@ export function poolFactor(subjectPool: boolean | undefined, compPool: boolean |
   return subjectPool ? 1 + POOL_ADJUSTMENT : 1 - POOL_ADJUSTMENT
 }
 
+/**
+ * Per-comp dollar adjustments, Ruuster-CMA style, with Andy's rules
+ * (2026-12-16): size at 50% of the comps' median $/sqft but only past the
+ * first 100 sq ft of difference, 2.5% of the median comp price per full bath,
+ * 1.5% per garage space; plus lot (capped 5%), age (capped 5%) and pool 5%.
+ * Value = weighted median of the adjusted prices.
+ * Backtest (2,041 Beaches sales Sep-Dec 2026, comps sold before each sale):
+ * 9.6% median miss, 51% within 10% (10.1% with $/sqft x size, and 10.1%
+ * with a weighted average of the adjusted prices).
+ */
+export const ADJ = {
+  /** Share of the comps' median $/sqft per sq ft of size difference. */
+  sqftRate: 0.5,
+  /** Size differences up to this many sq ft get no adjustment. */
+  sqftFree: 100,
+  /** Of the comps' median price, per full bath. */
+  fullBathPct: 0.025,
+  /** Of the comps' median price, per garage space. */
+  garagePct: 0.015,
+  /** Share of the comps' median price per lot sq ft. */
+  lotRate: 0.1,
+  /** Of the comp's price, per year of age. */
+  yearPct: 0.0025,
+  /** Lot and age adjustments are each capped at this share of the comp's price. */
+  capPct: 0.05,
+} as const
+
+function median(values: number[]): number | undefined {
+  if (!values.length) return undefined
+  const v = [...values].sort((a, b) => a - b)
+  const m = Math.floor(v.length / 2)
+  return v.length % 2 ? v[m] : (v[m - 1]! + v[m]!) / 2
+}
+
+const clamp = (v: number, cap: number) => Math.max(-cap, Math.min(cap, v))
+
+/** Each comp's sold price adjusted to the subject's size, baths, lot, age and pool. */
+export function adjustCompPrices(
+  comps: Array<Pick<ComparableProperty, 'soldPrice' | 'sqft' | 'baths' | 'lotSqft' | 'yearBuilt' | 'pool' | 'garageSpaces'>>,
+  subject: Pick<CmaDetails, 'sqft' | 'numBathrooms' | 'lotSqft' | 'yearBuilt' | 'garageSpaces'> & { pool?: boolean },
+): number[] {
+  const medPpsf = median(comps.filter((c) => c.sqft).map((c) => c.soldPrice / c.sqft!))
+  const medPrice = median(comps.map((c) => c.soldPrice)) ?? 0
+  const medPerLotSqft = median(comps.filter((c) => c.lotSqft).map((c) => c.soldPrice / c.lotSqft!))
+  return comps.map((c) => {
+    let v = c.soldPrice
+    const cap = ADJ.capPct * c.soldPrice
+    if (medPpsf && subject.sqft && c.sqft) {
+      const diff = subject.sqft - c.sqft
+      v += ADJ.sqftRate * medPpsf * Math.sign(diff) * Math.max(0, Math.abs(diff) - ADJ.sqftFree)
+    }
+    if (subject.numBathrooms && c.baths) {
+      v += ADJ.fullBathPct * medPrice * (Math.floor(subject.numBathrooms) - Math.floor(c.baths))
+    }
+    if (subject.garageSpaces != null && c.garageSpaces != null) {
+      v += ADJ.garagePct * medPrice * (subject.garageSpaces - c.garageSpaces)
+    }
+    if (medPerLotSqft && subject.lotSqft && c.lotSqft) {
+      v += clamp(ADJ.lotRate * medPerLotSqft * (subject.lotSqft - c.lotSqft), cap)
+    }
+    if (subject.yearBuilt && c.yearBuilt) {
+      v += clamp(ADJ.yearPct * c.soldPrice * (subject.yearBuilt - c.yearBuilt), cap)
+    }
+    v += c.soldPrice * (poolFactor(subject.pool, c.pool) - 1)
+    return v
+  })
+}
+
 // ─── Core estimate calculator ─────────────────────────────────────────────────
 
 /** Value where the running weight first reaches half the total. */
@@ -599,20 +690,17 @@ function computeFromComps(
   let pricePerSqft: number | undefined
 
   if (subject.sqft && subject.sqft > 0) {
-    // Price-per-sqft method (preferred when sqft known)
+    // Adjusted-price method (preferred when sqft known)
     const validPpsf = scored.filter(x => x.comp.sqft && x.comp.sqft > 0)
 
     if (validPpsf.length >= 3) {
-      // Weighted median, not mean: one odd sale (teardown, luxury rebuild)
-      // can't drag the value.
-      const weightedPpsf = weightedMedian(
-        validPpsf.map((x) => ({
-          value: (x.comp.soldPrice / x.comp.sqft!) * poolFactor(subjectPool, x.comp.pool),
-          weight: x.score,
-        })),
+      // Weighted median of the adjusted prices: one odd sale (teardown,
+      // gut-renovated flip) can't drag the value (Andy's pick, 2026-12-16).
+      const adjusted = adjustCompPrices(validPpsf.map((x) => x.comp), { ...subject, pool: subjectPool })
+      estimatedValue = Math.round(
+        weightedMedian(adjusted.map((value, i) => ({ value, weight: validPpsf[i]!.score }))),
       )
-      pricePerSqft = Math.round(weightedPpsf)
-      estimatedValue = Math.round(weightedPpsf * subject.sqft)
+      pricePerSqft = Math.round(estimatedValue / subject.sqft)
     } else {
       // Fall back to weighted sold price
       estimatedValue = Math.round(
@@ -689,7 +777,7 @@ function resolveOptions(
   return {
     radiusMiles: options?.radiusMiles ?? DEFAULT_RADIUS,
     soldMonths: options?.soldMonths ?? DEFAULT_SOLD_MONTHS,
-    livingAreaPct: options?.livingAreaPct ?? DEFAULT_LIVING_AREA_PCT,
+    livingAreaPct: Math.min(options?.livingAreaPct ?? DEFAULT_LIVING_AREA_PCT, MAX_LIVING_AREA_PCT),
     minComps: options?.minComps ?? DEFAULT_MIN_COMPS,
     maxComps: options?.maxComps ?? DEFAULT_MAX_COMPS,
     autoWiden: options?.autoWiden !== false,
