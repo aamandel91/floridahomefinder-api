@@ -19,7 +19,7 @@ export const DEFAULT_SEO_TEMPLATES: Array<{
     pageType: 'city',
     titleTemplate: '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR})',
     descriptionTemplate:
-      'There are currently {COUNT} homes for sale in {CITY}, {STATE_FULL}. Every MLS listing, updated every 15 minutes.',
+      '{COUNT} homes for sale in {CITY}, {STATE}[, median list price {MEDIAN_PRICE}].[ Past year: median sale {MEDIAN_SOLD_PRICE}, {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.',
   },
   {
     pageType: 'city_subtype',
@@ -37,7 +37,7 @@ export const DEFAULT_SEO_TEMPLATES: Array<{
     pageType: 'zipcode',
     titleTemplate: '{COUNT} Homes for Sale in {CITY}, {STATE} {ZIP} ({YEAR})',
     descriptionTemplate:
-      '{COUNT} homes for sale in {CITY}, {STATE_FULL} {ZIP}. Every MLS listing in the {ZIP} zip code, updated every 15 minutes.',
+      '{COUNT} homes for sale in {CITY}, {STATE} {ZIP}[, median list price {MEDIAN_PRICE}].[ Past year: median sale {MEDIAN_SOLD_PRICE}, {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.',
   },
   {
     pageType: 'property_type',
@@ -80,6 +80,18 @@ export const DEFAULT_SEO_TEMPLATES: Array<{
     titleTemplate: '{POPULAR_SEARCH}',
     descriptionTemplate:
       'Browse listings matching {POPULAR_SEARCH}. View photos, prices, and property details on {BRAND}.',
+  },
+  {
+    pageType: 'mls_neighborhood',
+    titleTemplate: '{COUNT} {NEIGHBORHOOD} Homes for Sale, {CITY} FL',
+    descriptionTemplate:
+      '{COUNT} homes for sale in {NEIGHBORHOOD}, {CITY}, {STATE}.[ {SOLD_COUNT} sold in the past year, median {MEDIAN_SOLD_PRICE} ({PRICE_PER_SQFT}/sq ft), {DAYS_ON_MARKET} days on market.] See schools and recent sales.',
+  },
+  {
+    pageType: 'condo_building',
+    titleTemplate: '{COUNT} {BUILDING} Condos for Sale, {CITY} FL',
+    descriptionTemplate:
+      '{COUNT} condos for sale at {BUILDING}[, {ADDRESS}], {CITY}, {STATE}.[ {SOLD_COUNT} sold in the last {SALES_WINDOW}, median {MEDIAN_SOLD_PRICE}.] HOA fees, sales and building facts.',
   },
 ]
 

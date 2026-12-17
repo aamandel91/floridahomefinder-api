@@ -10,6 +10,8 @@ export type SeoPageType =
   | 'school_high'
   | 'school_district'
   | 'popular_search'
+  | 'mls_neighborhood'
+  | 'condo_building'
 
 export const SEO_PAGE_TYPES: SeoPageType[] = [
   'city',
@@ -22,7 +24,9 @@ export const SEO_PAGE_TYPES: SeoPageType[] = [
   'school_middle',
   'school_high',
   'school_district',
-  'popular_search'
+  'popular_search',
+  'mls_neighborhood',
+  'condo_building'
 ]
 
 export const ACTIVE_SEO_PAGE_TYPES: SeoPageType[] = [
@@ -30,7 +34,9 @@ export const ACTIVE_SEO_PAGE_TYPES: SeoPageType[] = [
   'city_subtype',
   'neighborhood',
   'zipcode',
-  'property_type'
+  'property_type',
+  'mls_neighborhood',
+  'condo_building'
 ]
 
 export interface SeoMetaTemplate {
@@ -83,6 +89,22 @@ export interface TemplateContext {
   MEDIAN_PRICE?: string
   MIN_PRICE?: string
   MAX_PRICE?: string
+  /** Month and year, e.g. "December 2026" */
+  MONTH_YEAR?: string
+  /** Homes sold in the last 12 months (condo buildings: the page's sales window) */
+  SOLD_COUNT?: string
+  /** Median sale price over the same window */
+  MEDIAN_SOLD_PRICE?: string
+  /** Median days on market of those sales */
+  DAYS_ON_MARKET?: string
+  /** Median sale price per square foot */
+  PRICE_PER_SQFT?: string
+  /** Sales window in words, e.g. "12 months" or "2 years" */
+  SALES_WINDOW?: string
+  /** Condo building name */
+  BUILDING?: string
+  /** Condo building street address */
+  ADDRESS?: string
 }
 
 /** Tokens admins can use in title/description templates (`{TOKEN}`). */
@@ -112,6 +134,14 @@ export const SEO_META_TOKENS = [
   'MEDIAN_PRICE',
   'MIN_PRICE',
   'MAX_PRICE',
+  'MONTH_YEAR',
+  'SOLD_COUNT',
+  'MEDIAN_SOLD_PRICE',
+  'DAYS_ON_MARKET',
+  'PRICE_PER_SQFT',
+  'SALES_WINDOW',
+  'BUILDING',
+  'ADDRESS',
 ] as const
 
 export interface PreviewResult {
