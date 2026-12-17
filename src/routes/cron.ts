@@ -979,6 +979,9 @@ router.post(
         // PHOTO_SCORE_MIN_COVERAGE; the site hides quality sort/filters
         // below 50% (web qualityScoresAvailable).
         let photoScoreCoverage: number | null = null
+        // A failed count keeps last night's value instead of wiping it (a
+        // 2026-12-17 run blanked Coral Springs, Pembroke Pines and Tamarac).
+        let photoScoreCoverageFailed = false
         if (totalCount > 0) {
           try {
             const scored = (await repliersListings.search(
@@ -996,6 +999,7 @@ router.post(
           } catch (covErr: unknown) {
             const msg = covErr instanceof Error ? covErr.message : String(covErr)
             errors.push(`${entry.name}/photo-score-coverage: ${msg}`)
+            photoScoreCoverageFailed = true
           }
         }
         const photoScoresCovered = (photoScoreCoverage ?? 0) >= PHOTO_SCORE_MIN_COVERAGE
@@ -1101,7 +1105,7 @@ router.post(
               subTypeCounts,
               subTypeMedianPrices,
               roomPremiums: Object.keys(roomPremiums).length ? roomPremiums : null,
-              photoScoreCoverage,
+              ...(!photoScoreCoverageFailed && { photoScoreCoverage }),
               pageDataUpdatedAt: new Date(),
             },
             // Replaced by roomPremiums (size-matched, kitchen + bathroom).
