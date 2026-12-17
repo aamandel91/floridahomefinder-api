@@ -59,5 +59,6 @@ test('fair-housing words are refused in intro and guide copy', () => {
     lifestyle: { guide: [{ heading: 'Safe streets', blurb: '' }], thingsToDo: [] },
   })
   assert.equal(guide.ok, false)
+  assert.equal(parseCityPageSettings({ metaTitle: 'Homes for young couples' }).ok, false)
   assert.equal(fairHousingFlag('Single-family homes near Young Circle'), null)
 })

@@ -141,10 +141,13 @@ export function parseCityPageSettings(body: unknown): Result {
     update.$set.orderIndex = n
   }
 
-  // Fair housing: buyer-facing copy never describes who lives somewhere.
+  // Fair housing: buyer-facing copy (page and Google result) never describes
+  // who lives somewhere.
   const lifestyle = update.$set.lifestyle as ICityLifestyle | null | undefined
   const copy = [
-    typeof update.$set.intro === 'string' ? update.$set.intro : '',
+    ...(['intro', 'metaTitle', 'metaDescription'] as const).map((k) =>
+      typeof update.$set[k] === 'string' ? (update.$set[k] as string) : '',
+    ),
     ...(lifestyle?.guide ?? []).flatMap((g) => [g.heading, g.blurb]),
     ...(lifestyle?.thingsToDo ?? []).flatMap((t) => [t.name, t.blurb]),
   ].join(' ')

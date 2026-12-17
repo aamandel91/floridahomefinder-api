@@ -31,7 +31,10 @@ type CityRow = {
   addedByAdmin: boolean
   hasPhoto: boolean
   hasIntro: boolean
+  /** An admin guide with at least one section or place. */
   hasGuide: boolean
+  /** An admin guide with nothing in it: the page shows no guide, not even the built-in one. */
+  guideOff: boolean
   hasGoogleTitle: boolean
   /** False when a built-in city has no doc yet (the nightly sync never saved it). */
   synced: boolean
@@ -55,7 +58,8 @@ router.get('/', async (_req: Request, res: Response, next: NextFunction) => {
       addedByAdmin: d.addedByAdmin === true,
       hasPhoto: Boolean(d.heroImageUrl),
       hasIntro: Boolean(d.intro),
-      hasGuide: Boolean(d.lifestyle),
+      hasGuide: Boolean(d.lifestyle?.guide?.length || d.lifestyle?.thingsToDo?.length),
+      guideOff: Boolean(d.lifestyle) && !(d.lifestyle?.guide?.length || d.lifestyle?.thingsToDo?.length),
       hasGoogleTitle: Boolean(d.metaTitle || d.metaDescription),
       synced: true,
     }))
@@ -77,6 +81,7 @@ router.get('/', async (_req: Request, res: Response, next: NextFunction) => {
         hasPhoto: false,
         hasIntro: false,
         hasGuide: false,
+        guideOff: false,
         hasGoogleTitle: false,
         synced: false,
       })
