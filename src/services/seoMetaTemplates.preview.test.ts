@@ -17,3 +17,10 @@ test('admin preview fills every token a real page fills, so no {YEAR} or {BRAND}
     assert.doesNotMatch(description, /\{[A-Z_]+\}/, `${pageType} description: ${description}`)
   }
 })
+
+test('Google title defaults carry no brand (Andy, 2026-12-17)', () => {
+  const service = new SeoMetaTemplatesService({} as never)
+  for (const pageType of SEO_PAGE_TYPES) {
+    assert.doesNotMatch(service.getDefault(pageType)?.title_template ?? '', /\{BRAND\}/, pageType)
+  }
+})

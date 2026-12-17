@@ -70,7 +70,7 @@ const DEFAULTS: Record<
   { title_template: string; description_template: string }
 > = {
   city: {
-    title_template: '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR}) | {BRAND}',
+    title_template: '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR})',
     description_template:
       'There are currently {COUNT} homes for sale in {CITY}, {STATE_FULL}. Every MLS listing, updated every 15 minutes.'
   },
@@ -90,7 +90,7 @@ const DEFAULTS: Record<
       '{COUNT} homes for sale in {CITY}, {STATE_FULL} {ZIP}. Every MLS listing in the {ZIP} zip code, updated every 15 minutes.'
   },
   property_type: {
-    title_template: '{SUBTYPE_PLURAL} {INTENT_TITLE} in {MARKET} ({YEAR}) | {BRAND}',
+    title_template: '{SUBTYPE_PLURAL} {INTENT_TITLE} in {MARKET} ({YEAR})',
     description_template:
       'Browse {SUBTYPE_PLURAL} {INTENT} across {MARKET}. View photos, prices, and property details. Every MLS listing, updated every 15 minutes.'
   },
@@ -120,7 +120,7 @@ const DEFAULTS: Record<
       'Browse {COUNT} homes for sale in the {SCHOOL_DISTRICT} school district. View photos, prices, and property details on {BRAND}.'
   },
   popular_search: {
-    title_template: '{POPULAR_SEARCH} | {BRAND}',
+    title_template: '{POPULAR_SEARCH}',
     description_template:
       'Browse listings matching {POPULAR_SEARCH}. View photos, prices, and property details on {BRAND}.'
   }
@@ -153,11 +153,21 @@ interface CacheEntry {
 // short (60s) so admin tweaks show up quickly without hammering Repliers.
 const liveStatsCache = new Map<string, CacheEntry>()
 
+// Andy (2026-12-17): Google titles carry no "| The Mandel Team | eXp Realty"
+// ({BRAND}); it pushed city titles to 76 characters. Rows still holding an old
+// built-in title read as the new one; a title an admin wrote is left alone.
+const RETIRED_DEFAULT_TITLES: Record<string, string> = {
+  '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR}) | {BRAND}': '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR})',
+  '{SUBTYPE_PLURAL} {INTENT_TITLE} in {MARKET} ({YEAR}) | {BRAND}': '{SUBTYPE_PLURAL} {INTENT_TITLE} in {MARKET} ({YEAR})',
+  '{POPULAR_SEARCH} | {BRAND}': '{POPULAR_SEARCH}',
+}
+
 function formatRow(row: any): SeoMetaTemplate {
+  const title: string = row.titleTemplate ?? row.title_template
   return {
     id: String(row._id ?? row.id),
     page_type: row.pageType ?? row.page_type,
-    title_template: row.titleTemplate ?? row.title_template,
+    title_template: RETIRED_DEFAULT_TITLES[title] ?? title,
     description_template: row.descriptionTemplate ?? row.description_template,
     enabled: Boolean(row.enabled),
     updated_at: row.updatedAt ?? row.updated_at,

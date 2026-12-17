@@ -17,7 +17,7 @@ export const DEFAULT_SEO_TEMPLATES: Array<{
 }> = [
   {
     pageType: 'city',
-    titleTemplate: '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR}) | {BRAND}',
+    titleTemplate: '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR})',
     descriptionTemplate:
       'There are currently {COUNT} homes for sale in {CITY}, {STATE_FULL}. Every MLS listing, updated every 15 minutes.',
   },
@@ -41,7 +41,7 @@ export const DEFAULT_SEO_TEMPLATES: Array<{
   },
   {
     pageType: 'property_type',
-    titleTemplate: '{SUBTYPE_PLURAL} {INTENT_TITLE} in {MARKET} ({YEAR}) | {BRAND}',
+    titleTemplate: '{SUBTYPE_PLURAL} {INTENT_TITLE} in {MARKET} ({YEAR})',
     descriptionTemplate:
       'Browse {SUBTYPE_PLURAL} {INTENT} across {MARKET}. View photos, prices, and property details. Every MLS listing, updated every 15 minutes.',
   },
@@ -77,7 +77,7 @@ export const DEFAULT_SEO_TEMPLATES: Array<{
   },
   {
     pageType: 'popular_search',
-    titleTemplate: '{POPULAR_SEARCH} | {BRAND}',
+    titleTemplate: '{POPULAR_SEARCH}',
     descriptionTemplate:
       'Browse listings matching {POPULAR_SEARCH}. View photos, prices, and property details on {BRAND}.',
   },
