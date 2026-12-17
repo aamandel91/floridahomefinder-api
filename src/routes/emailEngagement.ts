@@ -14,6 +14,7 @@ import { logger } from '../services/instances.js'
 import { recordAlertEngagement } from '../services/alertEmailLog.js'
 import { SavedSearchModel } from '../models/SavedSearch.js'
 import { recordSendOpen } from '../services/emailSendLog.js'
+import { logEmailClick } from '../services/trafficEmailReport.js'
 
 /** Per-email open/click counts and the search's engagement clock (alert pacing). */
 async function recordAlertEngagementSafe(input: {
@@ -23,6 +24,12 @@ async function recordAlertEngagementSafe(input: {
   mlsNumber?: string
 }): Promise<void> {
   try {
+    if (input.kind === 'click') {
+      await logEmailClick({
+        email: input.email,
+        campaign: typeof input.campaign === 'string' ? input.campaign : undefined,
+      })
+    }
     const searchId = await recordAlertEngagement({
       kind: input.kind,
       email: input.email,

@@ -7,6 +7,8 @@ import blogsRouter from './blogs.js'
 import adminRouter from './admin.js'
 import adminMediaRouter from './adminMedia.js'
 import adminToolsRouter from './adminTools.js'
+import leadIntelligenceRouter from './leadIntelligence.js'
+import leadEventsFeedRouter from './leadEventsFeed.js'
 import listingsRouter from './listings.js'
 import favoritesRouter from './favorites.js'
 import searchesRouter from './searches.js'
@@ -76,6 +78,8 @@ router.use('/blogs', blogsRouter)
 router.use('/admin', requireAdminApi, adminRouter)
 router.use('/admin', requireAdminApi, adminMediaRouter)
 router.use('/admin', requireAdminApi, adminToolsRouter)
+router.use('/admin', requireAdminApi, leadIntelligenceRouter)
+router.use('/lead-events', leadEventsFeedRouter)
 router.use('/admin/home-value', requireAdminApi, homeValueAdminRouter)
 router.use('/admin/cma', requireAdminApi, cmaAdminRouter)
 router.use('/admin/market-reports', requireAdminApi, marketReportsAdminRouter)

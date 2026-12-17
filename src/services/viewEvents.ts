@@ -2,6 +2,8 @@ import mongoose from 'mongoose'
 
 import { LeadViewEventModel } from '../models/LeadViewEvent.js'
 import { dayKeyET } from './repeatView.js'
+import { emitLeadEvent } from './leadEvents.js'
+import { listingLink } from './suresendEventDetails.js'
 
 /**
  * Listing-view event store (Zillow-parity foundation).
@@ -34,6 +36,12 @@ export async function recordViewEvent(input: {
     ...(input.condition ? { condition: input.condition } : {}),
     day: dayKeyET(viewedAt),
     viewedAt,
+  })
+  void emitLeadEvent({
+    kind: 'lead.property_view',
+    email: input.email,
+    property: { mlsNumber: input.mlsNumber, address: input.label, url: listingLink(input.mlsNumber) },
+    data: { forRent: input.forRent === true, ...(input.zip ? { zip: input.zip } : {}) },
   })
 }
 

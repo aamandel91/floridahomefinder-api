@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from 'express'
 import { logger } from '../../services/instances.js'
 import { stopAlertsForBounce } from '../../services/alertTags.js'
 import { bounceReason, verifySendgridSignature, type SgEvent } from '../../lib/alertTagRules.js'
+import { storeSendgridEvents } from '../../services/trafficEmailReport.js'
 
 /**
  * SendGrid Event Webhook (signed). Turn on in SendGrid > Mail Settings >
@@ -21,6 +22,12 @@ router.post('/', async (req: Request, res: Response) => {
     return res.status(403).json({ message: 'Bad signature' })
   }
   const events = Array.isArray(req.body) ? (req.body as SgEvent[]) : []
+  let stored = 0
+  try {
+    stored = await storeSendgridEvents(events as Record<string, unknown>[])
+  } catch (err) {
+    logger.warn({ err }, '[sendgrid-events] storing events failed')
+  }
   let stopped = 0
   for (const e of events) {
     const reason = bounceReason(e)
@@ -31,7 +38,7 @@ router.post('/', async (req: Request, res: Response) => {
       logger.warn({ err }, '[sendgrid-events] bounce handling failed')
     }
   }
-  res.json({ ok: true, stopped })
+  res.json({ ok: true, stopped, stored })
 })
 
 export default router
