@@ -355,6 +355,15 @@ export class ElasticsearchListingsService {
     }
   }
 
+  /** Bulk delete by MLS number; returns how many ES removed (404s don't count). */
+  async deleteListings(mlsNumbers: string[], boardId: number): Promise<number> {
+    if (mlsNumbers.length === 0 || !await this.isAvailable()) return 0
+    const result = await this.client.bulk({
+      operations: mlsNumbers.map((m) => ({ delete: { _index: LISTINGS_INDEX, _id: `${m}-${boardId}` } })),
+    })
+    return result.items.filter((item) => item.delete?.result === 'deleted').length
+  }
+
   async upsertListing(listing: RplListingsSingle, boardId: number): Promise<void> {
     if (!await this.isAvailable()) return
     const slug = deriveSlug(listing)

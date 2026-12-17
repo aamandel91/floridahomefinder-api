@@ -167,7 +167,7 @@ router.post('/listings-sync', requireCronSecret, async (req: Request, res: Respo
     return syncRecentListings(res)
   }
   if (req.query['stale'] === '1' || req.query['stale'] === 'true') {
-    return syncStaleListings(res)
+    return syncStaleListings(res, req.query['dry'] === '1')
   }
   const full =
     req.query['full'] === '1' ||
@@ -401,8 +401,10 @@ async function syncRecentListings(res: Response): Promise<void> {
  * `?stale=1`: re-copy only the active docs an older copy wrote (docVersion
  * below the current one), 100 MLS numbers per Repliers call, instead of a
  * full copy. Active or off-market, each comes back with its current status.
+ * One Repliers no longer has at all is deleted from ES; `&dry=1` reports
+ * them (count + first 20) without deleting.
  */
-async function syncStaleListings(res: Response): Promise<void> {
+async function syncStaleListings(res: Response, dry: boolean): Promise<void> {
   const startedAt = Date.now()
   await elasticsearchListingsService.ensureIndex()
   await elasticsearchListingsService.ensureSearchMappings()
@@ -414,6 +416,8 @@ async function syncStaleListings(res: Response): Promise<void> {
   let indexed = 0
   let skipped = 0
   let notFound = 0
+  let deleted = 0
+  const notFoundSample: string[] = []
   const errors: string[] = []
   const byBoard = new Map<number, string[]>()
   for (const { mlsNumber, boardId } of stale) {
@@ -432,7 +436,13 @@ async function syncStaleListings(res: Response): Promise<void> {
           fields: ES_SYNC_FIELDS,
         } as unknown as Parameters<typeof repliersListings.search>[0]))
         const listings = (result.listings || []) as Array<RplListingsSingle>
-        notFound += batch.length - listings.length
+        // Not in Repliers as active or off-market = gone from the feed, the same
+        // as a listing.deleted webhook, so drop it from ES. `dry=1` only counts.
+        const found = new Set(listings.map((l) => l.mlsNumber))
+        const missing = batch.filter((m) => !found.has(m))
+        notFound += missing.length
+        notFoundSample.push(...missing.slice(0, 20 - notFoundSample.length))
+        if (!dry) deleted += await elasticsearchListingsService.deleteListings(missing, boardId)
         const out = await elasticsearchListingsService.bulkUpsert(listings.map((l) => ({ ...l, boardId })))
         indexed += out.indexed
         skipped += out.skipped
@@ -450,6 +460,9 @@ async function syncStaleListings(res: Response): Promise<void> {
     indexed,
     skipped,
     notFound,
+    deleted,
+    dry,
+    notFoundSample,
     durationMs: Date.now() - startedAt,
     errors: errors.length ? errors : undefined,
   })
