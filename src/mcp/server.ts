@@ -11,6 +11,7 @@ import { registerListingTools } from './tools/listings.js'
 import { registerCmaTools } from './tools/cma.js'
 import { registerPublicRecordTools } from './tools/publicRecord.js'
 import { registerLeadIntelligenceTools } from './tools/leadIntelligence.js'
+import { registerOpenHouseTools } from './tools/openHouse.js'
 import type { ApiKeyScope } from '../models/ApiKey.js'
 
 export interface CreateMcpServerOptions {
@@ -43,6 +44,7 @@ export function createMcpServer(opts: CreateMcpServerOptions): McpServer {
   registerPublicRecordTools(server, ctx, auth)
   registerLeadTools(server, ctx, auth)
   registerLeadIntelligenceTools(server, ctx, auth)
+  registerOpenHouseTools(server, ctx, auth)
   registerKeyTools(server, ctx, auth)
 
   return server

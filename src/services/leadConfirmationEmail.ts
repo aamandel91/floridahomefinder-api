@@ -9,7 +9,8 @@ import { esc, GOLD, GOLD_TEXT, noteEmail, siteUrl } from './emailLayout.js'
 const SITE_PHONE = '(954) 280-5673'
 
 // Skip estimate: the home-value valuation email (or results page) covers confirmation.
-const SKIP_FORM_TYPES = new Set(['notification', 'registration', 'estimate'])
+// Skip open_house: the open house thank-you email (openHouseVisitor.ts) replaces it.
+const SKIP_FORM_TYPES = new Set(['notification', 'registration', 'estimate', 'open_house'])
 
 function subjectFor(input: SureSendLeadInput): string {
   const site = backendTenant.brand.siteName
