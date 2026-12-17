@@ -5,6 +5,7 @@ import {
   EXCLUDED_PROPERTY_STYLES,
   isExcludedPropertyStyle,
 } from '../../config/excludedPropertyStyles.js'
+import { applyVillaStyle, applyVillaSubtypeFilter } from '../../config/villaSubtype.js'
 import {
   EXCLUDED_PROPERTY_TYPES,
   isCommercialListing,
@@ -215,6 +216,8 @@ export class ElasticsearchListingsService {
   }
 
   private toDoc(listing: RplListingsSingle, boardId: number, slug: string) {
+    // MLS villas Repliers files as single family are stored as Villa.
+    applyVillaStyle(listing)
     const lat = listing.map?.latitude != null ? parseFloat(String(listing.map.latitude)) : NaN
     const lon = listing.map?.longitude != null ? parseFloat(String(listing.map.longitude)) : NaN
     const location =
@@ -933,6 +936,9 @@ export class ElasticsearchListingsService {
     filters: Record<string, unknown>,
     clubNeighborhoods: string[]
   ): object {
+    // Single family leaves MLS villas out; Villa takes them in.
+    filters = { ...filters }
+    applyVillaSubtypeFilter(filters)
     const filterClauses: object[] = [{ exists: { field: 'listPrice' } }]
     const mustNot: object[] = [
       { term: { displayPublic: 'N' } },

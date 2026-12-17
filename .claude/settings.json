@@ -19,6 +19,15 @@
             "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/no-commercial-guard.mjs"
           }
         ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/mls-fields-guard.mjs"
+          }
+        ]
       }
     ]
   }

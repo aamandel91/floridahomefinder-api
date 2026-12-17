@@ -10,6 +10,9 @@ export const EXCLUDED_PROPERTY_STYLES = [
   'Timeshare',
   'Cabana',
   'Co-Ownership',
+  // Not homes: kept out of search and off the site (Andy, 2026-12-17).
+  'Boat Slip',
+  'Deeded Parking',
 ] as const
 
 export type ExcludedPropertyStyle = (typeof EXCLUDED_PROPERTY_STYLES)[number]
