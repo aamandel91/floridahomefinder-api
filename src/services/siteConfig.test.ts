@@ -8,7 +8,7 @@ import {
   publicSiteConfig,
   siteConfigProblems,
 } from './siteConfig.js'
-import { normalizeEmailSchedules, scheduleToCron } from './emailSchedules.js'
+import { jobCron, normalizeEmailSchedules, scheduleHour, scheduleToCron } from './emailSchedules.js'
 import { normalizeSynagogueList, synagogueListProblems } from './synagogueList.js'
 
 test('blank fields keep the built-in values', () => {
@@ -51,6 +51,16 @@ test('email send times turn into cron schedules', () => {
   assert.equal(scheduleToCron(s.openHouseEmails), '15 7 * * 4')
   assert.equal(scheduleToCron(s.homeValueUpdates), '0 9 * * *')
   assert.equal(scheduleToCron(s.soldAlerts), '30 6 * * 1')
+})
+
+test('lead emails run every hour of their day; admin stats run once', () => {
+  const s = normalizeEmailSchedules({ openHouseEmails: { day: 4, time: '07:15' }, soldAlerts: { day: 1, time: '22:30' } })
+  assert.equal(jobCron('openHouseEmails', s.openHouseEmails), '15 7-21 * * 4')
+  assert.equal(jobCron('soldAlerts', s.soldAlerts), '30 7-22 * * 1')
+  assert.equal(jobCron('homeValueUpdates', s.homeValueUpdates), '0 7-21 * * *')
+  assert.equal(jobCron('openHouseEmails', { day: 5, time: '06:30' }), '30 6-21 * * 5')
+  assert.equal(jobCron('adminStatsWeekly', s.adminStatsWeekly), '0 8 * * 1')
+  assert.equal(scheduleHour(s.soldAlerts), 22)
 })
 
 

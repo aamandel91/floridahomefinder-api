@@ -14,6 +14,7 @@ import { SiteUserModel } from '../models/SiteUser.js'
 import { NeighborhoodPageModel } from '../models/NeighborhoodPage.js'
 import { RplLastStatus, RplStatus } from '../types/repliers.js'
 import { signEngagementToken } from '../lib/emailEngagementToken.js'
+import { dueThisHour } from './alertTiming.js'
 import { emailEnabled } from './emailSwitches.js'
 import { unsubscribeAllUrl } from './emailUnsubscribe.js'
 import { agentForRecipient } from './emailAgent.js'
@@ -205,7 +206,8 @@ async function sendEmail(
   return !sent.skipped
 }
 
-export async function processSoldAlerts(opts: { dryRun?: boolean; now?: Date } = {}): Promise<{
+/** `bestHour`: see processOpenHouseEmails (scheduled hourly run, each owner's usual hour). */
+export async function processSoldAlerts(opts: { dryRun?: boolean; now?: Date; bestHour?: { defaultHour: number } } = {}): Promise<{
   users: number
   areas: number
   emails: number
@@ -216,9 +218,10 @@ export async function processSoldAlerts(opts: { dryRun?: boolean; now?: Date } =
   if (!(await emailEnabled('soldAlerts'))) return { ...empty, skipped: 'switch_off' }
   const now = opts.now ?? new Date()
 
-  const users = await SiteUserModel.find({ 'soldAlerts.0': { $exists: true }, soldAlertsOff: { $ne: true } })
+  let users = await SiteUserModel.find({ 'soldAlerts.0': { $exists: true }, soldAlertsOff: { $ne: true } })
     .select('email name soldAlerts')
     .lean()
+  if (opts.bestHour) users = await dueThisHour(users, opts.bestHour.defaultHour, now)
 
   const sales = new Map<string, SoldHome[] | null>()
   for (const user of users) {

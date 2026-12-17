@@ -21,6 +21,7 @@ import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
 import { signEngagementToken } from '../lib/emailEngagementToken.js'
 import { RplStatus } from '../types/repliers.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
+import { dueThisHour } from './alertTiming.js'
 import { filtersToListingsSearchParams } from './crmSavedSearchBatch.js'
 import { savedSearchCriteriaKey } from './savedSearchCriteria.js'
 import { emailEnabled } from './emailSwitches.js'
@@ -122,7 +123,14 @@ export type OpenHouseRunResult = {
  * One run. dryRun (or not live) counts without sending. onlyEmail limits the
  * run to one buyer (a test send still needs live + SureSend unless dryRun).
  */
-export async function processOpenHouseEmails(opts: { dryRun?: boolean; onlyEmail?: string; now?: Date } = {}): Promise<OpenHouseRunResult> {
+/**
+ * `bestHour`: the scheduled hourly run sends only to buyers whose usual hour
+ * is now (defaultHour for buyers without enough history; alertTiming.ts).
+ * A manual run sends to everyone.
+ */
+export async function processOpenHouseEmails(
+  opts: { dryRun?: boolean; onlyEmail?: string; now?: Date; bestHour?: { defaultHour: number } } = {},
+): Promise<OpenHouseRunResult> {
   const now = opts.now ?? new Date()
   const window = weekendWindow(now)
   const live = openHouseEmailsLive() && !opts.dryRun
@@ -133,7 +141,8 @@ export async function processOpenHouseEmails(opts: { dryRun?: boolean; onlyEmail
 
   const userQuery: Record<string, unknown> = { openHouseEmailsOff: { $ne: true } }
   if (opts.onlyEmail) userQuery['email'] = opts.onlyEmail.trim().toLowerCase()
-  const users = await SiteUserModel.find(userQuery).select('email name favorites').lean()
+  let users = await SiteUserModel.find(userQuery).select('email name favorites').lean()
+  if (opts.bestHour) users = await dueThisHour(users, opts.bestHour.defaultHour, now)
   const searches = await SavedSearchModel.find(
     {
       userId: { $in: users.map((u) => u._id) },

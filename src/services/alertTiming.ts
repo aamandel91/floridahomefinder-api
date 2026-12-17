@@ -17,6 +17,7 @@ import mongoose from 'mongoose'
 
 import { LeadViewEventModel } from '../models/LeadViewEvent.js'
 import { SavedSearchModel } from '../models/SavedSearch.js'
+import { SiteUserModel } from '../models/SiteUser.js'
 import type { CrmListingPreview } from './crmSavedSearchEmail.js'
 
 // Same collections as trafficEmailReport.ts (not imported: it pulls in config).
@@ -162,7 +163,45 @@ export async function refreshAlertTiming(now = new Date()): Promise<{
   }
   if (!leads.size) return { leads: 0, learned: 0, hot: 0 }
 
-  const emails = [...new Set(leads.values())]
+  const { byEmail, viewsByUser } = await loadActivity(leads, [...new Set(leads.values())], since)
+
+  let learned = 0
+  let hot = 0
+  const ops: mongoose.AnyBulkWriteOperation[] = []
+  for (const [uid, email] of leads) {
+    const hour = preferredSendHour(byEmail.get(email) || [], now)
+    const isHot = isHotLead(viewsByUser.get(uid) || [], now)
+    if (hour !== undefined) learned++
+    if (isHot) hot++
+    const set: Record<string, unknown> = {}
+    const unset: Record<string, 1> = {}
+    if (hour !== undefined) set['sendHour'] = hour
+    else unset['sendHour'] = 1
+    // Hot status holds for a day after the last hot check.
+    if (isHot) set['hotUntil'] = new Date(now.getTime() + TIMING_RULES.hot.holdHours * HOUR_MS)
+    ops.push({
+      updateMany: {
+        filter: { userId: new mongoose.Types.ObjectId(uid), deliveryMode: 'site_digest' },
+        update: {
+          ...(Object.keys(set).length ? { $set: set } : {}),
+          ...(Object.keys(unset).length ? { $unset: unset } : {}),
+        },
+        // Not a change to the search: leave updatedAt alone (the auto-search
+        // job picks leads by recently updated searches).
+        timestamps: false,
+      },
+    })
+  }
+  if (ops.length) await SavedSearchModel.bulkWrite(ops as never, { ordered: false })
+  return { leads: leads.size, learned, hot }
+}
+
+/** Clicks, human opens and listing views since `since`, by email (and views by user id). */
+async function loadActivity(
+  leads: Map<string, string>,
+  emails: string[],
+  since: Date,
+): Promise<{ byEmail: Map<string, Activity[]>; viewsByUser: Map<string, Date[]> }> {
   const userIds = [...leads.keys()].map((id) => new mongoose.Types.ObjectId(id))
   const [views, clicks, opens] = await Promise.all([
     LeadViewEventModel.find({ userId: { $in: userIds }, viewedAt: { $gte: since } }, { userId: 1, viewedAt: 1 }).lean(),
@@ -195,34 +234,46 @@ export async function refreshAlertTiming(now = new Date()): Promise<{
   }
   for (const c of clicks) push(c.email, { at: new Date(c.at), kind: 'click' })
   for (const o of opens) push(o.email, { at: new Date(o.at), kind: 'open' })
+  return { byEmail, viewsByUser }
+}
 
-  let learned = 0
-  let hot = 0
-  const ops: mongoose.AnyBulkWriteOperation[] = []
-  for (const [uid, email] of leads) {
+/**
+ * Lead emails sent at each lead's usual hour (open house, sold homes, home
+ * value updates; Andy 2026-12-17). Keeps the rows due in `now`'s hour:
+ * their learned hour, or `defaultHour` when there isn't enough history.
+ * `catchUp` also keeps rows whose hour already passed today (for a job that
+ * marks what it sent, so a missed run is made up later the same day).
+ */
+export async function dueThisHour<T extends { email?: string | null }>(
+  rows: T[],
+  defaultHour: number,
+  now = new Date(),
+  catchUp = false,
+): Promise<T[]> {
+  if (!rows.length) return rows
+  const hours = await sendHoursByEmail(rows.map((r) => String(r.email || '')), now)
+  const nowHour = easternParts(now).hour
+  return rows.filter((r) => isDueAtHour(hours.get(String(r.email || '').toLowerCase()), defaultHour, nowHour, catchUp))
+}
+
+/** Pure (tested): is a lead with this learned hour due at `nowHour`? */
+export function isDueAtHour(hour: number | undefined, defaultHour: number, nowHour: number, catchUp = false): boolean {
+  const at = hour ?? defaultHour
+  return catchUp ? at <= nowHour : at === nowHour
+}
+
+/** Each email's usual hour (Eastern), when there's enough history; same rules as saved search alerts. */
+export async function sendHoursByEmail(emails: string[], now = new Date()): Promise<Map<string, number>> {
+  const list = [...new Set(emails.map((e) => e.trim().toLowerCase()).filter(Boolean))]
+  const out = new Map<string, number>()
+  if (!list.length) return out
+  const since = new Date(now.getTime() - TIMING_RULES.lookbackDays * DAY_MS)
+  const users = await SiteUserModel.find({ email: { $in: list } }, { email: 1 }).lean()
+  const leads = new Map(users.map((u) => [String(u._id), String(u.email).toLowerCase()]))
+  const { byEmail } = await loadActivity(leads, list, since)
+  for (const email of list) {
     const hour = preferredSendHour(byEmail.get(email) || [], now)
-    const isHot = isHotLead(viewsByUser.get(uid) || [], now)
-    if (hour !== undefined) learned++
-    if (isHot) hot++
-    const set: Record<string, unknown> = {}
-    const unset: Record<string, 1> = {}
-    if (hour !== undefined) set['sendHour'] = hour
-    else unset['sendHour'] = 1
-    // Hot status holds for a day after the last hot check.
-    if (isHot) set['hotUntil'] = new Date(now.getTime() + TIMING_RULES.hot.holdHours * HOUR_MS)
-    ops.push({
-      updateMany: {
-        filter: { userId: new mongoose.Types.ObjectId(uid), deliveryMode: 'site_digest' },
-        update: {
-          ...(Object.keys(set).length ? { $set: set } : {}),
-          ...(Object.keys(unset).length ? { $unset: unset } : {}),
-        },
-        // Not a change to the search: leave updatedAt alone (the auto-search
-        // job picks leads by recently updated searches).
-        timestamps: false,
-      },
-    })
+    if (hour !== undefined) out.set(email, hour)
   }
-  if (ops.length) await SavedSearchModel.bulkWrite(ops as never, { ordered: false })
-  return { leads: leads.size, learned, hot }
+  return out
 }

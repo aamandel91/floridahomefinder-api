@@ -1,4 +1,5 @@
 import { AdminSettingModel } from '../models/AdminSetting.js'
+import { TIMING_RULES } from './alertTiming.js'
 
 /**
  * Send day and time for the scheduled emails, edited on Admin > Emails.
@@ -49,6 +50,32 @@ export function normalizeEmailSchedules(raw: unknown): EmailSchedules {
 export function scheduleToCron(s: EmailSchedule): string {
   const [h, m] = s.time.split(':').map(Number)
   return `${m} ${h} * * ${s.day === null ? '*' : s.day}`
+}
+
+/**
+ * Lead emails (Andy 2026-12-17): sent on their day in the hour each lead
+ * usually opens email (alertTiming.ts, same rules as saved search alerts).
+ * The time set in admin is the hour for leads without enough history.
+ * Admin stats go out at the set time.
+ */
+export const BEST_HOUR_JOBS: ReadonlySet<EmailScheduleJob> = new Set(['openHouseEmails', 'soldAlerts', 'homeValueUpdates'])
+
+/** The hour (Eastern) a schedule's time falls in. */
+export function scheduleHour(s: EmailSchedule): number {
+  return Number(s.time.split(':')[0])
+}
+
+/**
+ * The cron a job runs on. Lead emails run every hour of their day, from the
+ * earlier of 7 AM and the set time to the later of 9 PM and the set time,
+ * at the set minute: { day: 5, time: '09:00' } -> '0 7-21 * * 5'.
+ */
+export function jobCron(job: EmailScheduleJob, s: EmailSchedule): string {
+  if (!BEST_HOUR_JOBS.has(job)) return scheduleToCron(s)
+  const [h, m] = s.time.split(':').map(Number)
+  const first = Math.min(h, TIMING_RULES.earliestHour)
+  const last = Math.max(h, TIMING_RULES.latestHour)
+  return `${m} ${first}-${last} * * ${s.day === null ? '*' : s.day}`
 }
 
 let cache: { value: EmailSchedules; at: number } | null = null

@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import {
   dueHourQuery,
   easternParts,
+  isDueAtHour,
   isHotLead,
   preferredSendHour,
   startOfEasternDay,
@@ -81,4 +82,14 @@ test('combined email shows each home once and drops empty sections', () => {
       ['agent', ['C']],
     ],
   )
+})
+
+test('lead emails go out in the lead\'s hour, or the default hour without history', () => {
+  assert.equal(isDueAtHour(19, 9, 19), true)
+  assert.equal(isDueAtHour(19, 9, 9), false)
+  assert.equal(isDueAtHour(undefined, 9, 9), true)
+  assert.equal(isDueAtHour(undefined, 9, 10), false)
+  // Catch-up (home value updates): due any hour after theirs that day.
+  assert.equal(isDueAtHour(8, 9, 12, true), true)
+  assert.equal(isDueAtHour(14, 9, 12, true), false)
 })
