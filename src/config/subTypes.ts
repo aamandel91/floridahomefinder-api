@@ -191,6 +191,25 @@ export const allSubTypes: SubTypeConfig[] = [
     filterType: 'residential',
     params: { 'raw.ListingTerms': 'contains:VaLoan' },
   },
+  // Found in listing descriptions (web page-generation.ts has the FAQ copy).
+  {
+    slug: 'seller-credit',
+    label: 'Homes with a Seller Credit',
+    filterType: 'residential',
+    search: 'seller credit',
+  },
+  {
+    slug: 'rate-buydown',
+    label: 'Homes with a Rate Buydown',
+    filterType: 'residential',
+    search: 'buydown',
+  },
+  {
+    slug: 'builder-incentives',
+    label: 'New Homes with Builder Incentives',
+    filterType: 'residential',
+    search: 'builder incentive',
+  },
   {
     slug: 'pet-friendly-condos',
     label: 'Pet Friendly Condos',
