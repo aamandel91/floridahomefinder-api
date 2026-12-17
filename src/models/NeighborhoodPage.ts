@@ -11,6 +11,8 @@ import mongoose, { Schema, Model } from 'mongoose'
  */
 export type NeighborhoodPageStatus = 'suggested' | 'approved' | 'excluded'
 export type NeighborhoodWriteUpStatus = 'none' | 'draft' | 'approved'
+/** 'building' = a condo building (or tower complex), with its own price floor. */
+export type NeighborhoodPageKind = 'neighborhood' | 'building'
 
 export interface INeighborhoodPage {
   _id: mongoose.Types.ObjectId
@@ -25,9 +27,17 @@ export interface INeighborhoodPage {
   /** Spellings found after approval that look like this page; shown for review, not used yet. */
   newMlsNames: string[]
   status: NeighborhoodPageStatus
+  kind: NeighborhoodPageKind
+  /** An old Sierra condo page that ranked in Google: built whatever its price (Andy 2026-12-16). */
+  legacySierra?: boolean
   activeCount: number
   soldCount12m: number
   medianSoldPrice12m: number | null
+  /** Building floor window (24 months by default; see condo building settings). */
+  soldCountLong: number
+  medianSoldPriceLong: number | null
+  /** MLS sales filed as style Condominium in the long window (Repliers count). */
+  condoSalesLong: number
   statsUpdatedAt?: Date
   writeUp?: string
   writeUpStatus: NeighborhoodWriteUpStatus
@@ -47,9 +57,14 @@ const NeighborhoodPageSchema = new Schema<INeighborhoodPage>(
     mlsNames: { type: [String], default: [] },
     newMlsNames: { type: [String], default: [] },
     status: { type: String, enum: ['suggested', 'approved', 'excluded'], default: 'suggested' },
+    kind: { type: String, enum: ['neighborhood', 'building'], default: 'neighborhood' },
+    legacySierra: { type: Boolean, default: false },
     activeCount: { type: Number, default: 0 },
     soldCount12m: { type: Number, default: 0 },
     medianSoldPrice12m: { type: Number, default: null },
+    soldCountLong: { type: Number, default: 0 },
+    medianSoldPriceLong: { type: Number, default: null },
+    condoSalesLong: { type: Number, default: 0 },
     statsUpdatedAt: { type: Date },
     writeUp: { type: String },
     writeUpStatus: { type: String, enum: ['none', 'draft', 'approved'], default: 'none' },
@@ -64,5 +79,4 @@ NeighborhoodPageSchema.index({ citySlug: 1, mlsNames: 1 })
 NeighborhoodPageSchema.index({ status: 1, medianSoldPrice12m: -1 })
 
 export const NeighborhoodPageModel: Model<INeighborhoodPage> =
-  mongoose.models['NeighborhoodPage'] ||
-  mongoose.model<INeighborhoodPage>('NeighborhoodPage', NeighborhoodPageSchema)
+  mongoose.models['NeighborhoodPage'] || mongoose.model<INeighborhoodPage>('NeighborhoodPage', NeighborhoodPageSchema)
