@@ -72,7 +72,7 @@ const DEFAULTS: Record<
   city: {
     title_template: '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR})',
     description_template:
-      '{COUNT} homes for sale in {CITY}, {STATE}[, median list price {MEDIAN_PRICE}].[ Last 12 months: homes sold at a median {MEDIAN_SOLD_PRICE} after {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.'
+      '{COUNT} homes for sale in {CITY}, {STATE}[, median list price {MEDIAN_PRICE}].[ Past year: median sale {MEDIAN_SOLD_PRICE}, {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.'
   },
   city_subtype: {
     title_template: '{COUNT} {SUBTYPE_PLURAL} {INTENT_TITLE} in {CITY}, {STATE} ({YEAR})',
@@ -87,7 +87,7 @@ const DEFAULTS: Record<
   zipcode: {
     title_template: '{COUNT} Homes for Sale in {CITY}, {STATE} {ZIP} ({YEAR})',
     description_template:
-      '{COUNT} homes for sale in {CITY}, {STATE} {ZIP}[, median list price {MEDIAN_PRICE}].[ Last 12 months: homes sold at a median {MEDIAN_SOLD_PRICE} after {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.'
+      '{COUNT} homes for sale in {CITY}, {STATE} {ZIP}[, median list price {MEDIAN_PRICE}].[ Past year: median sale {MEDIAN_SOLD_PRICE}, {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.'
   },
   property_type: {
     title_template: '{SUBTYPE_PLURAL} {INTENT_TITLE} in {MARKET} ({YEAR})',
@@ -125,14 +125,14 @@ const DEFAULTS: Record<
       'Browse listings matching {POPULAR_SEARCH}. View photos, prices, and property details on {BRAND}.'
   },
   mls_neighborhood: {
-    title_template: '{COUNT} {NEIGHBORHOOD} Homes for Sale, {CITY} FL ({MONTH_YEAR})',
+    title_template: '{COUNT} {NEIGHBORHOOD} Homes for Sale, {CITY} FL',
     description_template:
-      '{COUNT} homes for sale in {NEIGHBORHOOD}, {CITY}, {STATE}.[ {SOLD_COUNT} sold in the last 12 months at a median {MEDIAN_SOLD_PRICE} ({PRICE_PER_SQFT}/sq ft) after {DAYS_ON_MARKET} days on market.] Schools, recent sales and FAQ.'
+      '{COUNT} homes for sale in {NEIGHBORHOOD}, {CITY}, {STATE}.[ {SOLD_COUNT} sold in the past year, median {MEDIAN_SOLD_PRICE} ({PRICE_PER_SQFT}/sq ft), {DAYS_ON_MARKET} days on market.] See schools and recent sales.'
   },
   condo_building: {
-    title_template: '{BUILDING} Condos for Sale, {CITY} FL ({MONTH_YEAR})',
+    title_template: '{COUNT} {BUILDING} Condos for Sale, {CITY} FL',
     description_template:
-      '{COUNT} condos for sale at {BUILDING}[, {ADDRESS}], {CITY}, {STATE}.[ {SOLD_COUNT} sold in the last {SALES_WINDOW}, median {MEDIAN_SOLD_PRICE}.] Units, HOA fees, recent sales and building facts, updated daily from the MLS.'
+      '{COUNT} condos for sale at {BUILDING}[, {ADDRESS}], {CITY}, {STATE}.[ {SOLD_COUNT} sold in the last {SALES_WINDOW}, median {MEDIAN_SOLD_PRICE}.] HOA fees, sales and building facts.'
   }
 }
 
@@ -176,9 +176,9 @@ const RETIRED_DEFAULT_TITLES: Record<string, string> = {
 // sales. Rows still holding the old built-in description read as the new one.
 const RETIRED_DEFAULT_DESCRIPTIONS: Record<string, string> = {
   'There are currently {COUNT} homes for sale in {CITY}, {STATE_FULL}. Every MLS listing, updated every 15 minutes.':
-    '{COUNT} homes for sale in {CITY}, {STATE}[, median list price {MEDIAN_PRICE}].[ Last 12 months: homes sold at a median {MEDIAN_SOLD_PRICE} after {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.',
+    '{COUNT} homes for sale in {CITY}, {STATE}[, median list price {MEDIAN_PRICE}].[ Past year: median sale {MEDIAN_SOLD_PRICE}, {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.',
   '{COUNT} homes for sale in {CITY}, {STATE_FULL} {ZIP}. Every MLS listing in the {ZIP} zip code, updated every 15 minutes.':
-    '{COUNT} homes for sale in {CITY}, {STATE} {ZIP}[, median list price {MEDIAN_PRICE}].[ Last 12 months: homes sold at a median {MEDIAN_SOLD_PRICE} after {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.',
+    '{COUNT} homes for sale in {CITY}, {STATE} {ZIP}[, median list price {MEDIAN_PRICE}].[ Past year: median sale {MEDIAN_SOLD_PRICE}, {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.',
 }
 
 function formatRow(row: any): SeoMetaTemplate {
