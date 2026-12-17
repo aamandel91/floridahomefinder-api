@@ -428,12 +428,21 @@ export class SeoMetaTemplatesService {
   async getSampleContextForPageType(
     pageType: SeoPageType
   ): Promise<TemplateContext> {
+    const brand = backendTenant.brand
+    // Same fixed values buildContext gives real pages, so the preview (and its
+    // character count) matches what Google will show.
     const base: TemplateContext = {
       CITY: 'Boca Raton',
       STATE: 'FL',
       STATE_FULL: 'Florida',
       COUNTY: 'Palm Beach',
-      COMPANY: backendTenant.brand.teamName
+      COMPANY: brand.teamName,
+      BROKERAGE: brand.brokerage,
+      BRAND: `${brand.teamName} | ${brand.brokerage}`,
+      SITE_NAME: brand.siteName,
+      YEAR: String(new Date().getFullYear()),
+      INTENT: 'for sale',
+      INTENT_TITLE: 'for Sale'
     }
     switch (pageType) {
       case 'city':
@@ -477,6 +486,7 @@ export class SeoMetaTemplatesService {
         const { CITY: _drop1, ...rest } = base
         return {
           ...rest,
+          MARKET: 'South Florida',
           SUBTYPE: 'Condo',
           SUBTYPE_PLURAL: 'Condos',
           COUNT: '4,820',
@@ -501,7 +511,7 @@ export class SeoMetaTemplatesService {
         return { ...base, SCHOOL: 'Boca Raton', COUNT: '52' }
       case 'school_district': {
         const { CITY: _drop3, ...rest } = base
-        return { ...rest, SCHOOL_DISTRICT: 'Palm Beach County' }
+        return { ...rest, SCHOOL_DISTRICT: 'Palm Beach County', COUNT: '1,930' }
       }
       case 'popular_search':
         return { ...base, POPULAR_SEARCH: 'Waterfront Condos Under $1M' }
