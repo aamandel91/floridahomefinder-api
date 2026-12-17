@@ -9,5 +9,7 @@ console.log = (...args: unknown[]) => console.error(...args)
 console.info = (...args: unknown[]) => console.error(...args)
 console.warn = (...args: unknown[]) => console.error(...args)
 console.debug = (...args: unknown[]) => console.error(...args)
+// Read by services/instances.ts: its shared pino logger then writes to stderr.
+process.env['MCP_STDIO'] = '1'
 
 export {}

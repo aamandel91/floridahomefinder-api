@@ -103,6 +103,8 @@ const SiteUserSchema = new Schema<ISiteUser>(
 )
 
 SiteUserSchema.index({ repliersClientId: 1 })
+// Who saved one listing (MCP listing_prospects / seller_report).
+SiteUserSchema.index({ 'favorites.mlsNumber': 1 })
 SiteUserSchema.index({ browseVisitorIds: 1 })
 SiteUserSchema.index({ coBuyerInviteToken: 1 }, { unique: true, sparse: true })
 

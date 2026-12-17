@@ -111,6 +111,10 @@ const DEFAULT_TENANT: keyof typeof TENANTS = 'countryclub'
 
 const requested = process.env['APP_TENANT']
 
+/** Key of the active tenant ('floridahomefinder' | 'countryclub'), the site label stored on records. */
+export const tenantKey: keyof typeof TENANTS =
+  requested && requested in TENANTS ? (requested as keyof typeof TENANTS) : DEFAULT_TENANT
+
 // Unknown/unset values fall back to the default brand.
 const selectedTenant: BackendTenantConfig =
   requested && requested in TENANTS

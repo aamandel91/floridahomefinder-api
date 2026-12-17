@@ -4,6 +4,7 @@ import config from '../../config.js'
 import { tenant } from '../../config/tenant.config.js'
 import type { McpContext } from '../context.js'
 import { jsonResult, clampLimit, type McpAuth } from './helpers.js'
+import { isCommercialListing } from '../../config/excludedPropertyTypes.js'
 import {
   buildListingLinks,
   summarizeListing,
@@ -36,8 +37,8 @@ export function registerListingTools(server: McpServer, ctx: McpContext, _auth: 
       description:
         'Searches the MLS (Repliers: BeachesMLS 175 + SEF/Miami 177) for listings. Returns ' +
         'compact summaries — price, beds/baths, address, days on market, first photo — each ' +
-        'with ready-to-use PDP links (canonical /homes/…, legacy /listing/…). All listing ' +
-        'searches exclude timeshare/cabana/co-ownership inventory site-wide.',
+        'with ready-to-use PDP links (canonical /homes/…, legacy /listing/…). Every search covers ' +
+        'both MLS boards. Commercial listings and timeshare/cabana/co-ownership inventory never show.',
       inputSchema: {
         city: z.array(z.string()).optional(),
         neighborhood: z.array(z.string()).optional(),
@@ -52,7 +53,7 @@ export function registerListingTools(server: McpServer, ctx: McpContext, _auth: 
         minSqft: z.number().optional(),
         maxSqft: z.number().optional(),
         propertyType: z.array(z.string()).optional().describe('e.g. ["Detached", "Apartment", "Townhouse"]'),
-        class: z.array(z.enum(['residential', 'condo', 'commercial'])).optional(),
+        class: z.array(z.enum(['residential', 'condo'])).optional(),
         type: z.enum(['sale', 'lease']).optional().describe('sale = for sale, lease = rentals'),
         status: z.array(z.string()).optional().describe('MLS status codes; defaults to ["A"] (active)'),
         waterfront: z.boolean().optional(),
@@ -60,16 +61,16 @@ export function registerListingTools(server: McpServer, ctx: McpContext, _auth: 
         sortBy: z.string().optional().describe('e.g. "createdOnDesc", "listPriceAsc", "listPriceDesc", "updatedOnDesc", "daysOnMarketAsc"'),
         pageNum: z.number().optional(),
         resultsPerPage: z.number().optional().describe('Max 50, default 20'),
-        boardId: z.array(z.number()).optional().describe(`Defaults to ${JSON.stringify(defaultBoardIds())}`),
       },
     },
     async (args) => {
       const { waterfront, resultsPerPage, pageNum, ...rest } = args
       const params: Record<string, unknown> = {
         ...rest,
-        boardId: args.boardId ?? defaultBoardIds(),
+        // Andy's rule: every listing search queries both boards (175 + 177).
+        boardId: defaultBoardIds(),
         status: args.status ?? ['A'],
-        pageNum: pageNum ?? 1,
+        pageNum: Math.max(1, Math.floor(pageNum ?? 1)),
         resultsPerPage: clampLimit(resultsPerPage, 20, 50),
         ...(waterfront !== undefined ? { waterfront: waterfront ? 'Y' : 'N' } : {}),
       }
@@ -104,6 +105,10 @@ export function registerListingTools(server: McpServer, ctx: McpContext, _auth: 
       for (const board of boardsToTry) {
         try {
           const listing = await ctx.listings.single({ mlsNumber, boardId: board })
+          // Commercial listings never show on the site (Andy 2026-12-16).
+          if (listing && listing.mlsNumber && isCommercialListing(listing)) {
+            throw new Error(`Listing "${mlsNumber}" is not available (commercial listings are not shown)`)
+          }
           if (listing && listing.mlsNumber) {
             return jsonResult({
               boardId: board,
@@ -160,7 +165,9 @@ export function registerListingTools(server: McpServer, ctx: McpContext, _auth: 
           // board — return it. Only fall through to the next board on error.
           const raw = (result as Record<string, unknown>).similar
           const listings = Array.isArray(raw)
-            ? raw.map((l) => summarizeListing(l as Record<string, unknown>, siteUrl))
+            ? raw
+                .filter((l) => !isCommercialListing(l))
+                .map((l) => summarizeListing(l as Record<string, unknown>, siteUrl))
             : []
           return jsonResult({ mlsNumber, boardId: board, count: listings.length, listings })
         } catch (err) {
@@ -195,7 +202,9 @@ export function registerListingTools(server: McpServer, ctx: McpContext, _auth: 
     async (input) => {
       const result = await ctx.listings.history(input)
       const history = Array.isArray(result.history)
-        ? result.history.map((h) => summarizeListing(h as Record<string, unknown>, siteUrl))
+        ? result.history
+            .filter((h) => !isCommercialListing(h))
+            .map((h) => summarizeListing(h as Record<string, unknown>, siteUrl))
         : []
       return jsonResult({
         subject: {

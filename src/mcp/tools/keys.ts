@@ -33,12 +33,15 @@ export function registerKeyTools(server: McpServer, _ctx: McpContext, auth: McpA
       inputSchema: {
         name: z.string().min(2).describe('Human label, e.g. "claude-desktop-laptop"'),
         scopes: z.array(z.enum(API_KEY_SCOPES as [ApiKeyScope, ...ApiKeyScope[]])).optional()
-          .describe('Defaults to ["read","write"]. Use ["read"] for a read-only key.'),
+          .describe('Defaults to the scopes of the key making it. Use ["read"] for a read-only key; add "leads" to read lead contacts and activity.'),
       },
     },
     async ({ name, scopes }) => {
       assertWrite(auth)
-      const { doc, plaintext } = await createApiKey(name, scopes ?? ['read', 'write'], `mcp:${auth.keyName ?? 'api-key'}`)
+      const wanted = scopes?.length ? Array.from(new Set(scopes)) : auth.scopes
+      const extra = wanted.filter((s) => !auth.scopes.includes(s))
+      if (extra.length) throw new Error(`This key can't make a key with scopes it doesn't have: ${extra.join(', ')}`)
+      const { doc, plaintext } = await createApiKey(name, wanted, `mcp:${auth.keyName ?? 'api-key'}`)
       return jsonResult({
         id: String(doc._id),
         name: doc.name,
@@ -61,16 +64,19 @@ export function registerKeyTools(server: McpServer, _ctx: McpContext, auth: McpA
     },
     async ({ id_or_prefix }) => {
       assertWrite(auth)
-      const doc = await ApiKeyModel.findOne({
+      const matches = await ApiKeyModel.find({
         $or: [
           ...(id_or_prefix.match(/^[0-9a-fA-F]{24}$/) ? [{ _id: id_or_prefix } as Record<string, unknown>] : []),
           { prefix: id_or_prefix } as Record<string, unknown>,
         ],
-      })
-      if (!doc) throw new Error('API key not found')
-      if (doc.prefix && auth.keyName && doc.name === auth.keyName) {
+      }).limit(2)
+      if (!matches.length) throw new Error('API key not found')
+      if (matches.length > 1) throw new Error('More than one key has this prefix; use the key id from list_api_keys')
+      const doc = matches[0]!
+      if (auth.keyId ? String(doc._id) === auth.keyId : doc.name === auth.keyName) {
         throw new Error('Refusing to revoke the key used for this connection')
       }
+      if (doc.revokedAt) return jsonResult({ success: true, alreadyRevoked: true, revoked: { name: doc.name, prefix: doc.prefix } })
       doc.revokedAt = new Date()
       await doc.save()
       return jsonResult({ success: true, revoked: { name: doc.name, prefix: doc.prefix } })

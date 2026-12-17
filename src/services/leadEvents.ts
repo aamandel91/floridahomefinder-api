@@ -530,6 +530,39 @@ export async function listDeliveries(webhookId: string, limit = 50) {
  * tool can poll and never miss one. Without a cursor: starts at `since`
  * (ISO time), default 24 hours ago.
  */
+/** One lead's events, newest first (MCP lead_story). */
+export async function recentLeadEventsFor(email: string, limit = 25): Promise<LeadEvent[]> {
+  await ensureIndexes()
+  const rows = await events()
+    .find({ 'data.lead.email': email.trim().toLowerCase() })
+    .sort({ _id: -1 })
+    .limit(Math.min(200, Math.max(1, Math.round(limit))))
+    .toArray()
+  return rows.map(publicEvent)
+}
+
+/**
+ * Newest events first since a date (MCP hot_leads, listing engagement), at most `max`.
+ * `truncated` is true when older events in the window were left out.
+ */
+export async function newestLeadEvents(input: {
+  since: Date
+  kinds?: string[]
+  mlsNumber?: string
+  max: number
+}): Promise<{ events: LeadEvent[]; truncated: boolean }> {
+  await ensureIndexes()
+  const max = Math.min(5000, Math.max(1, Math.round(input.max)))
+  const filter: mongoose.mongo.Filter<StoredEvent> = {
+    _id: { $gte: mongoose.Types.ObjectId.createFromTime(Math.floor(input.since.getTime() / 1000)) },
+  }
+  const kinds = (input.kinds || []).filter(Boolean)
+  if (kinds.length) filter.kind = { $in: kinds as LeadEventKind[] }
+  if (input.mlsNumber) filter['data.property.mlsNumber'] = input.mlsNumber
+  const rows = await events().find(filter).sort({ _id: -1 }).limit(max + 1).toArray()
+  return { events: rows.slice(0, max).map(publicEvent), truncated: rows.length > max }
+}
+
 export async function listLeadEvents(input: {
   cursor?: string
   since?: string

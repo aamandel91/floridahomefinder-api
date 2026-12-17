@@ -7,6 +7,22 @@ import { MlsSubdivisionGroupModel } from '../../models/MlsSubdivisionGroup.js'
 export interface McpAuth {
   scopes: ApiKeyScope[]
   keyName?: string
+  /** Mongo id of the API key (exact self-checks, change ownership). */
+  keyId?: string
+}
+
+export function hasScope(auth: McpAuth, scope: ApiKeyScope): boolean {
+  return auth.scopes.includes(scope)
+}
+
+/** Lead names, emails, phones and activity need the "leads" scope. */
+export function assertLeads(auth: McpAuth): void {
+  if (!hasScope(auth, 'leads')) {
+    throw new Error(
+      `API key "${auth.keyName ?? 'unknown'}" can't see leads. ` +
+        `Create a key with the "leads" scope in Admin > MCP to read lead names, contacts and activity.`,
+    )
+  }
 }
 
 export function jsonResult(data: unknown) {
@@ -19,7 +35,7 @@ export function jsonResult(data: unknown) {
 export function assertWrite(auth: McpAuth): void {
   if (!auth.scopes.includes('write')) {
     throw new Error(
-      `API key "${auth.keyName ?? 'unknown'}' is read-only. ` +
+      `API key "${auth.keyName ?? 'unknown'}" is read-only. ` +
         `Create a key with the "write" scope to modify settings or content.`,
     )
   }
