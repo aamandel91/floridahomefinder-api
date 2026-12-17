@@ -45,6 +45,8 @@ export function registerOpenHouseTools(server: McpServer, ctx: McpContext, auth:
         hostEmail: z.string().optional().describe('Email of the SureSend user hosting the open house'),
         confirm: z.boolean().optional().describe('true writes it; omit to preview'),
       },
+      // Writes on confirm (previews itself first), so not read-only.
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     async ({ mlsNumber, hostEmail, confirm }) => {
       let listing: Record<string, unknown> | null = null
