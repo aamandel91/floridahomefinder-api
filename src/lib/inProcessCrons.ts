@@ -28,6 +28,7 @@ import { runReverseProspecting } from '../services/reverseProspecting.js'
 import { processPendingDeliveries } from '../services/leadEvents.js'
 import { runWhoToCall } from '../services/whoToCall.js'
 import { refreshAlertTiming } from '../services/alertTiming.js'
+import { runSeoHealth } from '../services/seoHealth.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
@@ -87,6 +88,23 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'repliers-listing-webhooks', noOverlap: true },
     )
     logger.info('[cron] repliers-listing-webhooks scheduled every minute')
+  }
+
+  // SEO page health: Mondays 7 AM Eastern (Search Console + thin pages).
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_SEO_HEALTH_ENABLED'] !== 'false') {
+    cron.schedule(
+      '0 7 * * 1',
+      async () => {
+        try {
+          const r = await trackScheduledJob('seo-health', () => runSeoHealth())
+          logger.info({ data: { searchConsole: r.searchConsole, almost: r.almostPage1.length, slipping: r.slipping.length, thin: r.thinHidden.length } }, '[cron] seo-health done')
+        } catch (err) {
+          logger.error({ err }, '[cron] seo-health failed')
+        }
+      },
+      { name: 'seo-health', noOverlap: true, timezone: 'America/New_York' },
+    )
+    logger.info('[cron] seo-health scheduled Mondays 7 AM ET')
   }
 
   // Alert timing: learn each lead's send hour and hot status, hourly, just
