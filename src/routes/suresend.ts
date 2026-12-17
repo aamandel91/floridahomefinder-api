@@ -15,6 +15,7 @@ import { addSellerSignalsNote } from '../services/sellerSignals.js'
 import { sendLeadConfirmationEmail } from '../services/leadConfirmationEmail.js'
 import { markLeadActivity } from '../services/suresendLeadFields.js'
 import { logLeadForm } from '../services/adminStatsReport.js'
+import { AI_ASSISTANT_SOURCE, isAiAssistant } from '../services/aiTraffic.js'
 import { emitLeadEvent, kindForForm } from '../services/leadEvents.js'
 import { textAgentAboutTour } from '../services/tourRequestText.js'
 import { adCampaignTag, pageLeadMatch, recordRuleHits } from '../services/pageLeadTags.js'
@@ -289,7 +290,7 @@ router.post(
           type: tour ? 'Requested a tour' : 'Submitted a form',
           ...(tour ? { tourRequest: tour } : {}),
         })
-        void logLeadForm(input.formType, input.trafficType).catch((err) => console.error('[LeadFormLog] failed:', err))
+        void logLeadForm(input.formType, isAiAssistant(input.utm?.source) ? AI_ASSISTANT_SOURCE : input.trafficType).catch((err) => console.error('[LeadFormLog] failed:', err))
         const kind = kindForForm(input.formType)
         if (kind) {
           void emitLeadEvent({

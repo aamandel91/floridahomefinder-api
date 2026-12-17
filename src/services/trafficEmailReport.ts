@@ -4,6 +4,7 @@ import { AnalyticsEventModel } from '../models/AnalyticsEvent.js'
 import { etMidnight, FORM_LOG_COLLECTION } from './adminStatsReport.js'
 import { ALERT_EMAIL_LOG_COLLECTION } from './alertEmailLog.js'
 import { EMAIL_SEND_LOG_COLLECTION } from './emailSendLog.js'
+import { AI_ASSISTANT_PATTERN, AI_ASSISTANT_SOURCE } from './aiTraffic.js'
 
 /**
  * Traffic by source + real human email opens, in one report (Ruuster parity:
@@ -121,7 +122,7 @@ export function reportRange(from?: string, to?: string, now = new Date()): Range
   return { from: etMidnight(parse(fromDay)), to: etMidnight(parse(toDay)), fromDay, toDay }
 }
 
-export const TRAFFIC_SOURCES = ['organic', 'ppc', 'social', 'email', 'referral', 'direct', 'other', 'unknown'] as const
+export const TRAFFIC_SOURCES = ['organic', 'ppc', AI_ASSISTANT_SOURCE, 'social', 'email', 'referral', 'direct', 'other', 'unknown'] as const
 
 export type TrafficRow = { source: string; sessions: number; pageviews: number; leads: number }
 export type EmailStats = {
@@ -151,12 +152,29 @@ export type TrafficEmailReport = {
 
 const rate = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 10000) / 10000 : null)
 
+/**
+ * A pageview's source, with visits from an AI assistant (by referring site or
+ * utm_source) pulled out of referral / other / direct into their own row.
+ */
+const pageviewSourceExpr = {
+  $cond: [
+    {
+      $or: [
+        { $regexMatch: { input: { $toLower: { $ifNull: ['$metadata.referrerHost', ''] } }, regex: AI_ASSISTANT_PATTERN } },
+        { $regexMatch: { input: { $toLower: { $ifNull: ['$metadata.utmSource', ''] } }, regex: AI_ASSISTANT_PATTERN } },
+      ],
+    },
+    AI_ASSISTANT_SOURCE,
+    { $ifNull: ['$metadata.source', 'unknown'] },
+  ],
+}
+
 async function trafficPart(r: Range) {
   const match = { type: 'pageview', createdAt: { $gte: r.from, $lt: r.to } }
   const [bySession, forms, campaigns, referrers] = await Promise.all([
     AnalyticsEventModel.aggregate<{ _id: string; sessions: number; pageviews: number }>([
       { $match: match },
-      { $group: { _id: { s: '$sessionId', src: { $ifNull: ['$metadata.source', 'unknown'] } }, n: { $sum: 1 } } },
+      { $group: { _id: { s: '$sessionId', src: pageviewSourceExpr }, n: { $sum: 1 } } },
       { $group: { _id: '$_id.src', sessions: { $sum: 1 }, pageviews: { $sum: '$n' } } },
     ]),
     db()
