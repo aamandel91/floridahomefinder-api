@@ -7,7 +7,7 @@
  *  3. Score by distance, size, age, beds/baths; keep top maxComps
  *  4. If below minComps, widen radius → sold window → living-area band
  *
- * Valuation: weighted average of comp prices adjusted for size, baths, garage, lot, age and pool (see ADJ).
+ * Valuation: weighted median of comp prices adjusted for size, baths, garage, lot, age and pool (see ADJ).
  * Range is size-normalized IQR of top comps, capped by confidence (±3–12%).
  */
 
@@ -588,10 +588,10 @@ export function poolFactor(subjectPool: boolean | undefined, compPool: boolean |
  * (2026-12-16): size at 50% of the comps' median $/sqft but only past the
  * first 100 sq ft of difference, 2.5% of the median comp price per full bath,
  * 1.5% per garage space; plus lot (capped 5%), age (capped 5%) and pool 5%.
- * Value = weighted average of the adjusted prices.
+ * Value = weighted median of the adjusted prices.
  * Backtest (2,041 Beaches sales Sep-Dec 2026, comps sold before each sale):
- * 10.1% median miss, 50% within 10% (same as the $/sqft method it replaces);
- * with a weighted median instead of the average it was 9.6%.
+ * 9.6% median miss, 51% within 10% (10.1% with $/sqft x size, and 10.1%
+ * with a weighted average of the adjusted prices).
  */
 export const ADJ = {
   /** Share of the comps' median $/sqft per sq ft of size difference. */
@@ -694,10 +694,12 @@ function computeFromComps(
     const validPpsf = scored.filter(x => x.comp.sqft && x.comp.sqft > 0)
 
     if (validPpsf.length >= 3) {
-      // Weighted average of the adjusted prices (Ruuster's rule, Andy's pick).
+      // Weighted median of the adjusted prices: one odd sale (teardown,
+      // gut-renovated flip) can't drag the value (Andy's pick, 2026-12-16).
       const adjusted = adjustCompPrices(validPpsf.map((x) => x.comp), { ...subject, pool: subjectPool })
-      const weight = validPpsf.reduce((sum, x) => sum + x.score, 0)
-      estimatedValue = Math.round(adjusted.reduce((sum, v, i) => sum + v * validPpsf[i]!.score, 0) / weight)
+      estimatedValue = Math.round(
+        weightedMedian(adjusted.map((value, i) => ({ value, weight: validPpsf[i]!.score }))),
+      )
       pricePerSqft = Math.round(estimatedValue / subject.sqft)
     } else {
       // Fall back to weighted sold price
