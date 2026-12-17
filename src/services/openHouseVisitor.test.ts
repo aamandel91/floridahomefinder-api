@@ -13,11 +13,13 @@ assert.ok(!tags.includes('openhouse-attendee') && !tags.includes('open_house'))
 const withAgent = resolveTags({
   email: 'v@x.com',
   formType: 'open_house',
-  customFields: { working_with_agent: 'yes' },
+  customFields: { working_with_agent: 'yes', buyer_agent_name: 'Pat Smith' },
 })
 assert.ok(withAgent.includes(OPEN_HOUSE_HAS_AGENT_TAG))
 assert.ok(!withAgent.includes('website_lead'))
 assert.ok(resolveTags({ email: 'v@x.com', formType: 'open_house', customFields: { working_with_agent: 'no' } }).includes('website_lead'))
+// "Yes" without the agent's name does not count (Andy 2026-12-17).
+assert.ok(resolveTags({ email: 'v@x.com', formType: 'open_house', customFields: { working_with_agent: 'yes' } }).includes('website_lead'))
 
 // The note and text for the agent who already has the lead.
 const alert = buildKeptAgentAlert({
@@ -64,6 +66,19 @@ assert.match(email.body, /https:\/\/www.floridahomefinder.com\/listing\/B1#conta
 assert.match(email.body, /Similar homes you may like/)
 assert.match(email.body, /listing\/B2/)
 assert.match(email.text, /We’ll email you if the price drops/)
+
+// A visitor with their own agent gets the same email, minus the saved-home alerts line.
+const oneOff = buildThankYouEmail({
+  firstName: 'Jane',
+  home,
+  similar: [],
+  visitedOn: 'Saturday, December 19',
+  siteUrl: 'https://www.floridahomefinder.com/',
+  domainDisplay: 'FloridaHomeFinder.com',
+  savedForAlerts: false,
+})
+assert.match(oneOff.body, /Thanks for visiting|thanks for stopping by/)
+assert.doesNotMatch(oneOff.body + oneOff.text, /We saved it for you/)
 
 // A sheet ends on its own after OPEN_HOUSE_HOURS.
 const rec = startRecord({

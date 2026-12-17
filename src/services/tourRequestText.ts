@@ -50,6 +50,14 @@ export async function sureSendUsers(): Promise<SureSendUser[]> {
   return users
 }
 
+/** The SureSend user with this email, if any (team access for open house setup). */
+export async function sureSendUserByEmail(email: string | undefined): Promise<SureSendUser | null> {
+  const wanted = (email || '').trim().toLowerCase()
+  if (!wanted) return null
+  const users = await sureSendUsers()
+  return users.find((u) => u.email?.trim().toLowerCase() === wanted) || null
+}
+
 async function teamPhone(email: string | undefined): Promise<string | null> {
   if (!email) return null
   const member = await TeamMemberModel.findOne({ email: email.trim().toLowerCase(), active: true })

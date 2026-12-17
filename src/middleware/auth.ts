@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express'
 import jwt, { JwtPayload } from 'jsonwebtoken'
 import { ApiError } from '../lib/errors.js'
 import { UserRole } from '../constants.js'
+import { sureSendUserByEmail } from '../services/tourRequestText.js'
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -73,11 +74,11 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
 }
 
 /**
- * Requires a valid team JWT: Admin, Root or Agent (an agent signed in with
- * Google whose email is a Repliers agent). For team tools such as the open
- * house host list.
+ * Requires a valid team JWT: Admin or Root, or anyone signed in whose email is
+ * a SureSend user (Andy 2026-12-17: team access follows SureSend, not
+ * Repliers). For team tools such as the open house host list.
  */
-export function requireTeamApi(req: Request, res: Response, next: NextFunction): void {
+export async function requireTeamApi(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization
   if (!authHeader?.startsWith('Bearer ')) {
     res.status(401).json({ message: 'Unauthorized' })
@@ -91,9 +92,12 @@ export function requireTeamApi(req: Request, res: Response, next: NextFunction):
     return
   }
   const role = Number(decoded.role)
-  if (role !== UserRole.Admin && role !== UserRole.Root && role !== UserRole.Agent) {
-    res.status(403).json({ message: 'Forbidden' })
-    return
+  if (role !== UserRole.Admin && role !== UserRole.Root) {
+    const user = await sureSendUserByEmail(decoded.email).catch(() => null)
+    if (!user) {
+      res.status(403).json({ message: 'Forbidden: sign in with your SureSend email' })
+      return
+    }
   }
   req.user = decoded
   next()

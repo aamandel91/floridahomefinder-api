@@ -298,13 +298,22 @@ export function resolveTags(input: SureSendLeadInput): string[] {
     tags.delete('contact_form')
     tags.add('Website Financing Requested')
   }
-  // An open house visitor who has an agent: tag it and keep them out of the
-  // buyer drip (website_lead starts it).
-  if (input.formType === 'open_house' && input.customFields?.working_with_agent === 'yes') {
+  // An open house visitor who has an agent (they must name the agent): tag it
+  // and keep them out of the buyer drip (website_lead starts it).
+  if (openHouseVisitorHasAgent(input)) {
     tags.delete('website_lead')
     tags.add(OPEN_HOUSE_HAS_AGENT_TAG)
   }
   return Array.from(tags)
+}
+
+/** Open house visitor who said they have an agent AND named them (Andy 2026-12-17). */
+export function openHouseVisitorHasAgent(input: Pick<SureSendLeadInput, 'formType' | 'customFields'>): boolean {
+  return (
+    input.formType === 'open_house' &&
+    input.customFields?.working_with_agent === 'yes' &&
+    Boolean(String(input.customFields?.buyer_agent_name ?? '').trim())
+  )
 }
 
 const BUYER_DRIP_TAGS = new Set([
@@ -1165,9 +1174,8 @@ export async function syncLead(
     })
   }
   // Admin > Lead Tags can name an agent for a page; a referral link still wins.
-  const defaultAssignedUserId = openHouse?.inDncPond
-    ? undefined
-    : referral?.crmUserId ?? input.pageAgentUserId ?? (await resolveDefaultAssignedUserId())
+  const defaultAssignedUserId =
+    referral?.crmUserId ?? input.pageAgentUserId ?? (await resolveDefaultAssignedUserId())
   const routing = mergeLeadRoutingFields({
     isNew: isNewPerson,
     inputAssignedUserId: input.assignedUserId || openHouse?.assignTo,

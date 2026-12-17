@@ -10,7 +10,7 @@ assert.deepEqual(
   { assignTo: host },
   'pond wins over a stale agent id',
 )
-assert.deepEqual(openHouseRouting({ hostUserId: host, isNew: false, pondId: 'dnc', inDncPond: true }), { inDncPond: true })
+assert.deepEqual(openHouseRouting({ hostUserId: host, isNew: false, pondId: 'dnc', inDncPond: true }), { assignTo: host, fromDncPond: true })
 assert.deepEqual(openHouseRouting({ hostUserId: host, isNew: false, assignedUserId: 'a2' }), { keptAgentId: 'a2' })
 assert.deepEqual(openHouseRouting({ hostUserId: host, isNew: false, assignedUserId: host }), {})
 console.log('openHouseRouting tests passed')

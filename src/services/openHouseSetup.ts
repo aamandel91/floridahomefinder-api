@@ -28,6 +28,8 @@ export type OpenHouseRecord = {
   expiresAt?: string
   updatedAt: string
   mlsNumber: string
+  /** Street, city for the admin sign-ins list. */
+  address?: string
   agent: OpenHouseAgentRecord
 }
 
@@ -35,6 +37,7 @@ export type OpenHouseRecord = {
 export function startRecord(opts: {
   slug: string
   mlsNumber: string
+  address?: string
   agent: OpenHouseAgentRecord
   now?: Date
 }): OpenHouseRecord {
@@ -46,6 +49,7 @@ export function startRecord(opts: {
     publishedAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + OPEN_HOUSE_HOURS * 3_600_000).toISOString(),
     updatedAt: now.toISOString(),
+    ...(opts.address ? { address: opts.address } : {}),
     agent: opts.agent,
   }
 }

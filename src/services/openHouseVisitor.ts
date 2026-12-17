@@ -26,6 +26,7 @@ import { sendSms } from './sms.js'
 import {
   createNoteForPerson,
   mentionHtml,
+  openHouseVisitorHasAgent,
   type SureSendLeadInput,
   type SureSendUser,
 } from './suresend.js'
@@ -134,7 +135,7 @@ async function notifyAgents(
   personId: string,
   routing: OpenHouseRouting,
 ): Promise<void> {
-  if (!routing.keptAgentId && !routing.inDncPond) return
+  if (!routing.keptAgentId && !routing.fromDncPond) return
   const users = await sureSendUsers().catch(() => [] as SureSendUser[])
   const host = users.find((u) => u.id === input.hostAgentUserId)
   const hostName = userName(host, 'a teammate')
@@ -162,15 +163,13 @@ async function notifyAgents(
     return
   }
 
-  if (host) {
-    const mention = mentionHtml({ id: host.id, email: host.email, name: hostName })
-    await createNoteForPerson(
-      personId,
-      `Open house visit — ${home}`,
-      `<p>${mention} ${esc(visitor)} signed in at your open house at ${esc(home)}. They are in the Do Not Contact pond, so they were not reassigned. Please check before reaching out.</p>`,
-      true,
-    )
-  }
+  // Out of the Do Not Contact pond: record why they may be contacted again.
+  await createNoteForPerson(
+    personId,
+    `Open house sign-in — out of the DNC pond`,
+    `<p>${esc(visitor)} signed in at the open house at ${esc(home)} (host: ${esc(hostName)}) and agreed on the sign-in sheet to be called, texted and emailed. They were moved from the Do Not Contact pond to ${esc(hostName)}.</p>`,
+    true,
+  )
 }
 
 async function fetchListing(mlsNumber: string): Promise<Record<string, unknown> | null> {
@@ -238,8 +237,11 @@ export function buildThankYouEmail(opts: {
   visitedOn: string
   siteUrl: string
   domainDisplay: string
+  /** False for visitors with their own agent: no saved-home alerts (Andy 2026-12-17). */
+  savedForAlerts?: boolean
 }) {
   const site = opts.siteUrl.replace(/\/$/, '')
+  const saved = opts.savedForAlerts !== false
   const url = (mls: string) => `${site}/listing/${encodeURIComponent(mls)}`
   const hi = opts.firstName ? `Hi ${esc(opts.firstName)},` : 'Hi,'
   const h = opts.home
@@ -269,7 +271,7 @@ export function buildThankYouEmail(opts: {
       cityLine: h.cityLine,
       buttonLabel: 'See photos and details',
     }),
-    paragraph('We saved it for you. We’ll email you if the price drops or it goes under contract.'),
+    saved ? paragraph('We saved it for you. We’ll email you if the price drops or it goes under contract.') : '',
     `<div style="margin:6px 0 24px;">${button('Book a private showing', `${url(h.mlsNumber)}#contact-form`)}</div>`,
     cards ? sectionTitle('Similar homes you may like') + cards : '',
   ].join('')
@@ -277,7 +279,7 @@ export function buildThankYouEmail(opts: {
     `${opts.firstName ? `Hi ${opts.firstName},` : 'Hi,'} thanks for stopping by the open house on ${opts.visitedOn}.`,
     `${h.addressLine}, ${h.cityLine}${h.price ? ` · ${money(h.price)}` : ''}${h.details ? ` · ${h.details}` : ''}`,
     url(h.mlsNumber),
-    'We saved it for you. We’ll email you if the price drops or it goes under contract.',
+    ...(saved ? ['We saved it for you. We’ll email you if the price drops or it goes under contract.'] : []),
     `Book a private showing: ${url(h.mlsNumber)}#contact-form`,
     ...(opts.similar.length
       ? ['Similar homes you may like:', ...opts.similar.map((s) => `${money(s.price)} ${s.addressLine}, ${s.cityLine}\n${url(s.mlsNumber)}`)]
@@ -302,26 +304,29 @@ export async function sendOpenHouseThankYou(input: SureSendLeadInput, now = new 
   const raw = await fetchListing(input.mlsNumber)
   const home = raw ? toVisitorHome(raw) : null
   if (!home) return
+  // Visitors with their own agent get this one email, nothing ongoing.
+  const savedForAlerts = !openHouseVisitorHasAgent(input)
   const [similar] = await Promise.all([
     similarHomes(home),
-    saveHomeForAlerts(input, home).catch((err) =>
-      logger.error({ err, data: { mlsNumber: home.mlsNumber } }, '[OpenHouse] save home failed'),
-    ),
+    savedForAlerts
+      ? saveHomeForAlerts(input, home).catch((err) =>
+          logger.error({ err, data: { mlsNumber: home.mlsNumber } }, '[OpenHouse] save home failed'),
+        )
+      : undefined,
   ])
 
   const { siteUrl, domainDisplay } = backendTenant.brand
   const firstName = input.firstName?.trim() || input.name?.trim().split(/\s+/)[0]
   const visitedOn = now.toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'long', month: 'long', day: 'numeric' })
-  const msg = buildThankYouEmail({ firstName, home, similar, visitedOn, siteUrl, domainDisplay })
+  const msg = buildThankYouEmail({ firstName, home, similar, visitedOn, siteUrl, domainDisplay, savedForAlerts })
   const agent = await agentForRecipient(email)
-  const stopUrl = savedHomesStopUrl(email)
   const html = brandEmail({
     agent,
     headline: msg.headline,
     preheader: `${home.addressLine}, plus ${similar.length ? 'similar homes' : 'a private showing link'}`,
     body: msg.body,
     why: msg.why,
-    stop: { url: stopUrl, label: 'Stop saved-home alerts' },
+    ...(savedForAlerts ? { stop: { url: savedHomesStopUrl(email), label: 'Stop saved-home alerts' } } : {}),
     unsubscribeAll: unsubscribeAllUrl(email),
   })
   await sendgridService.send({

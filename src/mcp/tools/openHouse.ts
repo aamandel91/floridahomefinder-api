@@ -87,9 +87,12 @@ export function registerOpenHouseTools(server: McpServer, ctx: McpContext, auth:
         })
       }
 
+      const addr = (listing['address'] || {}) as Record<string, unknown>
+      const street = [addr['streetNumber'], addr['streetName'], addr['streetSuffix']].filter(Boolean).join(' ')
       const record = startRecord({
         slug,
         mlsNumber: String(listing['mlsNumber']),
+        address: [street, addr['city']].filter(Boolean).join(', ') || undefined,
         agent: await hostFromUser(host),
       })
       const summary = {
