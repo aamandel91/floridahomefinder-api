@@ -8,6 +8,7 @@ export interface IRepliersWebhookSubscription extends Document {
   hookSecret: string
   configuration?: Record<string, unknown>
   active: boolean
+  lastEventAt?: Date
   createdAt: Date
   updatedAt: Date
 }
@@ -20,6 +21,7 @@ const RepliersWebhookSubscriptionSchema = new Schema<IRepliersWebhookSubscriptio
     hookSecret: { type: String, default: '' },
     configuration: { type: Schema.Types.Mixed },
     active: { type: Boolean, default: true },
+    lastEventAt: { type: Date },
   },
   { timestamps: true, ...defaultSchemaOptions },
 )
@@ -59,6 +61,8 @@ const RepliersWebhookEventSchema = new Schema<IRepliersWebhookEvent>(
 )
 
 RepliersWebhookEventSchema.index({ status: 1, createdAt: 1 })
+// Listing events arrive by the tens of thousands a day; a week is enough to debug.
+RepliersWebhookEventSchema.index({ createdAt: 1 }, { expireAfterSeconds: 7 * 24 * 60 * 60 })
 
 export const RepliersWebhookEventModel: Model<IRepliersWebhookEvent> =
   mongoose.models['RepliersWebhookEvent'] ||

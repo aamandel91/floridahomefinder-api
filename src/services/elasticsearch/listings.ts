@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { Client } from '@elastic/elasticsearch'
 import type { RplListingsSingle } from '../repliers/listings.js'
 import {
@@ -377,9 +378,10 @@ export class ElasticsearchListingsService {
     })
   }
 
-  async bulkUpsert(listings: Array<RplListingsSingle & { boardId: number }>): Promise<{ indexed: number; skipped: number }> {
-    if (!await this.isAvailable()) return { indexed: 0, skipped: listings.length }
+  async bulkUpsert(listings: Array<RplListingsSingle & { boardId: number }>): Promise<{ indexed: number; skipped: number; unchanged: number }> {
+    if (!await this.isAvailable()) return { indexed: 0, skipped: listings.length, unchanged: 0 }
     const ops: object[] = []
+    const writes: Array<{ id: string; doc: Record<string, unknown> & { docHash: string } }> = []
     let skipped = 0
 
     for (const listing of listings) {
@@ -399,15 +401,43 @@ export class ElasticsearchListingsService {
         continue
       }
 
-      ops.push({ index: { _index: LISTINGS_INDEX, _id: `${listing.mlsNumber}-${listing.boardId}` } })
-      ops.push(this.toDoc(listing, listing.boardId, slug))
+      const doc = this.toDoc(listing, listing.boardId, slug)
+      writes.push({ id: `${listing.mlsNumber}-${listing.boardId}`, doc: { ...doc, docHash: listingDocHash(doc) } })
     }
 
-    if (ops.length === 0) return { indexed: 0, skipped }
+    // Rewriting a listing that has not changed is what Elastic bills most for
+    // (ingest), and the incremental runs see the same listings many times a day.
+    const stored = await this.storedDocHashes(writes.map((w) => w.id))
+    let unchanged = 0
+    for (const w of writes) {
+      if (stored.get(w.id) === w.doc.docHash) {
+        unchanged++
+        continue
+      }
+      ops.push({ index: { _index: LISTINGS_INDEX, _id: w.id } })
+      ops.push(w.doc)
+    }
+
+    if (ops.length === 0) return { indexed: 0, skipped, unchanged }
 
     const result = await this.client.bulk({ operations: ops })
     const indexed = result.items.filter((item) => !item.index?.error && !item.delete?.error).length
-    return { indexed, skipped }
+    return { indexed, skipped, unchanged }
+  }
+
+  /** docHash of each stored doc by id; empty on any error, so the caller just writes. */
+  private async storedDocHashes(ids: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>()
+    if (ids.length === 0) return out
+    try {
+      const res = await this.client.mget({ index: LISTINGS_INDEX, ids, _source_includes: ['docHash'] })
+      for (const d of res.docs as Array<{ _id: string; found?: boolean; _source?: { docHash?: string } }>) {
+        if (d.found && d._source?.docHash) out.set(d._id, d._source.docHash)
+      }
+    } catch {
+      // Fall through: writing every doc is the old behavior.
+    }
+    return out
   }
 
   /**
@@ -694,6 +724,7 @@ export class ElasticsearchListingsService {
         index: LISTINGS_INDEX,
         properties: {
           docVersion: { type: 'integer' },
+          docHash: { type: 'keyword', index: false },
           sqftNum: { type: 'float' },
           fullBaths: { type: 'float' },
           yearBuiltNum: { type: 'integer' },
@@ -1360,9 +1391,18 @@ function searchCardFields(listing: RplListingsSingle): Record<string, unknown> {
   }
 }
 
+/**
+ * Fingerprint of an ES listing doc, ignoring when it was copied. Same hash =
+ * nothing a page or filter reads has changed, so the write can be skipped.
+ */
+export function listingDocHash(doc: Record<string, unknown>): string {
+  const { syncedAt: _syncedAt, docHash: _docHash, ...rest } = doc
+  return createHash('sha1').update(JSON.stringify(rest)).digest('hex')
+}
+
 /** Fields the index adds for querying; never part of a listing response. */
 const ES_INTERNAL_FIELDS = new Set([
-  'location', 'slug', 'syncedAt', 'docVersion', 'internetDisplay', 'listingEntryDate',
+  'location', 'slug', 'syncedAt', 'docVersion', 'docHash', 'internetDisplay', 'listingEntryDate',
   'displayPublic', 'sqftNum', 'fullBaths', 'yearBuiltNum', 'lotSqft', 'garageSpaces', 'parkingSpaces',
   'poolPrivate', 'waterfrontYN', 'propertySubType', 'rawPropertyType', 'openHouseDates',
   'lastPriceChangeType', 'lastPriceChangeDate', 'rawq', 'hoaFeeNum', 'hoaMonthly',
