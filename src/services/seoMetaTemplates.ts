@@ -72,7 +72,7 @@ const DEFAULTS: Record<
   city: {
     title_template: '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR})',
     description_template:
-      'There are currently {COUNT} homes for sale in {CITY}, {STATE_FULL}. Every MLS listing, updated every 15 minutes.'
+      '{COUNT} homes for sale in {CITY}, {STATE}[, median list price {MEDIAN_PRICE}].[ Last 12 months: homes sold at a median {MEDIAN_SOLD_PRICE} after {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.'
   },
   city_subtype: {
     title_template: '{COUNT} {SUBTYPE_PLURAL} {INTENT_TITLE} in {CITY}, {STATE} ({YEAR})',
@@ -87,7 +87,7 @@ const DEFAULTS: Record<
   zipcode: {
     title_template: '{COUNT} Homes for Sale in {CITY}, {STATE} {ZIP} ({YEAR})',
     description_template:
-      '{COUNT} homes for sale in {CITY}, {STATE_FULL} {ZIP}. Every MLS listing in the {ZIP} zip code, updated every 15 minutes.'
+      '{COUNT} homes for sale in {CITY}, {STATE} {ZIP}[, median list price {MEDIAN_PRICE}].[ Last 12 months: homes sold at a median {MEDIAN_SOLD_PRICE} after {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.'
   },
   property_type: {
     title_template: '{SUBTYPE_PLURAL} {INTENT_TITLE} in {MARKET} ({YEAR})',
@@ -123,6 +123,16 @@ const DEFAULTS: Record<
     title_template: '{POPULAR_SEARCH}',
     description_template:
       'Browse listings matching {POPULAR_SEARCH}. View photos, prices, and property details on {BRAND}.'
+  },
+  mls_neighborhood: {
+    title_template: '{COUNT} {NEIGHBORHOOD} Homes for Sale, {CITY} FL ({MONTH_YEAR})',
+    description_template:
+      '{COUNT} homes for sale in {NEIGHBORHOOD}, {CITY}, {STATE}.[ {SOLD_COUNT} sold in the last 12 months at a median {MEDIAN_SOLD_PRICE} ({PRICE_PER_SQFT}/sq ft) after {DAYS_ON_MARKET} days on market.] Schools, recent sales and FAQ.'
+  },
+  condo_building: {
+    title_template: '{BUILDING} Condos for Sale, {CITY} FL ({MONTH_YEAR})',
+    description_template:
+      '{COUNT} condos for sale at {BUILDING}[, {ADDRESS}], {CITY}, {STATE}.[ {SOLD_COUNT} sold in the last {SALES_WINDOW}, median {MEDIAN_SOLD_PRICE}.] Units, HOA fees, recent sales and building facts, updated daily from the MLS.'
   }
 }
 
@@ -162,13 +172,25 @@ const RETIRED_DEFAULT_TITLES: Record<string, string> = {
   '{POPULAR_SEARCH} | {BRAND}': '{POPULAR_SEARCH}',
 }
 
+// Andy (2026-12-17): city and ZIP descriptions carry the last 12 months of
+// sales. Rows still holding the old built-in description read as the new one.
+const RETIRED_DEFAULT_DESCRIPTIONS: Record<string, string> = {
+  'There are currently {COUNT} homes for sale in {CITY}, {STATE_FULL}. Every MLS listing, updated every 15 minutes.':
+    '{COUNT} homes for sale in {CITY}, {STATE}[, median list price {MEDIAN_PRICE}].[ Last 12 months: homes sold at a median {MEDIAN_SOLD_PRICE} after {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.',
+  '{COUNT} homes for sale in {CITY}, {STATE_FULL} {ZIP}. Every MLS listing in the {ZIP} zip code, updated every 15 minutes.':
+    '{COUNT} homes for sale in {CITY}, {STATE} {ZIP}[, median list price {MEDIAN_PRICE}].[ Last 12 months: homes sold at a median {MEDIAN_SOLD_PRICE} after {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.',
+}
+
 function formatRow(row: any): SeoMetaTemplate {
   const title: string = row.titleTemplate ?? row.title_template
   return {
     id: String(row._id ?? row.id),
     page_type: row.pageType ?? row.page_type,
     title_template: RETIRED_DEFAULT_TITLES[title] ?? title,
-    description_template: row.descriptionTemplate ?? row.description_template,
+    description_template: (() => {
+      const d: string = row.descriptionTemplate ?? row.description_template
+      return RETIRED_DEFAULT_DESCRIPTIONS[d] ?? d
+    })(),
     enabled: Boolean(row.enabled),
     updated_at: row.updatedAt ?? row.updated_at,
     updated_by_user_id:
@@ -178,6 +200,11 @@ function formatRow(row: any): SeoMetaTemplate {
           ? String(row.updated_by_user_id)
           : null,
   }
+}
+
+/** "December 2026", in Eastern time. */
+export function monthYear(d: Date = new Date()): string {
+  return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'America/New_York' })
 }
 
 function formatPrice(n: number | null | undefined): string {
@@ -246,7 +273,13 @@ export class SeoMetaTemplatesService {
   resolveTemplate(template: string, context: TemplateContext): string {
     if (!template) return ''
     const lookup = context as Record<string, string | undefined>
-    const result = template.replace(/\{([A-Z_]+)\}/g, (match, key) => {
+    // [ ... ] = optional part: dropped when any token inside it has no value,
+    // so "[ {SOLD_COUNT} sold.]" disappears on a page with no sales.
+    const withOptional = template.replace(/\[([^\[\]]*)\]/g, (_m, inner: string) => {
+      const keys = [...inner.matchAll(/\{([A-Z_]+)\}/g)].map((k) => k[1]!)
+      return keys.some((k) => !lookup[k]) ? '' : inner
+    })
+    const result = withOptional.replace(/\{([A-Z_]+)\}/g, (match, key) => {
       const val = lookup[key]
       if (val === undefined) return match
       return val
@@ -258,6 +291,7 @@ export class SeoMetaTemplatesService {
       .replace(/\s+,/g, ',')
       .replace(/,\s*,/g, ',')
       .replace(/\(\s*\)/g, '')
+      .replace(/\s+([.,])/g, '$1')
       .trim()
   }
 
@@ -293,6 +327,7 @@ export class SeoMetaTemplatesService {
       STATE: scope.stateAbbr ?? 'FL',
       STATE_FULL: scope.stateFull ?? 'Florida',
       YEAR: String(new Date().getFullYear()),
+      MONTH_YEAR: monthYear(),
       INTENT: 'for sale',
       INTENT_TITLE: 'for Sale',
     }
@@ -451,8 +486,13 @@ export class SeoMetaTemplatesService {
       BRAND: `${brand.teamName} | ${brand.brokerage}`,
       SITE_NAME: brand.siteName,
       YEAR: String(new Date().getFullYear()),
+      MONTH_YEAR: monthYear(),
       INTENT: 'for sale',
-      INTENT_TITLE: 'for Sale'
+      INTENT_TITLE: 'for Sale',
+      SOLD_COUNT: '2,410',
+      MEDIAN_SOLD_PRICE: '$640,000',
+      DAYS_ON_MARKET: '41',
+      PRICE_PER_SQFT: '$352'
     }
     switch (pageType) {
       case 'city':
@@ -525,6 +565,10 @@ export class SeoMetaTemplatesService {
       }
       case 'popular_search':
         return { ...base, POPULAR_SEARCH: 'Waterfront Condos Under $1M' }
+      case 'mls_neighborhood':
+        return { ...base, NEIGHBORHOOD: 'Sandalfoot Cove', COMMUNITY: 'Sandalfoot Cove', COUNT: '12', SOLD_COUNT: '52', MEDIAN_SOLD_PRICE: '$499,750', DAYS_ON_MARKET: '20', PRICE_PER_SQFT: '$298' }
+      case 'condo_building':
+        return { ...base, BUILDING: 'Chalfonte', ADDRESS: '500 S Ocean Blvd', COUNT: '9', SOLD_COUNT: '31', MEDIAN_SOLD_PRICE: '$1,150,000', SALES_WINDOW: '2 years' }
       default:
         return base
     }

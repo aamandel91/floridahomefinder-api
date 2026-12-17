@@ -24,3 +24,55 @@ test('Google title defaults carry no brand (Andy, 2026-12-17)', () => {
     assert.doesNotMatch(service.getDefault(pageType)?.title_template ?? '', /\{BRAND\}/, pageType)
   }
 })
+
+test('[ ] parts drop when a token inside has no value (Andy, 2026-12-17: live stats in Google)', () => {
+  const service = new SeoMetaTemplatesService({} as never)
+  const t = service.getDefault('mls_neighborhood')!
+  const full = service.resolveTemplate(t.description_template, {
+    COUNT: '12', NEIGHBORHOOD: 'Sandalfoot Cove', CITY: 'Boca Raton', STATE: 'FL',
+    SOLD_COUNT: '52', MEDIAN_SOLD_PRICE: '$499,750', PRICE_PER_SQFT: '$298', DAYS_ON_MARKET: '20',
+  })
+  assert.equal(
+    full,
+    '12 homes for sale in Sandalfoot Cove, Boca Raton, FL. 52 sold in the last 12 months at a median $499,750 ($298/sq ft) after 20 days on market. Schools, recent sales and FAQ.',
+  )
+  const noSales = service.resolveTemplate(t.description_template, {
+    COUNT: '3', NEIGHBORHOOD: 'Boca Chase', CITY: 'Boca Raton', STATE: 'FL', SOLD_COUNT: '', MEDIAN_SOLD_PRICE: '',
+  })
+  assert.equal(noSales, '3 homes for sale in Boca Chase, Boca Raton, FL. Schools, recent sales and FAQ.')
+  const title = service.resolveTemplate(t.title_template, {
+    COUNT: '12', NEIGHBORHOOD: 'Sandalfoot Cove', CITY: 'Boca Raton', MONTH_YEAR: 'December 2026',
+  })
+  assert.equal(title, '12 Sandalfoot Cove Homes for Sale, Boca Raton FL (December 2026)')
+})
+
+test('saved rows holding the old city/ZIP description read as the new stats one', async () => {
+  const { SeoMetaTemplateModel } = await import('../models/SeoMetaTemplate.js')
+  const original = SeoMetaTemplateModel.findOne
+  ;(SeoMetaTemplateModel as any).findOne = () => ({
+    lean: async () => ({
+      _id: 'x',
+      pageType: 'city',
+      titleTemplate: '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR})',
+      descriptionTemplate: 'There are currently {COUNT} homes for sale in {CITY}, {STATE_FULL}. Every MLS listing, updated every 15 minutes.',
+      enabled: true,
+    }),
+  })
+  try {
+    const row = await new SeoMetaTemplatesService({} as never).getByPageType('city')
+    assert.equal(row?.description_template, new SeoMetaTemplatesService({} as never).getDefault('city')?.description_template)
+  } finally {
+    ;(SeoMetaTemplateModel as any).findOne = original
+  }
+})
+
+test('city description shows 12-month sold stats, and reads cleanly without them', () => {
+  const service = new SeoMetaTemplatesService({} as never)
+  const t = service.getDefault('city')!
+  const ctx = { COUNT: '1,234', CITY: 'Boca Raton', STATE: 'FL', MEDIAN_PRICE: '$725,000', MEDIAN_SOLD_PRICE: '$640,000', DAYS_ON_MARKET: '41' }
+  const full = service.resolveTemplate(t.description_template, ctx)
+  assert.equal(full, '1,234 homes for sale in Boca Raton, FL, median list price $725,000. Last 12 months: homes sold at a median $640,000 after 41 days on market. Updated every 15 minutes.')
+  assert.ok(full.length <= 170, `${full.length} chars`)
+  const bare = service.resolveTemplate(t.description_template, { COUNT: '1,234', CITY: 'Boca Raton', STATE: 'FL', MEDIAN_PRICE: '', MEDIAN_SOLD_PRICE: '', DAYS_ON_MARKET: '' })
+  assert.equal(bare, '1,234 homes for sale in Boca Raton, FL. Updated every 15 minutes.')
+})
