@@ -862,6 +862,25 @@ export class ElasticsearchListingsService {
     return { active: total, byVersion: Object.fromEntries(buckets.map((b) => [String(b.key), b.doc_count])) }
   }
 
+  /** Active docs written before the current docVersion, by board (up to 10k). */
+  async staleActiveListings(): Promise<Array<{ mlsNumber: string; boardId: number }> | null> {
+    if (!await this.isAvailable()) return null
+    const result = await this.client.search({
+      index: LISTINGS_INDEX,
+      size: 10_000,
+      query: {
+        bool: {
+          filter: [{ term: { status: 'A' } }],
+          must_not: [{ range: { docVersion: { gte: SEARCH_DOC_VERSION } } }],
+        },
+      },
+      _source: ['mlsNumber', 'boardId'],
+    })
+    return result.hits.hits
+      .map((hit) => hit._source as { mlsNumber?: string; boardId?: number } | undefined)
+      .filter((d): d is { mlsNumber: string; boardId: number } => Boolean(d?.mlsNumber && d.boardId))
+  }
+
   /**
    * Search-bar address lookup: every typed word must match the street
    * number, direction, street name, unit, city, ZIP or MLS number.
