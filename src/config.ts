@@ -665,8 +665,10 @@ const config: AppConfig = {
       const rawLimit = Number(process.env['CRON_SAVED_SEARCH_DIGEST_LIMIT'] || 100)
       return {
         enabled,
-        // 6:30 AM Eastern by default (Andy 2026-12-14)
-        schedule: process.env['CRON_SAVED_SEARCH_DIGEST_SCHEDULE'] || '30 6 * * *',
+        // Every hour 6:30 AM - 9:30 PM Eastern: each search goes out once a
+        // day in its lead's usual hour (alertTiming.ts), 6:30 AM when that
+        // isn't known (Andy 2026-12-14 default; send hour 2026-12-17).
+        schedule: process.env['CRON_SAVED_SEARCH_DIGEST_SCHEDULE'] || '30 6-21 * * *',
         timezone:
           process.env['CRON_SAVED_SEARCH_DIGEST_TZ'] || 'America/New_York',
         limit: Math.min(100, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 100)),

@@ -57,6 +57,10 @@ export interface ISavedSearch extends Document {
   lastEngagedAt?: Date
   /** Send pace picked on the last digest run (daily … quarterly). */
   sendTier?: string
+  /** Hour (Eastern, 7-21) the lead is usually active; alerts go out then (alertTiming.ts). */
+  sendHour?: number
+  /** Lead is browsing hard: new matches go out in the 10-minute run until then. */
+  hotUntil?: Date
   /**
    * Why emails are held. `lead_stopped` = the lead clicked "Stop this alert"
    * (deliveryStatus is paused). Otherwise the SureSend stage name that holds
@@ -134,6 +138,8 @@ const SavedSearchSchema = new Schema<ISavedSearch>(
     lastDigestAt: { type: Date },
     lastEngagedAt: { type: Date },
     sendTier: { type: String },
+    sendHour: { type: Number },
+    hotUntil: { type: Date },
     pausedReason: { type: String },
     autoManaged: { type: Boolean },
     copyStoppedEmails: { type: [String], default: undefined },

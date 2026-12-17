@@ -10,9 +10,10 @@
  *    ties that browser's history to the lead. On registration the page they
  *    were on is kept as the seed for their first search.
  * 3. refreshAutoSearch builds the criteria (autoSearchProfile.ts) and creates
- *    or updates ONE auto-managed site_digest search. It pauses while the lead
- *    has any active saved search of their own (or an agent's), so the lead
- *    never gets two alerts. Searches the lead or agent made are never touched.
+ *    or updates ONE auto-managed site_digest search. It runs alongside the
+ *    lead's and agents' own searches; when several are due together they go
+ *    out as one combined email, each home once. Searches the lead or agent
+ *    made are never touched.
  *
  * Creating, updating, pausing and resuming only happen with
  * AUTO_SEARCH_LIVE=1; otherwise the run is a dry run that reports what it
@@ -224,10 +225,6 @@ export type AutoSearchResult = {
   dryRun: boolean
 }
 
-function isActiveOwnSearch(s: ISavedSearch): boolean {
-  return !s.autoManaged && s.deliveryStatus === 'active'
-}
-
 export async function refreshAutoSearch(
   userId: string,
   {
@@ -244,21 +241,11 @@ export async function refreshAutoSearch(
 
   const searches = await SavedSearchModel.find({ userId: user._id })
   const auto = searches.find((s) => s.autoManaged && s.deliveryMode === 'site_digest')
-  const hasOwn = searches.some(isActiveOwnSearch)
+  // Runs alongside the lead's and agents' own searches (Andy 2026-12-17,
+  // Sierra webinar): when several are due together the lead gets one
+  // combined email with each home once (siteSavedSearchDigest). Before, a
+  // saved search paused this one; those pauses resume below.
 
-  // Phase 2: a saved search (the lead's or an agent's) pauses the auto-search.
-  if (hasOwn) {
-    if (auto && auto.deliveryStatus === 'active') {
-      if (live) {
-        await SavedSearchModel.updateOne(
-          { _id: auto._id },
-          { $set: { deliveryStatus: 'paused', autoPausedReason: 'saved_search' } },
-        )
-      }
-      return { ...base, action: 'paused', reason: 'lead has a saved search' }
-    }
-    return { ...base, action: 'skipped', reason: 'lead has a saved search' }
-  }
   // Only leads with the SureSend tag get an auto-search.
   let tagged: boolean | undefined
   try {
@@ -374,7 +361,7 @@ export async function refreshAutoSearch(
       ruusterEvent: 'lead.saved_search_created',
       note: {
         subject: `Auto-search created: ${AUTO_SEARCH_NAME}`,
-        body: `FHF set this lead up on a daily new-listing email: ${summary}.\n\nWhy:\n${reasons.map((r) => `• ${r}`).join('\n')}\n\nIt pauses if the lead or an agent saves a search, and stops when the lead edits or stops it.`,
+        body: `FHF set this lead up on a daily new-listing email: ${summary}.\n\nWhy:\n${reasons.map((r) => `• ${r}`).join('\n')}\n\nIt runs alongside any search the lead or an agent saves (one combined email when they're due together), and stops when the lead edits or stops it.`,
       },
       metadata: { searchId: created.searchId, searchName: AUTO_SEARCH_NAME, auto: true, basis: built.basis },
     })
