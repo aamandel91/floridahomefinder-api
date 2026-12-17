@@ -418,8 +418,8 @@ export async function refreshRecentAutoSearches({
 }> {
   const since = new Date(Date.now() - sinceHours * 3_600_000)
   const visitorIds = await BrowseEventModel.distinct('visitorId', { lastAt: { $gte: since } })
-  // Also leads whose saved searches changed (an agent's new or deleted
-  // search pauses or resumes the auto-search).
+  // Also leads whose saved searches changed (resumes an auto-search that an
+  // older saved-search pause stopped).
   const searchUserIds = await SavedSearchModel.distinct('userId', { updatedAt: { $gte: since } })
   const users = await SiteUserModel.find(
     {
