@@ -4,6 +4,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import config from '../config.js'
 import { connectDB } from '../providers/db.js'
 import { verifyApiKey, API_KEY_ENV_VAR } from './apiKeys.js'
+import { effectiveScopes } from '../models/ApiKey.js'
 import { createMcpServer } from './server.js'
 
 /**
@@ -33,14 +34,16 @@ async function main(): Promise<void> {
     process.exit(1)
   }
 
+  const scopes = effectiveScopes(key)
   const server = createMcpServer({
-    scopes: key.scopes,
+    scopes,
     keyName: key.name,
+    keyId: String(key._id),
     logToStderr: true,
   })
   const transport = new StdioServerTransport()
   await server.connect(transport)
-  console.error(`[MCP] floridahomefinder-admin ready on stdio (key: ${key.name}, scopes: ${key.scopes.join(',')})`)
+  console.error(`[MCP] floridahomefinder-admin ready on stdio (key: ${key.name}, scopes: ${scopes.join(',')})`)
 }
 
 main().catch((err) => {

@@ -55,6 +55,8 @@ LeadViewEventSchema.index({ userId: 1, viewedAt: -1 })
 LeadViewEventSchema.index({ userId: 1, mlsNumber: 1, viewedAt: -1 })
 LeadViewEventSchema.index({ userId: 1, zip: 1, viewedAt: -1 })
 LeadViewEventSchema.index({ userId: 1, mlsNumber: 1, day: 1 })
+// Who viewed one listing (MCP listing_prospects / seller_report).
+LeadViewEventSchema.index({ mlsNumber: 1, viewedAt: -1 })
 LeadViewEventSchema.index(
   { viewedAt: 1 },
   { expireAfterSeconds: 180 * 24 * 60 * 60 },

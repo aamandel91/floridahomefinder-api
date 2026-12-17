@@ -75,6 +75,11 @@ function signals(): Promise<FhfSignals> {
   return signalsCache.value
 }
 
+/** The same 10-minute cached saved searches + browsing profiles (MCP area_prospects). */
+export function cachedFhfSignals(): Promise<FhfSignals> {
+  return signals()
+}
+
 function users(): Promise<SureSendUser[]> {
   usersCache = cached(usersCache, () => listUsers())
   return usersCache.value
@@ -172,9 +177,6 @@ export async function myListingBuyers(user: ToolUser) {
     return { linked: false as const, agentName: member?.fullName, listings: [] }
   }
   const homes = await listingsForAgents(agentIds)
-  const sig = await signals()
-  const [allUsers, dnc] = await Promise.all([users().catch(() => [] as SureSendUser[]), dncPonds()])
-  const nameOf = (id: string) => userName(allUsers.find((u) => u.id === id))
   const viewerId = user.id ? String(user.id) : member.suresendUserId || undefined
   const alerted = await CoopListingAlertModel.find(
     { mlsNumber: { $in: homes.map((h) => h.mlsNumber) } },
@@ -183,31 +185,46 @@ export async function myListingBuyers(user: ToolUser) {
 
   const listings = []
   for (const home of homes) {
-    const leads = new Map<string, LeadMatch>()
-    matchFhfSignals({ ...home, trigger: 'new' }, sig, leadAdder(leads))
-    const buyers = []
-    for (const b of rankBuyers([...leads.values()], home.mlsNumber)) {
-      let person: Awaited<ReturnType<typeof findPersonRoutingByEmail>> = null
-      try {
-        person = await routing(b.email)
-      } catch {
-        // Show the buyer anyway; ownership just reads "not in SureSend".
-      }
-      if (person?.stage && SKIP_STAGE_RE.test(person.stage)) continue
-      if (person?.pondId && dnc.has(person.pondId)) continue
+    const buyers = (await buyersForHome(home, viewerId)).map((b) => {
       const sent = alerted.find((a) => a.email === b.email && a.mlsNumber === home.mlsNumber && a.listPrice === home.listPrice)
-      buyers.push({
-        email: b.email,
-        name: b.name,
-        reasons: b.reasons,
-        lastActivityAt: b.lastActivityAt,
-        owner: classifyOwner(person, viewerId, nameOf),
-        ownerAlertedAt: sent?.createdAt,
-      })
-    }
+      return { ...b, ownerAlertedAt: sent?.createdAt }
+    })
     listings.push({ ...home, url: listingUrl(home.mlsNumber), buyers })
   }
   return { linked: true as const, agentName: member.fullName, listings }
+}
+
+/**
+ * Buyers in our database whose saved search or browsing fits one home, best
+ * first (max MAX_BUYERS_PER_LISTING), with who owns each in SureSend. Closed,
+ * trash, archived and Do Not Contact leads are left out.
+ */
+export async function buyersForHome(home: Omit<Candidate, 'trigger'>, viewerId?: string) {
+  const sig = await signals()
+  const [allUsers, dnc] = await Promise.all([users().catch(() => [] as SureSendUser[]), dncPonds()])
+  const nameOf = (id: string) => userName(allUsers.find((u) => u.id === id))
+  const leads = new Map<string, LeadMatch>()
+  matchFhfSignals({ ...home, trigger: 'new' }, sig, leadAdder(leads))
+  const buyers = []
+  for (const b of rankBuyers([...leads.values()], home.mlsNumber)) {
+    let person: Awaited<ReturnType<typeof findPersonRoutingByEmail>> = null
+    try {
+      person = await routing(b.email)
+    } catch {
+      // Show the buyer anyway; ownership just reads "not in SureSend".
+    }
+    if (person?.stage && SKIP_STAGE_RE.test(person.stage)) continue
+    if (person?.pondId && dnc.has(person.pondId)) continue
+    buyers.push({
+      email: b.email,
+      name: b.name,
+      reasons: b.reasons,
+      lastActivityAt: b.lastActivityAt,
+      owner: classifyOwner(person, viewerId, nameOf),
+      stage: person?.stage,
+    })
+  }
+  return buyers
 }
 
 /** Recent daily matches for the leads assigned to this SureSend user. */

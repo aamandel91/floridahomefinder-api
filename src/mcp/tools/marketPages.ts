@@ -1,0 +1,236 @@
+import { z } from 'zod'
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { statsService } from '../../services/instances.js'
+import { MlsCityModel } from '../../models/City.js'
+import { ZipProfileModel } from '../../models/ZipProfile.js'
+import { activeCities, slugify } from '../../config/activeMarkets.js'
+import { countySlugToName } from '../../validate/stats.js'
+import {
+  getCondoBuildingPagesSettings,
+  getNeighborhoodPagesSettings,
+  listNeighborhoodPagesForAdmin,
+  mergeNeighborhoodPages,
+  saveCondoBuildingPagesSettings,
+  saveNeighborhoodPagesSettings,
+  splitNeighborhoodName,
+  updateNeighborhoodPage,
+} from '../../services/neighborhoodPages.js'
+import type { McpContext } from '../context.js'
+import { serverSite } from '../site.js'
+import { jsonResult, assertWrite, clampLimit, type McpAuth } from './helpers.js'
+
+/** City name or slug → the city the site has pages for. */
+export async function resolveCity(input: string): Promise<{ name: string; slug: string } | null> {
+  const slug = slugify(input.trim())
+  const doc = await MlsCityModel.findOne({ slug, status: 'published' }).select('name slug').lean()
+  if (doc) return { name: doc.name, slug: doc.slug }
+  return activeCities.map((c) => ({ name: c.name, slug: slugify(c.name) })).find((c) => c.slug === slug) ?? null
+}
+
+/** County name or slug ("Palm Beach", "palm-beach-county") → name + slug. */
+export function resolveCounty(input: string): { name: string; slug: string } | null {
+  const raw = input.trim().toLowerCase()
+  const candidates = [raw, `${slugify(raw.replace(/\s+county$/, ''))}-county`]
+  for (const slug of candidates) {
+    const name = countySlugToName(slug)
+    if (name) return { name, slug }
+  }
+  return null
+}
+
+function unwrap<T>(r: T | { result: T }): T {
+  return r && typeof r === 'object' && 'result' in (r as object) && 'expires' in (r as object) ? (r as { result: T }).result : (r as T)
+}
+
+const kindLabel = { neighborhood: 'neighborhood', building: 'condo building' }
+
+export function registerMarketPageTools(server: McpServer, _ctx: McpContext, auth: McpAuth): void {
+  const actor = () => `mcp:${auth.keyName ?? 'api-key'}`
+
+  server.registerTool(
+    'market_stats',
+    {
+      title: 'Market stats (city, county or ZIP)',
+      description:
+        "The site's market numbers for a city or county (same as the market stats pages): homes for sale, under " +
+        'contract, median sold price, days on market, months of supply, sale-to-list, 12-month timeline. Optional ' +
+        'style (e.g. "Single Family Residence", "Condominium") or minPrice narrows it (fresh, not cached). For a ZIP: ' +
+        'the ZIP profile (inventory, $/sq ft, HOA, flood share, year built) plus room-to-negotiate stats.',
+      inputSchema: {
+        city: z.string().optional(),
+        county: z.string().optional().describe('e.g. "Palm Beach" or "palm-beach-county"'),
+        zip: z.string().regex(/^\d{5}$/).optional(),
+        style: z.array(z.string()).max(5).optional(),
+        minPrice: z.number().positive().optional(),
+        negotiation: z.boolean().optional().describe('Add buyer room-to-negotiate stats (price cuts, sale-to-list)'),
+      },
+    },
+    async ({ city, county, zip, style, minPrice, negotiation }) => {
+      const picked = [city, county, zip].filter(Boolean).length
+      if (picked !== 1) throw new Error('Pass exactly one of city, county or zip.')
+      if (zip) {
+        const [profile, negotiate] = await Promise.all([
+          ZipProfileModel.findById(zip).lean(),
+          statsService.buyerNegotiation('zip', zip, zip, { zip: [zip] }),
+        ])
+        return jsonResult({ site: serverSite(), zip, profile, negotiation: negotiate })
+      }
+      const extras = minPrice != null ? { minPrice } : undefined
+      if (city) {
+        const c = await resolveCity(city)
+        if (!c) throw new Error(`No city page for "${city}". Cities are the ones the site covers in South Florida.`)
+        const [stats, negotiate] = await Promise.all([
+          statsService.cityStats(c.name, c.slug, undefined, style, extras),
+          negotiation ? statsService.buyerNegotiation('city', c.name, c.slug, { city: [c.name] }) : Promise.resolve(undefined),
+        ])
+        return jsonResult({ site: serverSite(), city: c, stats: unwrap(stats), negotiation: negotiate })
+      }
+      const k = resolveCounty(county!)
+      if (!k) throw new Error(`Unknown county "${county}". Use Broward, Palm Beach, Miami-Dade, Martin or St. Lucie.`)
+      const [stats, negotiate] = await Promise.all([
+        statsService.countyStats(k.name, k.slug, undefined, style, extras),
+        negotiation ? statsService.buyerNegotiation('county', k.name, k.slug, { area: [k.name] }) : Promise.resolve(undefined),
+      ])
+      return jsonResult({ site: serverSite(), county: k, stats: unwrap(stats), negotiation: negotiate })
+    },
+  )
+
+  server.registerTool(
+    'list_zip_profiles',
+    {
+      title: 'ZIP code profiles',
+      description: 'All South Florida ZIP profiles (or one county): inventory, median list price, $/sq ft, days on market, HOA, flood share.',
+      inputSchema: { county: z.string().optional() },
+    },
+    async ({ county }) => {
+      const filter = county ? { county: new RegExp(`^${county.replace(/[^a-z .-]/gi, '')}`, 'i') } : {}
+      const rows = await ZipProfileModel.find(filter).sort({ activeCount: -1 }).lean()
+      return jsonResult({ count: rows.length, zips: rows.map(({ _id, ...r }) => ({ zip: _id, ...r })) })
+    },
+  )
+
+  server.registerTool(
+    'neighborhood_pages',
+    {
+      title: 'Neighborhood and condo building pages',
+      description:
+        'MLS neighborhood and condo building pages with status (suggested, approved, excluded), stats, whether they ' +
+        'meet the price/inventory floors and are indexed. Filter by city, status, kind or text. Also returns the floors.',
+      inputSchema: {
+        city: z.string().optional().describe('City name or slug'),
+        status: z.enum(['suggested', 'approved', 'excluded']).optional(),
+        kind: z.enum(['neighborhood', 'building']).optional(),
+        qualifies: z.boolean().optional().describe('Only pages that meet the floors'),
+        q: z.string().optional(),
+        limit: z.number().int().min(1).max(500).optional(),
+      },
+    },
+    async ({ city, status, kind, qualifies, q, limit }) => {
+      const citySlug = city ? (await resolveCity(city))?.slug ?? slugify(city) : undefined
+      const res = await listNeighborhoodPagesForAdmin({ citySlug, status, kind, qualifies, q })
+      const max = clampLimit(limit, 100, 500)
+      return jsonResult({
+        settings: res.settings,
+        buildingSettings: res.buildingSettings,
+        count: res.pages.length,
+        pages: res.pages.slice(0, max).map((p) => ({ ...p, id: String(p._id), kindLabel: kindLabel[p.kind as keyof typeof kindLabel] })),
+      })
+    },
+  )
+
+  server.registerTool(
+    'update_neighborhood_page',
+    {
+      title: 'Change a neighborhood or building page',
+      description: 'Approve, exclude or rename a page, change its URL slug, kind, write-up, or which MLS spellings it covers.',
+      inputSchema: {
+        id: z.string(),
+        name: z.string().min(2).max(120).optional(),
+        slug: z.string().regex(/^[a-z0-9-]+$/).optional(),
+        status: z.enum(['suggested', 'approved', 'excluded']).optional(),
+        kind: z.enum(['neighborhood', 'building']).optional(),
+        writeUp: z.string().max(10000).optional(),
+        writeUpStatus: z.enum(['none', 'draft', 'approved']).optional(),
+        mlsNames: z.array(z.string()).min(1).max(50).optional(),
+      },
+    },
+    async ({ id, ...edit }) => {
+      assertWrite(auth)
+      const r = await updateNeighborhoodPage(id, edit as never, actor())
+      if (!r) throw new Error('No page with this id')
+      if ('error' in r) throw new Error(r.error)
+      return jsonResult({ updated: r })
+    },
+  )
+
+  server.registerTool(
+    'merge_neighborhood_pages',
+    {
+      title: 'Merge neighborhood pages',
+      description: 'Moves the MLS spellings of the source pages (same city) into the target page and deletes the sources.',
+      inputSchema: { targetId: z.string(), sourceIds: z.array(z.string()).min(1).max(20) },
+    },
+    async ({ targetId, sourceIds }) => {
+      assertWrite(auth)
+      const r = await mergeNeighborhoodPages(targetId, sourceIds)
+      if (!r) throw new Error('No target page with this id')
+      return jsonResult({ merged: r })
+    },
+  )
+
+  server.registerTool(
+    'split_neighborhood_name',
+    {
+      title: 'Split one MLS spelling into its own page',
+      description: 'Moves one MLS spelling off a page into a new suggested page.',
+      inputSchema: { id: z.string(), mlsName: z.string() },
+    },
+    async ({ id, mlsName }) => {
+      assertWrite(auth)
+      const r = await splitNeighborhoodName(id, mlsName)
+      if (!r) throw new Error('Page not found, the spelling is not on it, or it is the only spelling')
+      return jsonResult({ newPage: r })
+    },
+  )
+
+  server.registerTool(
+    'set_page_floors',
+    {
+      title: 'Set neighborhood / building page floors',
+      description:
+        'The minimums a page must meet to be indexed: neighborhoods (12-month median sale price, homes for sale) and ' +
+        'condo buildings (median sale price, sales, months). Fields left out keep their value.',
+      inputSchema: {
+        neighborhoodMinMedianPrice: z.number().int().min(0).optional(),
+        neighborhoodMinActive: z.number().int().min(0).max(100).optional(),
+        buildingMinMedianPrice: z.number().int().min(0).optional(),
+        buildingMinSales: z.number().int().min(0).max(100).optional(),
+        buildingMonths: z.number().int().min(1).max(60).optional(),
+      },
+    },
+    async (a) => {
+      assertWrite(auth)
+      const [n, b] = await Promise.all([getNeighborhoodPagesSettings(), getCondoBuildingPagesSettings()])
+      const out: Record<string, unknown> = {}
+      if (a.neighborhoodMinMedianPrice != null || a.neighborhoodMinActive != null) {
+        out['neighborhood'] = await saveNeighborhoodPagesSettings(
+          { minMedianPrice: a.neighborhoodMinMedianPrice ?? n.minMedianPrice, minActive: a.neighborhoodMinActive ?? n.minActive },
+          actor(),
+        )
+      }
+      if (a.buildingMinMedianPrice != null || a.buildingMinSales != null || a.buildingMonths != null) {
+        out['building'] = await saveCondoBuildingPagesSettings(
+          {
+            minMedianPrice: a.buildingMinMedianPrice ?? b.minMedianPrice,
+            minSales: a.buildingMinSales ?? b.minSales,
+            months: a.buildingMonths ?? b.months,
+          },
+          actor(),
+        )
+      }
+      if (!Object.keys(out).length) throw new Error('Pass at least one floor to change.')
+      return jsonResult(out)
+    },
+  )
+}
+

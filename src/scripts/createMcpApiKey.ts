@@ -8,7 +8,7 @@ import { API_KEY_SCOPES, type ApiKeyScope } from '../models/ApiKey.js'
 /**
  * Mint an MCP API key.
  *
- *   npm run mcp:create-key -- --name "claude-desktop" [--scopes read,write] [--revoke <id-or-prefix>]
+ *   npm run mcp:create-key -- --name "claude-desktop" [--scopes read,write,leads] [--revoke <id-or-prefix>]
  *
  * The plaintext key is printed ONCE. Store it in the MCP client config.
  */
@@ -45,13 +45,13 @@ async function main(): Promise<void> {
   // ── Create path ────────────────────────────────────────────────────────────
   const name = argValue('--name')
   if (!name) {
-    console.error('Usage: npm run mcp:create-key -- --name "claude-desktop" [--scopes read,write] [--revoke <id-or-prefix>]')
+    console.error('Usage: npm run mcp:create-key -- --name "claude-desktop" [--scopes read,write,leads] [--revoke <id-or-prefix>]')
     process.exit(1)
   }
   const scopesRaw = argValue('--scopes')
   const scopes: ApiKeyScope[] = scopesRaw
     ? (scopesRaw.split(',').map((s) => s.trim()).filter((s) => API_KEY_SCOPES.includes(s as ApiKeyScope)) as ApiKeyScope[])
-    : ['read', 'write']
+    : ['read', 'write', 'leads']
   if (!scopes.length) {
     console.error(`--scopes must be a comma-separated subset of: ${API_KEY_SCOPES.join(', ')}`)
     process.exit(1)

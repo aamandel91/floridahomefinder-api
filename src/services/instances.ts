@@ -67,7 +67,11 @@ import BossWebhooksService from './boss/webhook.js'
 import communitiesData, { revComunities } from './stats/communities.js'
 
 // ─── Logger ───────────────────────────────────────────────────────────────────
-export const logger = pino({ level: config.app.loglevel || 'info' })
+// Over MCP stdio, stdout is the JSON-RPC channel: log to stderr there.
+export const logger =
+  process.env['MCP_STDIO'] === '1'
+    ? pino({ level: config.app.loglevel || 'info' }, pino.destination(2))
+    : pino({ level: config.app.loglevel || 'info' })
 
 // ─── Low-level adapters ───────────────────────────────────────────────────────
 

@@ -227,10 +227,15 @@ export default class AdminSettingsService {
     createdAt?: Date
     updatedAt?: Date
   }): AdminSetting {
-    const value =
-      typeof record.value === 'string'
-        ? JSON.parse(record.value)
-        : record.value
+    let value = record.value
+    if (typeof value === 'string') {
+      // Most settings are saved as JSON text; a plain string is returned as it is.
+      try {
+        value = JSON.parse(value)
+      } catch {
+        /* plain string */
+      }
+    }
     return {
       id: String(record._id),
       key: record.key,

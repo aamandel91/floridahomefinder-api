@@ -799,7 +799,7 @@ router.post('/mcp-keys', async (req: Request, res: Response, next: NextFunction)
     if (!name?.trim()) {
       return res.status(400).json({ message: 'name is required' })
     }
-    const validScopes = (Array.isArray(scopes) ? scopes : ['read', 'write']).filter((s) =>
+    const validScopes = (Array.isArray(scopes) ? scopes : ['read', 'write', 'leads']).filter((s) =>
       API_KEY_SCOPES.includes(s as ApiKeyScope),
     ) as ApiKeyScope[]
     if (!validScopes.length) {
