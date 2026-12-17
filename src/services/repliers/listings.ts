@@ -9,6 +9,7 @@ import {
   scrubExcludedPropertyTypes,
 } from '../../config/excludedPropertyTypes.js'
 import { rewriteZeroResultRawFilters } from './zeroResultRawFilters.js'
+import { dropPrivateAggregates } from '../scrubber/privateAggregates.js'
 import { applyVillaStyle, applyVillaSubtypeFilter } from '../../config/villaSubtype.js'
 import { applyHoaFeeFilter } from './hoaFeeFilter.js'
 import { HOA_MERGE_WINDOW, mergeHoaResults } from './hoaFeeMerge.js'
@@ -230,6 +231,8 @@ export default class RepliersListings extends RepliersBase {
   public async search(params: RplListingsSearchRequest, usePost = false) {
     // Sitewide: never surface Timeshare / Cabana / Co-Ownership inventory.
     const rewritten = rewriteZeroResultRawFilters({ ...(params as any) })
+    // Never return MLS-private fields (broker remarks, showing, owner, agent) as aggregates.
+    dropPrivateAggregates(rewritten)
     applyExcludedPropertyStyles(rewritten)
     // Single family leaves MLS villas out; Villa takes them in.
     applyVillaSubtypeFilter(rewritten)
