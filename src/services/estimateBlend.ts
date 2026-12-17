@@ -192,3 +192,63 @@ export async function lookupLastSale(params: {
     return null
   }
 }
+
+/**
+ * A home that is for sale right now is valued mostly from its asking price,
+ * like Ruuster's AVM. Backtest (2,047 Beaches sales Sep-Dec 2026): last list
+ * price x 0.96 missed the sale by 2.6% (94% within 10%) vs 10.1% for comps;
+ * 90% list-based + 10% comps 2.7%. Even the original list price x 0.95 missed
+ * by only 3.7%.
+ */
+export const LIST_PRICE_WEIGHT = 0.9
+export const SALE_TO_LIST = 0.96
+/** Range around a list-based value; 94% of sales landed within 10%. */
+const LIST_RANGE_PCT = 0.05
+
+export function applyListPrice(
+  blend: BlendResult,
+  listPrice: number | null | undefined,
+): BlendResult & { listPrice: number | null } {
+  if (!listPrice || listPrice < MIN_SALE_PRICE) return { ...blend, listPrice: null }
+  const value = Math.round(LIST_PRICE_WEIGHT * SALE_TO_LIST * listPrice + (1 - LIST_PRICE_WEIGHT) * blend.value)
+  return {
+    ...blend,
+    value,
+    low: Math.round(value * (1 - LIST_RANGE_PCT)),
+    high: Math.round(value * (1 + LIST_RANGE_PCT)),
+    label: 'high',
+    listPrice,
+  }
+}
+
+/** Asking price when this address is for sale now (active, either board). Null otherwise. */
+export async function lookupActiveListPrice(params: {
+  streetNumber?: string
+  streetName?: string
+  unitNumber?: string
+  zip?: string
+  boardIds: number[]
+}): Promise<number | null> {
+  if (!params.streetNumber || !params.streetName || !params.zip) return null
+  try {
+    const resp = (await repliersListings.search({
+      boardId: params.boardIds,
+      type: 'sale',
+      status: [RplStatus.A],
+      streetNumber: params.streetNumber,
+      streetName: params.streetName,
+      zip: params.zip,
+      ...(params.unitNumber && { unitNumber: params.unitNumber }),
+      resultsPerPage: 5,
+      fields: 'mlsNumber,listPrice,address.unitNumber',
+    } as unknown as Parameters<typeof repliersListings.search>[0])) as {
+      listings?: Array<{ listPrice?: unknown; address?: { unitNumber?: unknown } }>
+    }
+    // Without a unit, a building address would match other units' listings.
+    const rows = (resp?.listings ?? []).filter((l) => Boolean(params.unitNumber) || !l.address?.unitNumber)
+    const price = Number(rows[0]?.listPrice)
+    return Number.isFinite(price) && price > 0 ? price : null
+  } catch {
+    return null
+  }
+}

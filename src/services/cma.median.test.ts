@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { hasPrivatePool, poolFactor, sameSeniorComps, weightedMedian } from './cma.js'
+import { adjustCompPrices, hasPrivatePool, lotSqftOf, poolFactor, sameSeniorComps, weightedMedian } from './cma.js'
 
 describe('weightedMedian', () => {
   it('ignores one far-off value that would move a mean', () => {
@@ -45,5 +45,34 @@ describe('55+ comps', () => {
   it('falls back to all comps when fewer than 3 match, or the home is unknown', () => {
     assert.equal(sameSeniorComps(comps, false).length, 5)
     assert.equal(sameSeniorComps(comps, undefined).length, 5)
+  })
+})
+
+describe('per-comp adjustments', () => {
+  const base = { soldPrice: 500_000, sqft: 2000, baths: 2, lotSqft: 8000, yearBuilt: 1990, pool: false }
+
+  it('leaves an identical comp at its sold price', () => {
+    const [v] = adjustCompPrices([base, base, base], { sqft: 2000, numBathrooms: 2, lotSqft: 8000, yearBuilt: 1990, pool: false })
+    assert.equal(v, 500_000)
+  })
+
+  it('adds 70% of the median $/sqft per extra sq ft, 2.5% per full bath, 5% for a pool', () => {
+    const [v] = adjustCompPrices([base, base, base], { sqft: 2100, numBathrooms: 3.5, pool: true })
+    // 0.7 * 250 * 100 + 0.025 * 500k * 1 + 0.05 * 500k
+    assert.equal(Math.round(v!), 500_000 + 17_500 + 12_500 + 25_000)
+  })
+
+  it('caps lot and age adjustments at 5% of the comp price', () => {
+    const [v] = adjustCompPrices([base, base, base], { sqft: 2000, lotSqft: 200_000, yearBuilt: 2025 })
+    assert.equal(Math.round(v!), 500_000 + 25_000 + 25_000)
+  })
+})
+
+describe('lotSqftOf', () => {
+  it('prefers acres, then size, then the MLS sq ft field', () => {
+    assert.equal(lotSqftOf({ acres: '0.25', size: '9,000' }), 10_890)
+    assert.equal(lotSqftOf({ size: '9,000' }), 9000)
+    assert.equal(lotSqftOf({}, '7500'), 7500)
+    assert.equal(lotSqftOf(null), undefined)
   })
 })
