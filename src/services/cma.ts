@@ -3,11 +3,11 @@
  *
  * Comp selection (Ruuster-style defaults):
  *  1. Same property type / style family, sale only (never lease), timeshares excluded
- *  2. Default 0.75 mi, sold last 6 months, living area ±20%
+ *  2. Default 0.75 mi, sold last 12 months, living area ±20%
  *  3. Score by distance, size, age, beds/baths; keep top maxComps
  *  4. If below minComps, widen radius → sold window → living-area band
  *
- * Valuation stays weighted sold comps (no dollar adjustments in this phase).
+ * Valuation: weighted median $/sqft of sold comps (no dollar adjustments).
  * Range is size-normalized IQR of top comps, capped by confidence (±3–12%).
  */
 
@@ -39,6 +39,8 @@ export interface CmaDetails {
   sqft?: number
   yearBuilt?: number
   swimmingPool?: string
+  /** 55+ community (from the home's MLS listing or the owner). */
+  seniorCommunity?: boolean
 }
 
 export interface CmaSearchOptions {
@@ -124,7 +126,9 @@ export interface CmaResult {
 // ─── Defaults ─────────────────────────────────────────────────────────────────
 
 const DEFAULT_RADIUS = 0.75
-const DEFAULT_SOLD_MONTHS = 6
+// 12 months, not 6: on 2,034 Beaches sales (Sep-Dec 2026, comps sold before
+// each sale) the median miss fell 11.4% -> 10.6% and within-10% rose 45% -> 47%.
+const DEFAULT_SOLD_MONTHS = 12
 const DEFAULT_LIVING_AREA_PCT = 0.2
 const DEFAULT_MIN_COMPS = 3
 const DEFAULT_MAX_COMPS = 6
@@ -319,6 +323,10 @@ interface ComparableProperty {
   photoUrl?: string
   /** Dedup key: street + unit + city + zip (lowered). */
   addressKey?: string
+  /** MLS PoolPrivateYN; undefined when the MLS left it blank. */
+  pool?: boolean
+  /** MLS SeniorCommunityYN. */
+  senior?: boolean
 }
 
 function formatListingAddress(address: Record<string, unknown> | undefined): string {
@@ -402,7 +410,7 @@ async function fetchComparables(
     // Repliers reads `radius` in km unless radiusUnit is set.
     radiusUnit: 'mi',
     resultsPerPage: 50,
-    fields: 'mlsNumber,soldPrice,listPrice,address,details,map,boardId,soldDate,lastStatus,images',
+    fields: 'mlsNumber,soldPrice,listPrice,address,details,map,boardId,soldDate,lastStatus,images,raw.PoolPrivateYN,raw.SeniorCommunityYN',
     displayInternetEntireListing: 'Y',
   }
   if (fetch.nearestFirst) params.sortBy = 'distanceAsc'
@@ -477,6 +485,7 @@ function mapComp(l: unknown): ComparableProperty {
   const address = (listing.address ?? {}) as Record<string, unknown>
 
   const soldPrice = parseFloat(String(listing.soldPrice ?? 0))
+  const extras = (listing.raw ?? listing.mlsExtras ?? {}) as Record<string, unknown>
   const sqft = parseFloat(String(details.sqft ?? details.grossArea ?? 0)) || undefined
   const beds = parseFloat(String(details.numBedrooms ?? details.numBeds ?? 0)) || undefined
   const baths = parseFloat(String(details.numBathrooms ?? details.numBaths ?? 0)) || undefined
@@ -503,10 +512,67 @@ function mapComp(l: unknown): ComparableProperty {
     long,
     soldDate,
     photoUrl: firstPhotoUrl(listing.images),
+    pool: yesNo(extras['PoolPrivateYN']),
+    senior: yesNo(extras['SeniorCommunityYN']),
   }
 }
 
+function yesNo(value: unknown): boolean | undefined {
+  const v = String(value ?? '').trim().toLowerCase()
+  if (v === 'true' || v === 'y' || v === 'yes') return true
+  if (v === 'false' || v === 'n' || v === 'no') return false
+  return undefined
+}
+
+/**
+ * Private pool from the form's pool answer: undefined when not answered.
+ * Community / association pools alone don't count.
+ */
+export function hasPrivatePool(answer?: string): boolean | undefined {
+  const v = (answer ?? '').trim().toLowerCase()
+  if (!v) return undefined
+  if (v === 'none') return false
+  if (v.includes('private')) return true
+  return !v.includes('community') && !v.includes('association')
+}
+
+/**
+ * A private pool adds ~5%: on 2,034 Beaches sales (Sep-Dec 2026) shifting a
+ * comp's $/sqft 5% when only one of the two has a pool cut the median miss
+ * 10.5% -> 10.2% (3% and 10% did less). Waterfront was tested the same way and
+ * made it worse (canal vs ocean vs lake vary too much), so it is not adjusted.
+ */
+export const POOL_ADJUSTMENT = 0.05
+
+/**
+ * 55+ homes are valued only from 55+ sales, and others only from non-55+
+ * sales, when at least 3 such comps exist. Backtest (same 2,034 sales): 55+
+ * homes 10.2% -> 9.6% median miss, bias +2.5% -> +0.1%. Unknown subject: all.
+ */
+export function sameSeniorComps<T extends { senior?: boolean }>(comps: T[], subjectSenior?: boolean): T[] {
+  if (subjectSenior === undefined) return comps
+  const same = comps.filter((c) => c.senior === subjectSenior)
+  return same.length >= 3 ? same : comps
+}
+
+export function poolFactor(subjectPool: boolean | undefined, compPool: boolean | undefined): number {
+  if (subjectPool === undefined || compPool === undefined || subjectPool === compPool) return 1
+  return subjectPool ? 1 + POOL_ADJUSTMENT : 1 - POOL_ADJUSTMENT
+}
+
 // ─── Core estimate calculator ─────────────────────────────────────────────────
+
+/** Value where the running weight first reaches half the total. */
+export function weightedMedian(items: Array<{ value: number; weight: number }>): number {
+  const sorted = [...items].sort((a, b) => a.value - b.value)
+  const half = sorted.reduce((s, x) => s + x.weight, 0) / 2
+  let acc = 0
+  for (const x of sorted) {
+    acc += x.weight
+    if (acc >= half) return x.value
+  }
+  return sorted[sorted.length - 1]!.value
+}
 
 function computeFromComps(
   comps: ComparableProperty[],
@@ -516,7 +582,7 @@ function computeFromComps(
   search: CmaSearchMeta,
 ): CmaResult {
   // Score and filter
-  const scored = comps
+  const scored = sameSeniorComps(comps, subject.seniorCommunity)
     .map(c => ({ comp: c, score: similarityScore(c, subject, coords) }))
     .filter(x => x.score > 0.02)
     .sort((a, b) => b.score - a.score)
@@ -527,6 +593,7 @@ function computeFromComps(
   }
 
   const totalWeight = scored.reduce((s, x) => s + x.score, 0)
+  const subjectPool = hasPrivatePool(subject.swimmingPool)
 
   let estimatedValue: number
   let pricePerSqft: number | undefined
@@ -536,10 +603,14 @@ function computeFromComps(
     const validPpsf = scored.filter(x => x.comp.sqft && x.comp.sqft > 0)
 
     if (validPpsf.length >= 3) {
-      const ppsfWeight = validPpsf.reduce((s, x) => s + x.score, 0)
-      const weightedPpsf = validPpsf.reduce((s, x) => {
-        return s + (x.comp.soldPrice / x.comp.sqft!) * x.score
-      }, 0) / ppsfWeight
+      // Weighted median, not mean: one odd sale (teardown, luxury rebuild)
+      // can't drag the value.
+      const weightedPpsf = weightedMedian(
+        validPpsf.map((x) => ({
+          value: (x.comp.soldPrice / x.comp.sqft!) * poolFactor(subjectPool, x.comp.pool),
+          weight: x.score,
+        })),
+      )
       pricePerSqft = Math.round(weightedPpsf)
       estimatedValue = Math.round(weightedPpsf * subject.sqft)
     } else {

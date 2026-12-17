@@ -60,6 +60,7 @@ router.post('/', optionalAuth, async (req, res, next) => {
         sqft?: number
         yearBuilt?: number
         swimmingPool?: string
+        seniorCommunity?: boolean
       }
       /** Owner's answer: dated | average | updated | renovated. */
       condition?: string
@@ -100,6 +101,8 @@ router.post('/', optionalAuth, async (req, res, next) => {
         sqft: body.details?.sqft,
         yearBuilt: body.details?.yearBuilt,
         swimmingPool: body.details?.swimmingPool,
+        seniorCommunity:
+          typeof body.details?.seniorCommunity === 'boolean' ? body.details.seniorCommunity : undefined,
       },
       lat: body.lat,
       long: body.long,

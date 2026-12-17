@@ -46,7 +46,7 @@ const optionsShape = {
   soldMonths: z
     .number()
     .optional()
-    .describe('Sold-within window in months (default 6). Widens to 12 if sparse.'),
+    .describe('Sold-within window in months (default 12).'),
   livingAreaPct: z
     .number()
     .optional()
@@ -230,7 +230,7 @@ export function registerCmaTools(
       title: 'Run Property CMA',
       description:
         'Runs a comparative market analysis for a subject property using recent sold MLS comps. ' +
-        'Defaults: 0.75 mi radius, sold last 6 months, living area ±20%, same property-type style family, ' +
+        'Defaults: 0.75 mi radius, sold last 12 months, living area ±20%, same property-type style family, ' +
         'sale only (rentals excluded). Auto-widens radius → sold window → living-area band when sparse. ' +
         'Returns estimate, range, confidence, comps (with photo URLs), and search meta. Does not persist.',
       inputSchema: {
