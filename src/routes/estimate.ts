@@ -62,6 +62,7 @@ router.post('/', optionalAuth, async (req, res, next) => {
         swimmingPool?: string
         seniorCommunity?: boolean
         lotSqft?: number
+        garageSpaces?: number
       }
       /** Owner's answer: dated | average | updated | renovated. */
       condition?: string
@@ -113,6 +114,9 @@ router.post('/', optionalAuth, async (req, res, next) => {
         seniorCommunity:
           typeof body.details?.seniorCommunity === 'boolean' ? body.details.seniorCommunity : undefined,
         lotSqft: Number(body.details?.lotSqft) > 0 ? Number(body.details?.lotSqft) : undefined,
+        garageSpaces: Number.isFinite(Number(body.details?.garageSpaces)) && body.details?.garageSpaces != null
+          ? Number(body.details.garageSpaces)
+          : undefined,
       },
       lat: body.lat,
       long: body.long,

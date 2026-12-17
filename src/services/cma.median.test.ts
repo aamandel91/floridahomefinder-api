@@ -56,10 +56,19 @@ describe('per-comp adjustments', () => {
     assert.equal(v, 500_000)
   })
 
-  it('adds 70% of the median $/sqft per extra sq ft, 2.5% per full bath, 5% for a pool', () => {
-    const [v] = adjustCompPrices([base, base, base], { sqft: 2100, numBathrooms: 3.5, pool: true })
-    // 0.7 * 250 * 100 + 0.025 * 500k * 1 + 0.05 * 500k
-    assert.equal(Math.round(v!), 500_000 + 17_500 + 12_500 + 25_000)
+  it('adds 50% of the median $/sqft per sq ft past the first 100, 2.5% per full bath, 5% for a pool', () => {
+    const [v] = adjustCompPrices([base, base, base], { sqft: 2150, numBathrooms: 3.5, pool: true })
+    // 0.5 * 250 * (150 - 100) + 0.025 * 500k * 1 + 0.05 * 500k
+    assert.equal(Math.round(v!), 500_000 + 6_250 + 12_500 + 25_000)
+  })
+
+  it('ignores the first 100 sq ft of difference either way', () => {
+    assert.equal(adjustCompPrices([base, base, base], { sqft: 1920 })[0], 500_000)
+  })
+
+  it('adds 1.5% of the median comp price per garage space', () => {
+    const g = { ...base, garageSpaces: 1 }
+    assert.equal(Math.round(adjustCompPrices([g, g, g], { sqft: 2000, garageSpaces: 3 })[0]!), 500_000 + 15_000)
   })
 
   it('caps lot and age adjustments at 5% of the comp price', () => {
