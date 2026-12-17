@@ -169,6 +169,8 @@ export interface RplListingsSearchDto {
   state?: string
   streetSuffix?: string
   waterfront?: RplYesNo
+  /** Seasonal rentals: month fields OR "seasonal" in remarks (repliers/seasonalFilter). */
+  seasonal?: boolean
   /** Row 62 F3 — confirmed Repliers params (B1 gate). */
   gatedCommunity?: RplYesNo
   elevator?: RplYesNo
@@ -190,6 +192,8 @@ export interface RplListingsSearchDto {
   ['raw.Levels']?: string
   ['raw.CustomProperty_MembershipRequiredYN']?: string
   ['raw.PetsAllowedYN']?: string
+  /** Seasonal rental stats: monthly-priced leases only. */
+  ['raw.LeaseAmountFrequency']?: string | string[]
   /** MLS new-construction flag. Named newConstruction=Y is ignored. */
   ['raw.NewConstructionYN']?: string
   /** For Rent only. Exact MLS value `Furnished`. */
@@ -404,6 +408,7 @@ export const listingSearchSchemaKeys = {
   state: joi.string(),
   streetSuffix: joi.string(),
   waterfront: rplYesNoSchema,
+  seasonal: joi.boolean(),
   // Row 62 F3 — confirmed Repliers params (B1 gate):
   gatedCommunity: rplYesNoSchema,
   elevator: rplYesNoSchema,
@@ -421,6 +426,7 @@ export const listingSearchSchemaKeys = {
     .string()
     .valid('true', 'false', 'True', 'False'),
   ['raw.PetsAllowedYN']: joi.string().valid('true', 'false', 'True', 'False'),
+  ['raw.LeaseAmountFrequency']: stringArraySchema,
   ['raw.NewConstructionYN']: joi.string().valid('true', 'false', 'True', 'False'),
   // Furnished rentals: Furnished, Partially, Negotiable (FHF More Filters).
   ['raw.Furnished']: joi

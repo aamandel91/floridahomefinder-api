@@ -10,6 +10,7 @@ import {
 } from '../../config/excludedPropertyTypes.js'
 import { rewriteZeroResultRawFilters } from './zeroResultRawFilters.js'
 import { dropPrivateAggregates } from '../scrubber/privateAggregates.js'
+import { applySeasonalFilter } from './seasonalFilter.js'
 import { applyVillaStyle, applyVillaSubtypeFilter } from '../../config/villaSubtype.js'
 import { applyHoaFeeFilter } from './hoaFeeFilter.js'
 import { HOA_MERGE_WINDOW, mergeHoaResults } from './hoaFeeMerge.js'
@@ -233,6 +234,8 @@ export default class RepliersListings extends RepliersBase {
     const rewritten = rewriteZeroResultRawFilters({ ...(params as any) })
     // Never return MLS-private fields (broker remarks, showing, owner, agent) as aggregates.
     dropPrivateAggregates(rewritten)
+    // Seasonal rentals: month fields OR "seasonal" in remarks (body queries).
+    applySeasonalFilter(rewritten)
     applyExcludedPropertyStyles(rewritten)
     // Single family leaves MLS villas out; Villa takes them in.
     applyVillaSubtypeFilter(rewritten)

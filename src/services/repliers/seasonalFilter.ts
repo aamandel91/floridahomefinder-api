@@ -1,0 +1,44 @@
+/**
+ * Seasonal rentals (Andy, 2026-12-17): a lease counts as seasonal when any of
+ * the MLS "Rental Information {Month}" fields is set to Seasonal, or the
+ * public remarks say "seasonal" (catches listings filed without the months).
+ *
+ * The month fields exist on Beaches MLS (board 175) only; Miami MLS (177)
+ * listings match through the remarks. Dec 17 2026, active leases: January
+ * Seasonal 1,606, December 1,451, remarks "seasonal" 2,054 (175: 1,336,
+ * 177: 718).
+ *
+ * `seasonal=true` becomes a Repliers POST body `queries` union, one branch per
+ * month plus one remarks branch, multiplied with any branches already there.
+ */
+
+export const SEASONAL_MONTHS = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+] as const
+
+export const seasonalMonthField = (month: (typeof SEASONAL_MONTHS)[number]) =>
+  `raw.CustomProperty_CustomFields_RentalInformation${month}`
+
+export const SEASONAL_BRANCHES: ReadonlyArray<Record<string, unknown>> = [
+  ...SEASONAL_MONTHS.map((month) => ({ [seasonalMonthField(month)]: 'Seasonal' })),
+  { search: 'seasonal', searchFields: 'details.description' },
+]
+
+const isOn = (value: unknown) => value === true || value === 'true'
+
+/** Rewrites `seasonal` into lease + query branches, in place. */
+export function applySeasonalFilter(params: Record<string, any>): void {
+  if (!('seasonal' in params)) return
+  const on = isOn(params['seasonal'])
+  delete params['seasonal']
+  if (!on) return
+
+  params['type'] = 'lease'
+  const body = (params['body'] ?? {}) as { queries?: Array<Record<string, unknown>> }
+  const existing = body.queries?.length ? body.queries : [{}]
+  const queries = existing.flatMap((query) =>
+    SEASONAL_BRANCHES.map((branch) => ({ ...query, ...branch })),
+  )
+  params['body'] = { ...body, queries }
+}
