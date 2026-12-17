@@ -68,3 +68,33 @@ export function shouldEnrollBuyerAutomation(
   if (!automationId.trim()) return false
   return tags.some((tag) => BUYER_DRIP_TRIGGER_TAGS.has(tag))
 }
+export type OpenHouseRouting = {
+  /** Assign the contact to this user (the host). */
+  assignTo?: string
+  /** The contact stays with this agent, who is not the host. */
+  keptAgentId?: string
+  /** The contact is in the Do Not Contact pond: leave it there. */
+  inDncPond?: boolean
+}
+
+/**
+ * Who gets an open house sign-in (Andy 2026-12-17): a new contact, or one in a
+ * pond or with no agent, goes to the host. A contact another agent already has
+ * stays with that agent (the caller notes, @mentions and texts them). A contact
+ * in the Do Not Contact pond stays there for a person to review.
+ */
+export function openHouseRouting(opts: {
+  hostUserId: string
+  isNew: boolean
+  assignedUserId?: string
+  pondId?: string
+  inDncPond?: boolean
+}): OpenHouseRouting {
+  const host = opts.hostUserId.trim()
+  if (opts.isNew) return { assignTo: host }
+  if (opts.pondId && opts.inDncPond) return { inDncPond: true }
+  const current = opts.assignedUserId?.trim()
+  if (opts.pondId || !current) return { assignTo: host }
+  if (current === host) return {}
+  return { keptAgentId: current }
+}

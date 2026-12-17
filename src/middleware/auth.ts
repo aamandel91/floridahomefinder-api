@@ -73,6 +73,33 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
 }
 
 /**
+ * Requires a valid team JWT: Admin, Root or Agent (an agent signed in with
+ * Google whose email is a Repliers agent). For team tools such as the open
+ * house host list.
+ */
+export function requireTeamApi(req: Request, res: Response, next: NextFunction): void {
+  const authHeader = req.headers.authorization
+  if (!authHeader?.startsWith('Bearer ')) {
+    res.status(401).json({ message: 'Unauthorized' })
+    return
+  }
+  let decoded: JwtPayload
+  try {
+    decoded = jwt.verify(authHeader.slice(7), jwtKeys.public, { algorithms: ['RS256'] }) as JwtPayload
+  } catch (err: any) {
+    res.status(401).json({ message: 'Unauthorized: ' + err.message })
+    return
+  }
+  const role = Number(decoded.role)
+  if (role !== UserRole.Admin && role !== UserRole.Root && role !== UserRole.Agent) {
+    res.status(403).json({ message: 'Forbidden' })
+    return
+  }
+  req.user = decoded
+  next()
+}
+
+/**
  * Requires a valid admin JWT (role Admin or Root).
  * Returns 401 if no/invalid token, 403 if token exists but lacks admin role.
  */

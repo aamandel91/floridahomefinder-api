@@ -17,8 +17,10 @@ import {
 } from './suresendWebsitePageFields.js'
 import {
   mergeLeadRoutingFields,
+  openHouseRouting,
   readPersonLeadRoutingState,
   shouldEnrollBuyerAutomation,
+  type OpenHouseRouting,
   type PersonLeadRoutingState,
 } from './suresendLeadDefaults.js'
 import { resolveReferralAgent } from './referralAgents.js'
@@ -72,6 +74,12 @@ export type SureSendLeadInput = {
   source?: string
   tags?: string[]
   assignedUserId?: string
+  /**
+   * Open house host (SureSend user id). New contacts and contacts in a pond or
+   * with no agent go to the host; a contact another agent already has stays
+   * with that agent (see openHouseRouting).
+   */
+  hostAgentUserId?: string
   /** Team member slug from an agent referral link (?ref=). */
   referralAgent?: string
   /** Admin > Lead Tags agent for the page the form was on (new/unassigned leads only). */
@@ -112,7 +120,8 @@ const TAG_MAP: Record<string, string[]> = {
   // Lender follow-up only. `website_lead` starts the standard buyer drip.
   financing_request: ['Website Financing Requested', 'Requested Financing'],
   insurance_request: ['website_lead', 'Website Insurance Quote Requested'],
-  open_house: ['website_lead', 'open_house', 'in_person', 'openhouse-attendee'],
+  // Andy 2026-12-17: the open house tags that already exist in SureSend.
+  open_house: ['website_lead', 'Open House Attendee', 'Open house', 'in_person'],
   offer: ['website_lead', 'offer_interest', 'hot_lead'],
   offer_request: ['website_lead', 'offer_interest', 'hot_lead', 'Website Start An Offer'],
   estimate: ['website_lead', 'home_value_estimate', 'Requested Home Value'],
@@ -121,6 +130,10 @@ const TAG_MAP: Record<string, string[]> = {
 }
 
 const PARTIAL_TAG = 'incomplete-registration'
+/** Existing SureSend tag for a visitor who already has an agent. */
+export const OPEN_HOUSE_HAS_AGENT_TAG = 'Working With An Agent'
+/** Existing SureSend lead source for open house sign-ins (new contacts only). */
+export const OPEN_HOUSE_SOURCE = 'Open House'
 
 // SureSend's built-in event types (developers.suresend.ai/docs/events-guide).
 // Built-in types get SureSend's own labels and property-activity handling
@@ -284,6 +297,12 @@ export function resolveTags(input: SureSendLeadInput): string[] {
     tags.delete('Website Prequalification Requested')
     tags.delete('contact_form')
     tags.add('Website Financing Requested')
+  }
+  // An open house visitor who has an agent: tag it and keep them out of the
+  // buyer drip (website_lead starts it).
+  if (input.formType === 'open_house' && input.customFields?.working_with_agent === 'yes') {
+    tags.delete('website_lead')
+    tags.add(OPEN_HOUSE_HAS_AGENT_TAG)
   }
   return Array.from(tags)
 }
@@ -1029,7 +1048,12 @@ export async function createTaskForPerson(
 
 export async function syncLead(
   raw: SureSendLeadInput,
-): Promise<{ personId: string; submissionId: string; assignedUserId?: string }> {
+): Promise<{
+  personId: string
+  submissionId: string
+  assignedUserId?: string
+  openHouse?: OpenHouseRouting
+}> {
   const input =
     raw.formType === 'financing_request' ? await withLenderFollowUp(raw) : raw
   const email = String(input.email || '').trim()
@@ -1046,7 +1070,8 @@ export async function syncLead(
   const isNewPerson = !personId
 
   const chatGptVisit = isChatGptUtmSource(firstTouchUtmSourceFromLead(input))
-  let personCrmSource = resolveSureSendPersonSource(input)
+  let personCrmSource =
+    input.formType === 'open_house' ? OPEN_HOUSE_SOURCE : resolveSureSendPersonSource(input)
   let omitPersonSource = false
   let sessionNote = input.websiteSessionNote?.trim()
   // Keep an existing contact's original source (first touch, e.g. Zillow or
@@ -1124,12 +1149,28 @@ export async function syncLead(
     const line = `Came through ${referral.name}'s referral link.`
     sessionNote = sessionNote ? `${sessionNote}\n\n${line}` : line
   }
+  // Open house sign-in: host, or the agent who already has the contact.
+  let openHouse: OpenHouseRouting | undefined
+  if (input.hostAgentUserId?.trim()) {
+    const pondId = existing[0]?.pondId
+    const inDncPond = pondId
+      ? (await doNotContactPondIds().catch(() => new Set<string>())).has(pondId)
+      : false
+    openHouse = openHouseRouting({
+      hostUserId: input.hostAgentUserId,
+      isNew: isNewPerson,
+      assignedUserId: existingRouting?.assignedUserId,
+      pondId,
+      inDncPond,
+    })
+  }
   // Admin > Lead Tags can name an agent for a page; a referral link still wins.
-  const defaultAssignedUserId =
-    referral?.crmUserId ?? input.pageAgentUserId ?? (await resolveDefaultAssignedUserId())
+  const defaultAssignedUserId = openHouse?.inDncPond
+    ? undefined
+    : referral?.crmUserId ?? input.pageAgentUserId ?? (await resolveDefaultAssignedUserId())
   const routing = mergeLeadRoutingFields({
     isNew: isNewPerson,
-    inputAssignedUserId: input.assignedUserId,
+    inputAssignedUserId: input.assignedUserId || openHouse?.assignTo,
     existing: existingRouting,
     defaultStage: config.suresend.defaultLeadStage,
     defaultAssignedUserId,
@@ -1303,6 +1344,7 @@ export async function syncLead(
     submissionId: submissionIdForLead(submissionEvent, personId),
     // The lead's agent: a new assignee, else the one they already had.
     assignedUserId: routing.assignedUserId || existingRouting?.assignedUserId?.trim() || undefined,
+    ...(openHouse ? { openHouse } : {}),
   }
 }
 
