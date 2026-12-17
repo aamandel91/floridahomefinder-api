@@ -59,6 +59,16 @@ describe('syncTeamFromSureSend', () => {
     })
   })
 
+  it('keeps a phone set on the admin Team page', async () => {
+    const docs: Doc[] = [
+      { _id: 'a', fullName: 'Andy Mandel', email: 'andy@example.com', suresendUserId: 'u1', active: true, phoneE164: '+19542805673' },
+    ]
+    await withFakeModel(docs, async () => {
+      await syncTeamFromSureSend({}, users as any)
+      assert.equal(docs[0]!.phoneE164, '+19542805673')
+    })
+  })
+
   it('does not switch anyone off when SureSend returns no users', async () => {
     const docs: Doc[] = [{ _id: 'b', fullName: 'X', suresendUserId: 'u9', active: true }]
     await withFakeModel(docs, async () => {

@@ -47,6 +47,8 @@ export function formatTeamMember(doc: ITeamMember | Record<string, unknown>) {
     club_slugs: row.clubSlugs ?? [],
     social_links: row.socialLinks ?? {},
     repliers_agent_ids: row.repliersAgentIds ?? [],
+    /** Name and email follow SureSend nightly (services/teamSureSendSync.ts). */
+    suresend_synced: Boolean(row.suresendUserId),
     sort_order: row.sortOrder ?? 0,
     active: row.active !== false,
     updated_at: updated,
@@ -139,6 +141,9 @@ router.patch('/:id', requireAdminApi, async (req: Request, res: Response, next: 
     if (!current) throw new ApiError('Team member not found', 404)
 
     const slug = value.slug || (value.full_name ? slugify(value.full_name) : current.slug)
+    if (slug !== current.slug && (await TeamMemberModel.exists({ slug, _id: { $ne: current._id } }))) {
+      return res.status(409).json({ message: 'Another team member already uses this URL slug' })
+    }
     const nextDoc = toDocument(
       {
         tenant_scope: value.tenant_scope ?? current.tenantScope,

@@ -5,8 +5,10 @@ import { listUsers, type SureSendUser } from './suresend.js'
  * The /team roster follows the SureSend user list.
  *
  * - A SureSend user with no profile gets one (active, FloridaHomeFinder).
- * - Name, email and phone follow SureSend. Photo, bio, license, title,
- *   order and the active switch are left to the admin Team page.
+ * - Name and email follow SureSend. Phone is filled from SureSend only when
+ *   the profile has none, so a number set on the admin Team page stays.
+ *   Photo, bio, license, title, order and the active switch are left to the
+ *   admin Team page.
  * - A synced profile whose user left SureSend is switched off.
  * - Profiles added by hand (no SureSend user) are never touched.
  */
@@ -82,7 +84,7 @@ export async function syncTeamFromSureSend(
     if (existing.suresendUserId !== u.id) patch.suresendUserId = u.id
     if (existing.fullName !== fullName) patch.fullName = fullName
     if (existing.email !== email) patch.email = email
-    if (phoneE164 && existing.phoneE164 !== phoneE164) patch.phoneE164 = phoneE164
+    if (phoneE164 && !existing.phoneE164) patch.phoneE164 = phoneE164
     if (Object.keys(patch).length) {
       changes.push({ action: 'update', name: fullName, email })
       if (!dryRun) await TeamMemberModel.updateOne({ _id: existing._id }, { $set: patch })
