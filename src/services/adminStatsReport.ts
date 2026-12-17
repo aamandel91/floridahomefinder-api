@@ -236,6 +236,7 @@ const rate = (part: number, whole: number) => (whole ? `${Math.round((part / who
 const SOURCE_LABELS: Record<string, string> = {
   organic: 'Google / Bing (organic)',
   ppc: 'Paid ads',
+  ai_assistant: 'AI assistants (ChatGPT, Perplexity, Gemini…)',
   social: 'Social',
   email: 'Email',
   referral: 'Other websites',

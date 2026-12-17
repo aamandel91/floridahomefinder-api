@@ -37,6 +37,7 @@ import {
 } from './savedSearchUpdate.js'
 import { RplStatus } from '../types/repliers.js'
 import { alertPace, isEmailDue, latestDate, stageHold } from './alertPacing.js'
+import { combinedSections, dueHourQuery, easternParts, startOfEasternDay } from './alertTiming.js'
 import { describeCriteria } from './savedSearchSummary.js'
 import { logAlertEmail } from './alertEmailLog.js'
 import { buildAgentText, sendAgentText, sendSmsAlert } from './smsAlerts.js'
@@ -51,6 +52,7 @@ import { unsubscribeAllUrl } from './emailUnsubscribe.js'
 import { agentForRecipient } from './emailAgent.js'
 import { brandEmail, button, esc, GOLD, GOLD_TEXT, homeCard, paragraph, SANS } from './emailLayout.js'
 import { savedSearchMap } from './savedSearchMap.js'
+import { hiddenMlsForUser } from './hiddenHomes.js'
 
 const MAGIC_TTL_DAYS = 30
 /** Homes in the first email of a new saved search (newest first). Andy 2026-12-14. */
@@ -200,6 +202,52 @@ function isMongoObjectId(id: string): boolean {
 
 export function isSiteDigestSearchId(id: string | number): boolean {
   return typeof id === 'string' && isMongoObjectId(id)
+}
+
+/** Email cards for alert listings. Country Club links go through this backend. */
+function listingCards(
+  listings: CrmListingPreview[],
+  o: { first?: boolean; cc: boolean; baseUrl: string; siteUrl: string; engagement: { email: string; campaign: string } },
+): string {
+  return listings
+    .map((l) => {
+      const details = [
+        l.beds != null ? `${l.beds} bd` : null,
+        l.baths != null ? `${l.baths} ba` : null,
+        l.sqft != null ? `${Number(l.sqft).toLocaleString('en-US')} sqft` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      // FloridaCountryClubHomes can't read the click token, so its links
+      // go through this backend, which records the click and redirects.
+      const href = o.cc
+        ? redirectClickUrl(o.baseUrl, { ...o.engagement, mlsNumber: l.mlsNumber }, `${o.siteUrl}${l.urlPath}?utm_medium=email`)
+        : trackedListingUrl(`${o.baseUrl}${l.urlPath}`, {
+            ...o.engagement,
+            mlsNumber: l.mlsNumber,
+          })
+      return homeCard({
+        url: href,
+        imageUrl: l.imageUrl,
+        badges: [...(o.first ? [] : ['New']), ...(l.condition ? [l.condition] : [])],
+        headline: formatPrice(l.listPrice) || 'Price on request',
+        details,
+        addressLine: l.addressLine,
+        cityLine: l.cityLine,
+      })
+    })
+    .join('')
+}
+
+/** One search's email, worked out and ready to send (see prepareOne). */
+type PreparedDigest = {
+  doc: ISavedSearch
+  email: string
+  user: { name?: string; coBuyerIds?: unknown[]; lastActivityAt?: Date; lastReturnVisitAt?: Date } | null
+  pace: { tier: string; intervalDays: number }
+  batch: string[]
+  pending: string[]
+  listings: CrmListingPreview[]
 }
 
 export class SiteSavedSearchDigestService {
@@ -631,27 +679,33 @@ export class SiteSavedSearchDigestService {
   }
 
   /**
-   * The scheduled daily run: every due search, `batchSize` at a time, so the
-   * run doesn't stop at the first batch. A search that errors is not retried
-   * in the same run.
+   * The scheduled run, every hour from 6:30 AM to 9:30 PM Eastern: each
+   * search once a day, in the hour its lead is usually active (sendHour, see
+   * alertTiming.ts), or at 6:30 AM when that isn't known yet. Every due
+   * search is handled `batchSize` at a time, so the run doesn't stop at the
+   * first batch. A search that errors is not retried in the same run.
    */
-  async processAllDueDigests(batchSize = 100): Promise<{
+  async processAllDueDigests(batchSize = 100, now = new Date()): Promise<{
     processed: number
     emailed: number
     skippedEmpty: number
     errors: number
   }> {
-    const startOfToday = new Date()
-    startOfToday.setHours(0, 0, 0, 0)
+    const startOfToday = startOfEasternDay(now)
     return this.processAllInBatches(
       {
         deliveryMode: 'site_digest',
         deliveryStatus: 'active',
         source: 'site',
         alertFrequency: { $ne: 'instant' },
-        $or: [
-          { lastAlertedAt: { $exists: false } },
-          { lastAlertedAt: { $lt: startOfToday } },
+        $and: [
+          {
+            $or: [
+              { lastAlertedAt: { $exists: false } },
+              { lastAlertedAt: { $lt: startOfToday } },
+            ],
+          },
+          dueHourQuery(easternParts(now).hour),
         ],
       },
       batchSize,
@@ -683,9 +737,12 @@ export class SiteSavedSearchDigestService {
 
   /**
    * Instant searches (every 10 minutes): only the newest page of matches is
-   * checked, since anything listed since the last run is on it.
+   * checked, since anything listed since the last run is on it. Daily
+   * searches of a lead who is browsing hard right now (hotUntil, see
+   * alertTiming.ts) run here too, so they hear about new matches within
+   * minutes. Slower chosen frequencies are never sped up.
    */
-  async processInstantDigests(batchSize = 100): Promise<{
+  async processInstantDigests(batchSize = 100, now = new Date()): Promise<{
     processed: number
     emailed: number
     skippedEmpty: number
@@ -696,7 +753,13 @@ export class SiteSavedSearchDigestService {
         deliveryMode: 'site_digest',
         deliveryStatus: 'active',
         source: 'site',
-        alertFrequency: 'instant',
+        $or: [
+          { alertFrequency: 'instant' },
+          {
+            hotUntil: { $gt: now },
+            alertFrequency: { $in: ['daily', null] },
+          },
+        ],
       },
       batchSize,
       { snapshotPages: 1 },
@@ -724,17 +787,51 @@ export class SiteSavedSearchDigestService {
       return p
     }
 
+    // A lead with several searches due in this run gets ONE email with a
+    // section per search, and a home in two of them shows once.
+    const groups = new Map<string, ISavedSearch[]>()
     for (const doc of due) {
+      const key = `${(doc.email || '').toLowerCase() || String(doc._id)}|${doc.site || ''}`
+      groups.set(key, [...(groups.get(key) || []), doc])
+    }
+    for (const docs of groups.values()) {
+      const prepared: PreparedDigest[] = []
+      for (const doc of docs) {
+        try {
+          const p = await this.prepareOne(doc, stageFor, opts)
+          if (p) prepared.push(p)
+          else skippedEmpty += 1
+        } catch (err) {
+          errors += 1
+          this.logger.error(
+            { err, data: { searchId: String(doc._id) } },
+            '[SiteDigest] process failed',
+          )
+        }
+      }
+      if (!prepared.length) continue
       try {
-        const result = await this.processOne(doc, stageFor, opts)
-        if (result.sent) emailed += 1
-        else skippedEmpty += 1
+        if (prepared.length === 1) await this.sendSingle(prepared[0])
+        else await this.sendCombinedEmail(prepared)
       } catch (err) {
-        errors += 1
+        errors += prepared.length
         this.logger.error(
-          { err, data: { searchId: String(doc._id) } },
-          '[SiteDigest] process failed',
+          { err, data: { searchIds: prepared.map((p) => String(p.doc._id)) } },
+          '[SiteDigest] send failed',
         )
+        continue
+      }
+      for (const p of prepared) {
+        try {
+          await this.finishOne(p)
+          emailed += 1
+        } catch (err) {
+          errors += 1
+          this.logger.error(
+            { err, data: { searchId: String(p.doc._id) } },
+            '[SiteDigest] finish failed',
+          )
+        }
       }
     }
 
@@ -767,6 +864,22 @@ export class SiteSavedSearchDigestService {
     stageFor: (email: string) => Promise<string | undefined> = async () => undefined,
     opts: { force?: boolean; snapshotPages?: number } = {},
   ): Promise<{ sent: boolean }> {
+    const p = await this.prepareOne(doc, stageFor, opts)
+    if (!p) return null
+    await this.sendSingle(p)
+    await this.finishOne(p)
+    return { sent: true }
+  }
+
+  /**
+   * Everything before the email: holds, pacing, the batch and its previews.
+   * Null when no email goes out for this search (the doc is saved).
+   */
+  private async prepareOne(
+    doc: ISavedSearch,
+    stageFor: (email: string) => Promise<string | undefined> = async () => undefined,
+    opts: { force?: boolean; snapshotPages?: number } = {},
+  ): Promise<PreparedDigest | null> {
     await this.discoverAndEnqueue(doc, opts.snapshotPages)
     const now = new Date()
     const email = (doc.email || '').toLowerCase()
@@ -782,7 +895,7 @@ export class SiteSavedSearchDigestService {
       doc.lastAlertedAt = now
       doc.newCount = 0
       await doc.save()
-      return { sent: false }
+      return null
     }
     // Admin email switch off: absorb new matches like a hold, so turning it
     // back on doesn't send a backlog.
@@ -792,7 +905,7 @@ export class SiteSavedSearchDigestService {
       doc.lastAlertedAt = now
       doc.newCount = 0
       await doc.save()
-      return { sent: false }
+      return null
     }
     if (doc.pausedReason) doc.pausedReason = undefined
 
@@ -815,7 +928,7 @@ export class SiteSavedSearchDigestService {
       doc.lastAlertedAt = now
       if (!pending.length) doc.newCount = 0
       await doc.save()
-      return { sent: false }
+      return null
     }
 
     // Slowed-down emails are a digest of the newest matches since the last
@@ -832,6 +945,12 @@ export class SiteSavedSearchDigestService {
     const listings = await this.fetchPreviews(batch)
     if (!email) throw new Error('Saved search missing email')
 
+    return { doc, email, user, pace, batch, pending, listings }
+  }
+
+  /** The lead's own email for one search. */
+  private async sendSingle(p: PreparedDigest): Promise<void> {
+    const { doc, email, pace, pending, listings } = p
     await this.sendDigestEmail({
       email,
       userId: String(doc.userId),
@@ -845,6 +964,11 @@ export class SiteSavedSearchDigestService {
       first: !doc.lastDigestAt,
       site: doc.site,
     })
+  }
+
+  /** After the lead's email: texts, copies, and the search's send state. */
+  private async finishOne(p: PreparedDigest): Promise<void> {
+    const { doc, email, user, pace, batch, pending, listings } = p
     if (!doc.autoManaged) {
       void sendSmsAlert({
         userId: String(doc.userId),
@@ -885,8 +1009,6 @@ export class SiteSavedSearchDigestService {
     doc.newCount = batch.length
     // Digests stay active — empty pending just means nothing new today.
     await doc.save()
-
-    return { sent: true }
   }
 
   /**
@@ -960,7 +1082,12 @@ export class SiteSavedSearchDigestService {
       ...(doc.sentMlsNumbers || []),
       ...(doc.pendingMlsNumbers || []),
     ])
-    const fresh = mlsNumbers.filter((mls) => !known.has(mls))
+    // "Not for me" homes are never emailed (hiddenHomes.ts).
+    const hidden = doc.userId ? await hiddenMlsForUser(doc.userId) : new Set<string>()
+    if (hidden.size && doc.pendingMlsNumbers?.some((m) => hidden.has(m))) {
+      doc.pendingMlsNumbers = doc.pendingMlsNumbers.filter((m) => !hidden.has(m))
+    }
+    const fresh = mlsNumbers.filter((mls) => !known.has(mls) && !hidden.has(mls))
     if (fresh.length) {
       doc.pendingMlsNumbers = [...(doc.pendingMlsNumbers || []), ...fresh]
     }
@@ -1090,6 +1217,130 @@ export class SiteSavedSearchDigestService {
     return out
   }
 
+  /**
+   * One email for a lead with several searches due in the same run: a section
+   * per search (its criteria, homes and own Change / Stop links), a home shown
+   * once. The lead's own searches come first, "Homes picked for you" last.
+   * Each search gets its own send-log row so opens and clicks stay per search.
+   */
+  private async sendCombinedEmail(prepared: PreparedDigest[]): Promise<void> {
+    const ordered = [...prepared].sort((a, b) => Number(a.doc.autoManaged === true) - Number(b.doc.autoManaged === true))
+    const sections = combinedSections(ordered)
+    if (!sections.length) return
+    if (sections.length === 1) {
+      await this.sendSingle({ ...sections[0], listings: sections[0].shown })
+      return
+    }
+    const first = sections[0]
+    const email = first.email
+    const userId = String(first.doc.userId)
+    const baseUrl = backendTenant.brand.siteUrl.replace(/\/$/, '')
+    const cc = first.doc.site === 'countryclub'
+    const brand = cc
+      ? { siteUrl: countryclubTenant.brand.siteUrl.replace(/\/$/, ''), domainDisplay: countryclubTenant.brand.domainDisplay }
+      : { siteUrl: baseUrl, domainDisplay: backendTenant.brand.domainDisplay }
+    const total = sections.reduce((n, sec) => n + sec.shown.length, 0)
+
+    const parts: string[] = []
+    const textParts: string[] = []
+    for (const sec of sections) {
+      const searchId = String(sec.doc._id)
+      const engagement = { email, campaign: `digest:${searchId}` }
+      const picked = sec.doc.autoManaged === true
+      const title = picked ? 'Homes picked for you' : `“${sec.doc.name}”`
+      const criteria = describeCriteria(sec.doc.filters || {}, sec.doc.polygons || [])
+      const editUrl = cc
+        ? ''
+        : (
+            await this.magicLink.generate({
+              userId,
+              purpose: 'site_saved_search_digest',
+              destinationPath: `/account/saved-searches/${searchId}?edit=1`,
+              ttlDays: MAGIC_TTL_DAYS,
+            })
+          ).url
+      const stopUrl = stopAlertUrl(baseUrl, email, searchId)
+      const links = [
+        editUrl ? `<a href="${esc(editUrl)}" style="color:${GOLD_TEXT};">Change my criteria</a>` : '',
+        `<a href="${esc(stopUrl)}" style="color:${GOLD_TEXT};">Stop this alert</a>`,
+      ].filter(Boolean).join(' · ')
+      parts.push(
+        `<h2 style="font-family:${SANS};margin:26px 0 6px;font-size:18px;line-height:1.3;color:#1a1a1a;">${sec.shown.length} for ${esc(title)}</h2>`,
+        `<p style="font-family:${SANS};margin:0 0 16px;font-size:14px;line-height:1.55;color:#555555;border-left:2px solid ${GOLD};padding:2px 0 2px 12px;">${picked ? 'Based on the homes you’ve been looking at' : `Your search: ${esc(criteria)}`}<br />${links}</p>`,
+        listingCards(sec.shown, { first: !sec.doc.lastDigestAt, cc, baseUrl, siteUrl: brand.siteUrl, engagement }),
+      )
+      textParts.push(`${sec.shown.length} for ${title}${picked ? '' : ` (${criteria})`}`, ...(editUrl ? [`Change my criteria: ${editUrl}`] : []), `Stop this alert: ${stopUrl}`)
+    }
+
+    const viewUrl = cc
+      ? `${brand.siteUrl}/search`
+      : (
+          await this.magicLink.generate({
+            userId,
+            purpose: 'site_saved_search_digest',
+            destinationPath: '/account/saved-searches',
+            ttlDays: MAGIC_TTL_DAYS,
+          })
+        ).url
+    const subject = `${total} new home${total === 1 ? '' : 's'} for your ${sections.length} searches`
+    const headline = `${total} new home${total === 1 ? '' : 's'} for your searches`
+    const body = [
+      paragraph(`New listings for each of your ${sections.length} searches, together in one email. A home that fits more than one search shows once.`),
+      ...parts,
+      button(cc ? 'Search homes' : 'See all my updates', viewUrl),
+    ].join('')
+    const agent = await agentForRecipient(email)
+    const pixel = openPixelTag(baseUrl, { email, campaign: `digest:${String(first.doc._id)}` })
+    const html = brandEmail({
+      headline,
+      agent,
+      brand,
+      unsubscribeAll: unsubscribeAllUrl(email),
+      body: body + pixel,
+      why: `You get this because you saved searches on ${brand.domainDisplay}.`,
+      stop: { url: unsubscribeAllUrl(email), label: 'Stop all my alerts' },
+    })
+    const text = [...textParts, `View: ${viewUrl}`].join('\n\n')
+    const result = await this.sendgrid.send({
+      to: { email },
+      fromName: agent.name,
+      ...(cc && this.config.sendgrid.countryclub_from_email
+        ? { fromEmail: this.config.sendgrid.countryclub_from_email }
+        : {}),
+      ...(cc ? { signInLinks: false } : {}),
+      marketing: true,
+      subject,
+      html,
+      text,
+      customHeaders: {
+        'List-Unsubscribe': `<${unsubscribeAllUrl(email)}>`,
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+      },
+      customArgs: {
+        savedSearchId: String(first.doc._id),
+        alertTier: first.pace.tier,
+        combinedSearches: String(sections.length),
+      },
+    })
+    if (result.skipped) return
+    for (const sec of sections) {
+      try {
+        await logAlertEmail({
+          searchId: String(sec.doc._id),
+          userId,
+          email,
+          subject,
+          mlsNumbers: sec.shown.map((l) => l.mlsNumber),
+          tier: sec.pace.tier,
+          messageId: result.messageId,
+          sentAt: new Date(),
+        })
+      } catch (err) {
+        this.logger.warn({ err, data: { searchId: String(sec.doc._id) } }, '[SiteDigest] send log failed')
+      }
+    }
+  }
+
   private async sendDigestEmail(opts: {
     email: string
     userId: string
@@ -1150,34 +1401,7 @@ export class SiteSavedSearchDigestService {
         ? `1 new listing matches “${opts.searchName}”`
         : `${n} new listings match “${opts.searchName}”`
 
-    const cards = opts.listings
-      .map((l) => {
-        const details = [
-          l.beds != null ? `${l.beds} bd` : null,
-          l.baths != null ? `${l.baths} ba` : null,
-          l.sqft != null ? `${Number(l.sqft).toLocaleString('en-US')} sqft` : null,
-        ]
-          .filter(Boolean)
-          .join(' · ')
-        // FloridaCountryClubHomes can't read the click token, so its links
-        // go through this backend, which records the click and redirects.
-        const href = cc
-          ? redirectClickUrl(baseUrl, { ...engagement, mlsNumber: l.mlsNumber }, `${brand.siteUrl}${l.urlPath}?utm_medium=email`)
-          : trackedListingUrl(`${baseUrl}${l.urlPath}`, {
-              ...engagement,
-              mlsNumber: l.mlsNumber,
-            })
-        return homeCard({
-          url: href,
-          imageUrl: l.imageUrl,
-          badges: [...(opts.first ? [] : ['New']), ...(l.condition ? [l.condition] : [])],
-          headline: formatPrice(l.listPrice) || 'Price on request',
-          details,
-          addressLine: l.addressLine,
-          cityLine: l.cityLine,
-        })
-      })
-      .join('')
+    const cards = listingCards(opts.listings, { first: opts.first, cc, baseUrl, siteUrl: brand.siteUrl, engagement })
 
     const picked = opts.picked === true
     const headline = copy

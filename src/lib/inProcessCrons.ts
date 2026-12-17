@@ -27,6 +27,9 @@ import { getListingSitemapPage } from '../services/listingSitemap.js'
 import { runReverseProspecting } from '../services/reverseProspecting.js'
 import { processPendingDeliveries } from '../services/leadEvents.js'
 import { runWhoToCall } from '../services/whoToCall.js'
+import { refreshAlertTiming } from '../services/alertTiming.js'
+import { runSeoHealth } from '../services/seoHealth.js'
+import { runJustSoldPosts } from '../services/justSoldPosts.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
@@ -86,6 +89,58 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'repliers-listing-webhooks', noOverlap: true },
     )
     logger.info('[cron] repliers-listing-webhooks scheduled every minute')
+  }
+
+  // SEO page health: Mondays 7 AM Eastern (Search Console + thin pages).
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_SEO_HEALTH_ENABLED'] !== 'false') {
+    cron.schedule(
+      '0 7 * * 1',
+      async () => {
+        try {
+          const r = await trackScheduledJob('seo-health', () => runSeoHealth())
+          logger.info({ data: { searchConsole: r.searchConsole, almost: r.almostPage1.length, slipping: r.slipping.length, thin: r.thinHidden.length } }, '[cron] seo-health done')
+        } catch (err) {
+          logger.error({ err }, '[cron] seo-health failed')
+        }
+      },
+      { name: 'seo-health', noOverlap: true, timezone: 'America/New_York' },
+    )
+    logger.info('[cron] seo-health scheduled Mondays 7 AM ET')
+  }
+
+  // Just sold blog posts for the team's closings: Tuesdays 8 AM Eastern.
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_JUST_SOLD_POSTS_ENABLED'] !== 'false') {
+    cron.schedule(
+      '0 8 * * 2',
+      async () => {
+        try {
+          const r = await trackScheduledJob('just-sold-posts', () => runJustSoldPosts())
+          logger.info({ data: { checked: r.checked, created: r.created.length, skipped: r.skipped.length } }, '[cron] just-sold-posts done')
+        } catch (err) {
+          logger.error({ err }, '[cron] just-sold-posts failed')
+        }
+      },
+      { name: 'just-sold-posts', noOverlap: true, timezone: 'America/New_York' },
+    )
+    logger.info('[cron] just-sold-posts scheduled Tuesdays 8 AM ET')
+  }
+
+  // Alert timing: learn each lead's send hour and hot status, hourly, just
+  // before the hourly digest run at :30.
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_ALERT_TIMING_ENABLED'] !== 'false') {
+    cron.schedule(
+      '20 * * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('alert-timing', () => refreshAlertTiming())
+          logger.info({ data: result }, '[cron] alert-timing done')
+        } catch (err) {
+          logger.error({ err }, '[cron] alert-timing failed')
+        }
+      },
+      { name: 'alert-timing', noOverlap: true },
+    )
+    logger.info('[cron] alert-timing scheduled hourly at :20')
   }
 
   // Instant saved-search alerts: every 10 minutes.
