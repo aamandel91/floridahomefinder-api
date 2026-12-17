@@ -10,6 +10,7 @@ import { SiteUserModel } from '../models/SiteUser.js'
 import { LeadViewEventModel } from '../models/LeadViewEvent.js'
 import { SavedSearchModel } from '../models/SavedSearch.js'
 import { MANUAL_RUN_HEADER } from '../lib/cronRuns.js'
+import { liveEmailSchedule } from '../lib/inProcessCrons.js'
 
 const router = Router()
 
@@ -69,10 +70,10 @@ router.get('/jobs', async (_req: Request, res: Response, next: NextFunction) => 
       // Schedules of the jobs that run inside the backend itself (not Vercel).
       backendSchedules: [
         { job: 'lead-tag-sweep', enabled: c.leadTagSweep.enabled, schedule: c.leadTagSweep.schedule, timezone: c.leadTagSweep.timezone },
-        { job: 'home-value-updates', enabled: c.homeValueUpdates.enabled, schedule: c.homeValueUpdates.schedule, timezone: c.homeValueUpdates.timezone },
+        { job: 'home-value-updates', enabled: c.homeValueUpdates.enabled, schedule: liveEmailSchedule('home-value-updates') ?? c.homeValueUpdates.schedule, timezone: c.homeValueUpdates.timezone },
         { job: 'saved-search-digest', enabled: c.savedSearchDigest.enabled, schedule: c.savedSearchDigest.schedule, timezone: c.savedSearchDigest.timezone },
         { job: 'club-listings-warm', enabled: process.env.NODE_ENV === 'production', schedule: '*/15 * * * *', timezone: 'UTC' },
-        { job: 'open-house-emails', enabled: process.env.NODE_ENV === 'production' && process.env['CRON_OPEN_HOUSE_EMAILS_ENABLED'] !== 'false', schedule: '0 9 * * 5', timezone: 'America/New_York' },
+        { job: 'open-house-emails', enabled: process.env.NODE_ENV === 'production' && process.env['CRON_OPEN_HOUSE_EMAILS_ENABLED'] !== 'false', schedule: liveEmailSchedule('open-house-emails') ?? '0 9 * * 5', timezone: 'America/New_York' },
         { job: 'saved-home-alerts', enabled: process.env.NODE_ENV === 'production' && process.env['CRON_SAVED_HOME_ALERTS_ENABLED'] !== 'false', schedule: '40 8-20 * * *', timezone: 'America/New_York' },
       ],
       runnable: BACKEND_RUNNABLE_JOBS,

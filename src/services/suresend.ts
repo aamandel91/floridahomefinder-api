@@ -23,6 +23,7 @@ import {
   type OpenHouseRouting,
   type PersonLeadRoutingState,
 } from './suresendLeadDefaults.js'
+import { DEFAULT_SITE_CONFIG, fallbackAgentEmail } from './siteConfig.js'
 import { resolveReferralAgent } from './referralAgents.js'
 import {
   personHasEmail,
@@ -619,39 +620,32 @@ type PersonSearchHit = PersonLeadRoutingState & {
   pondId?: string
 }
 
-let cachedDefaultAssignedUserId: string | null = null
+/** SureSend user id per "no agent" email (Admin > Settings > Business Info). '' = no CRM user with that email. */
+const assignedUserIdByEmail = new Map<string, string>()
 
-async function resolveDefaultAssignedUserId(): Promise<string | undefined> {
-  const fromEnv = config.suresend.defaultAssignedUserId.trim()
-  if (fromEnv) return fromEnv
-
-  if (cachedDefaultAssignedUserId !== null) {
-    return cachedDefaultAssignedUserId || undefined
-  }
-
-  const email = tenant.contact.fallbackAgentEmail.trim().toLowerCase()
-  if (!email) {
-    cachedDefaultAssignedUserId = ''
-    return undefined
-  }
-
+async function userIdForEmail(email: string): Promise<string> {
+  const cached = assignedUserIdByEmail.get(email)
+  if (cached !== undefined) return cached
   try {
     const users = await listUsers()
-    const match = users.find(
-      (user) => user.email?.trim().toLowerCase() === email,
-    )
-    cachedDefaultAssignedUserId = match?.id || ''
-    if (!match) {
-      console.warn(
-        `[SureSend] No CRM user for fallback agent email ${email}; set SURESEND_DEFAULT_ASSIGNED_USER_ID`,
-      )
-    }
-    return match?.id
+    const id = users.find((user) => user.email?.trim().toLowerCase() === email)?.id || ''
+    assignedUserIdByEmail.set(email, id)
+    if (!id) console.warn(`[SureSend] No CRM user for fallback agent email ${email}; set SURESEND_DEFAULT_ASSIGNED_USER_ID`)
+    return id
   } catch (err) {
     console.error('[SureSend] Failed to resolve default assigned user:', err)
-    cachedDefaultAssignedUserId = ''
-    return undefined
+    return ''
   }
+}
+
+async function resolveDefaultAssignedUserId(): Promise<string | undefined> {
+  const email = (await fallbackAgentEmail()).trim().toLowerCase()
+  const fromEnv = config.suresend.defaultAssignedUserId.trim()
+  // An email changed in admin beats the env id; otherwise the env id keeps priority.
+  const changedInAdmin = email !== DEFAULT_SITE_CONFIG.leadRouting.fallbackAgentEmail.trim().toLowerCase()
+  if (fromEnv && !changedInAdmin) return fromEnv
+  const id = email ? await userIdForEmail(email) : ''
+  return id || fromEnv || undefined
 }
 
 async function fetchPersonLeadRoutingState(

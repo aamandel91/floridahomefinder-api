@@ -4,12 +4,15 @@ import app from './app.js'
 import config from './config.js'
 import { connectDB } from './providers/db.js'
 import { startInProcessCrons } from './lib/inProcessCrons.js'
+import { getSiteConfig } from './services/siteConfig.js'
 import pino from 'pino'
 
 const logger = pino({ level: config.app.loglevel || 'info' })
 
 async function main() {
   await connectDB(config)
+  // Business info, lead routing: read once so emails use the admin values from the start.
+  await getSiteConfig().catch((err) => logger.error({ err }, 'site config not loaded; built-in values for now'))
 
   const server = http.createServer(app)
   server.listen(config.app.port, () => {

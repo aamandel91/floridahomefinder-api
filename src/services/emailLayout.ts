@@ -5,6 +5,7 @@
  */
 import { tenant as backendTenant } from '../config/tenant.config.js'
 import type { EmailAgent } from './emailAgent.js'
+import { emailPhone, postalAddress } from './siteConfig.js'
 
 export const BLACK = '#0B0B0B'
 export const WHITE = '#FFFFFF'
@@ -13,7 +14,6 @@ export const GOLD_TEXT = '#7A6630'
 export const LINE = '#E6E1D3'
 export const SANS = `'Jost',Helvetica,Arial,sans-serif`
 export const SERIF = `'Cormorant Garamond',Georgia,'Times New Roman',serif`
-export const TEAM_PHONE = '(954) 280-5673'
 
 export function esc(s: string | number | undefined | null): string {
   if (s == null) return ''
@@ -108,7 +108,7 @@ export function brandFooter(opts: {
 }): string {
   const { siteUrl: site, domainDisplay } = opts.brand || defaultBrand()
   const { teamName: team, brokerage } = backendTenant.brand
-  const address = backendTenant.contact.postalAddress
+  const address = postalAddress()
   const links = [
     opts.stop ? `<a href="${esc(opts.stop.url)}" style="color:#777777;">${esc(opts.stop.label)}</a>` : '',
     opts.unsubscribeAll
@@ -121,7 +121,7 @@ export function brandFooter(opts: {
   return `<div style="border-top:1px solid ${LINE};margin:28px 0 0;padding:22px 0 0;text-align:center;font-family:${SANS};">
         ${opts.agent ? agentCard(opts.agent) : `<div style="font-family:${SERIF};font-style:italic;font-size:20px;color:${BLACK};">${esc(team)}</div>`}
         <div style="font-size:12px;letter-spacing:0.14em;text-transform:uppercase;color:${GOLD_TEXT};margin:4px 0 6px;">${opts.agent ? `${esc(team)} · ` : ''}${esc(brokerage)} · <a href="${site}" style="color:${GOLD_TEXT};text-decoration:none;">${esc(domainDisplay)}</a></div>
-        ${opts.agent ? '' : `<div style="font-size:13px;color:#555555;margin:0 0 6px;">${TEAM_PHONE}</div>`}
+        ${opts.agent ? '' : `<div style="font-size:13px;color:#555555;margin:0 0 6px;">${emailPhone()}</div>`}
         ${address ? `<div style="font-size:12px;color:#777777;margin:0 0 14px;">${esc(address)}</div>` : '<div style="height:8px;line-height:8px;font-size:0;">&nbsp;</div>'}
         ${note ? `<p style="margin:0;font-size:12px;line-height:1.55;color:#777777;">${note}</p>` : ''}
       </div>`

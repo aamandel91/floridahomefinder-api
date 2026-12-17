@@ -4,6 +4,7 @@ import SendGridService, { decodeAssignment } from '../../services/sendgrid.js'
 import { sendgridService, repliersClientsService, logger } from '../../services/instances.js'
 import { findAssignedAgentByEmail } from '../../services/suresend.js'
 import { inboundForm } from '../../lib/inboundForm.js'
+import { fallbackAgentEmail } from '../../services/siteConfig.js'
 
 const router = Router()
 
@@ -32,7 +33,7 @@ router.post('/', inboundForm, async (req, res, next) => {
     const assignmentToken = extractAssignmentToken(to)
     const assignment = assignmentToken ? decodeAssignment(assignmentToken) : null
 
-    let agentEmail = config.sendgrid.fallback_agent_email
+    let agentEmail = await fallbackAgentEmail()
     let routedToAssigned = false
 
     if (assignment) {

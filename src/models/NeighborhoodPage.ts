@@ -6,8 +6,8 @@ import mongoose, { Schema, Model } from 'mongoose'
  * The nightly sync suggests pages (several MLS spellings merged under one
  * name) and refreshes their stats. A person reviews each one in admin:
  * rename, merge, split, drop or approve. Only approved pages are public, and
- * only approved pages with an approved write-up that meet the price and
- * inventory floors are indexed.
+ * only approved pages that meet the price and inventory floors are indexed
+ * (a write-up is optional).
  */
 export type NeighborhoodPageStatus = 'suggested' | 'approved' | 'excluded'
 export type NeighborhoodWriteUpStatus = 'none' | 'draft' | 'approved'

@@ -228,7 +228,6 @@ export interface AppConfig {
     /** From address for FloridaCountryClubHomes-branded alerts; '' = use notifications_from_email. */
     countryclub_from_email: string
     inbound_reply_domain: string
-    fallback_agent_email: string
     inbound_signing_secret: string
   }
   googlemaps: {
@@ -646,9 +645,6 @@ const config: AppConfig = {
     inbound_reply_domain:
       process.env['SENDGRID_INBOUND_REPLY_DOMAIN'] ||
       backendTenant.contact.inboundReplyDomain,
-    fallback_agent_email:
-      process.env['LISTING_ALERTS_FALLBACK_EMAIL'] ||
-      backendTenant.contact.fallbackAgentEmail,
     inbound_signing_secret: process.env['SENDGRID_INBOUND_SIGNING_SECRET'] || ''
   },
   elasticsearch: {

@@ -1,6 +1,7 @@
 import { tenant } from '../config/tenant.config.js'
 import { TeamMemberModel } from '../models/TeamMember.js'
 import { sendSms } from './sms.js'
+import { fallbackAgentEmail } from './siteConfig.js'
 import { listUsers, type SureSendLeadInput, type SureSendUser } from './suresend.js'
 
 /**
@@ -79,7 +80,7 @@ export async function agentPhoneFor(
   const fromAgent = agent?.phone || (await teamPhone(agent?.email))
   if (fromAgent) return fromAgent
   if (opts.fallback === false) return null
-  const fallbackEmail = tenant.contact.fallbackAgentEmail.trim().toLowerCase()
+  const fallbackEmail = (await fallbackAgentEmail()).trim().toLowerCase()
   const fallback = users.find((u) => u.email?.trim().toLowerCase() === fallbackEmail)
   return fallback?.phone || (await teamPhone(fallbackEmail))
 }
