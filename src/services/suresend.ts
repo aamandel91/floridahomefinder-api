@@ -1347,3 +1347,76 @@ export async function updatePersonCustomFields(
     body: JSON.stringify({ customFields }),
   })
 }
+
+// ─── Who-to-call reads (services/whoToCall.ts) ───────────────────────────────
+
+/** Every SureSend pond: id and name. */
+export async function listPonds(): Promise<Array<{ id: string; name: string }>> {
+  const raw = await request<{ ponds?: any[]; data?: any[] } | any[]>('/ponds')
+  const rows = Array.isArray(raw) ? raw : raw.ponds || raw.data || []
+  return rows
+    .filter((p) => p?.id != null)
+    .map((p) => ({ id: String(p.id), name: String(p.name || '') }))
+}
+
+export type PersonContactTouch = { at: string; by?: string }
+
+/** The newest call, outbound text and agent email for one person (any may be absent). */
+export type PersonContactHistory = {
+  lastCall?: PersonContactTouch
+  lastText?: PersonContactTouch
+  lastEmail?: PersonContactTouch
+}
+
+function rowTime(row: any, keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = row?.[key]
+    if (typeof value === 'string' && !Number.isNaN(Date.parse(value))) return value
+  }
+  return undefined
+}
+
+/** True when a text was sent by the team (not received from the lead). */
+export function isOutboundText(row: any): boolean {
+  if (typeof row?.isIncoming === 'boolean') return !row.isIncoming
+  if (typeof row?.direction === 'string') return !/^in/i.test(row.direction)
+  if (typeof row?.status === 'string' && /received/i.test(row.status)) return false
+  return true
+}
+
+/** True when an email was sent to the lead by a team member (not received from them). */
+export function isAgentEmail(row: any, personEmails: string[]): boolean {
+  if (row?.dispatched === false && !row?.sentAt) return false
+  const from = String(row?.fromEmail || '').trim().toLowerCase()
+  if (from && personEmails.includes(from)) return false
+  if (typeof row?.isIncoming === 'boolean') return !row.isIncoming
+  return true
+}
+
+/**
+ * SureSend calls (either direction), outbound texts and agent emails for one
+ * person, newest of each. Three calls to the Partner API.
+ */
+export async function personContactHistory(
+  personId: string,
+  personEmails: string[] = [],
+): Promise<PersonContactHistory> {
+  const id = encodeURIComponent(personId)
+  const emails = personEmails.map((e) => e.trim().toLowerCase())
+  const [calls, texts, mails] = await Promise.all([
+    request<{ calls?: any[] }>(`/calls?personId=${id}&limit=1`),
+    request<{ textMessages?: any[]; data?: any[] }>(`/textMessages?personId=${id}&limit=10`),
+    request<{ emailMessages?: any[] }>(`/emailMessages?personId=${id}&limit=10`),
+  ])
+  const out: PersonContactHistory = {}
+  const call = (calls.calls || [])[0]
+  const callAt = rowTime(call, ['occurredAt', 'createdAt'])
+  if (callAt) out.lastCall = { at: callAt, ...(call?.userId ? { by: String(call.userId) } : {}) }
+  const text = (texts.textMessages || texts.data || []).find(isOutboundText)
+  const textAt = rowTime(text, ['sentAt', 'occurredAt', 'createdAt'])
+  if (textAt) out.lastText = { at: textAt, ...(text?.userId ? { by: String(text.userId) } : {}) }
+  const mail = (mails.emailMessages || []).find((row) => isAgentEmail(row, emails))
+  const mailAt = rowTime(mail, ['sentAt', 'createdAt'])
+  if (mailAt) out.lastEmail = { at: mailAt, ...(mail?.userId ? { by: String(mail.userId) } : {}) }
+  return out
+}

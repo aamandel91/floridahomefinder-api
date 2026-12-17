@@ -15,6 +15,7 @@ import { addSellerSignalsNote } from '../services/sellerSignals.js'
 import { sendLeadConfirmationEmail } from '../services/leadConfirmationEmail.js'
 import { markLeadActivity } from '../services/suresendLeadFields.js'
 import { logLeadForm } from '../services/adminStatsReport.js'
+import { emitLeadEvent, kindForForm } from '../services/leadEvents.js'
 import { textAgentAboutTour } from '../services/tourRequestText.js'
 import { adCampaignTag, pageLeadMatch, recordRuleHits } from '../services/pageLeadTags.js'
 
@@ -288,7 +289,26 @@ router.post(
           type: tour ? 'Requested a tour' : 'Submitted a form',
           ...(tour ? { tourRequest: tour } : {}),
         })
-        void logLeadForm(input.formType).catch((err) => console.error('[LeadFormLog] failed:', err))
+        void logLeadForm(input.formType, input.trafficType).catch((err) => console.error('[LeadFormLog] failed:', err))
+        const kind = kindForForm(input.formType)
+        if (kind) {
+          void emitLeadEvent({
+            kind,
+            email,
+            lead: { name: input.name || [input.firstName, input.lastName].filter(Boolean).join(' '), phone: input.phone },
+            ...(input.mlsNumber || input.propertyAddress
+              ? { property: { mlsNumber: input.mlsNumber, address: input.propertyAddress } }
+              : {}),
+            data: {
+              formType: input.formType,
+              message: input.message,
+              crmPersonId: result.personId,
+              trafficType: input.trafficType,
+              utmSource: input.utm?.source,
+              utmCampaign: input.utm?.campaign,
+            },
+          })
+        }
       }
       // Home value estimate → check county property appraiser records and
       // apply "Homeowner (Public Record)" only on an exact owner-name match.

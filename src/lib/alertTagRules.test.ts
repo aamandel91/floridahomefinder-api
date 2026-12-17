@@ -3,12 +3,15 @@ import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import {
   ALERTS_BOUNCED_TAG,
+  ALERTS_SPAM_REPORT_TAG,
   ALERTS_UNSUBSCRIBED_TAG,
   SAVED_SEARCH_TAG,
   bouncedTagActivity,
   savedSearchTagActivity,
   unsubscribedTagActivity,
   bounceReason,
+  isSpamReport,
+  spamReportTagActivity,
   verifySendgridSignature,
 } from './alertTagRules.js'
 
@@ -27,6 +30,15 @@ test('only hard bounces stop alerts', () => {
   assert.equal(bounceReason({ event: 'dropped', reason: 'Bounced Address' }), 'Bounced Address')
   assert.equal(bounceReason({ event: 'dropped', reason: 'Unsubscribed Address' }), null)
   assert.equal(bounceReason({ event: 'delivered' }), null)
+})
+
+test('spam reports stop emails and are tagged on their own', () => {
+  assert.equal(isSpamReport({ event: 'spamreport', email: 'a@b.com' }), true)
+  assert.equal(isSpamReport({ event: 'dropped', reason: 'Spam Reporting Address' }), true)
+  assert.equal(isSpamReport({ event: 'dropped', reason: 'Bounced Address' }), false)
+  assert.equal(isSpamReport({ event: 'open' }), false)
+  assert.equal(bounceReason({ event: 'spamreport' }), null)
+  assert.deepEqual(spamReportTagActivity('a@b.com').tags, [ALERTS_SPAM_REPORT_TAG])
 })
 
 test('SendGrid signature check accepts a real signature and rejects tampering', () => {

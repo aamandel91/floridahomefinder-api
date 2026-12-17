@@ -8,6 +8,7 @@ import { ALERT_EMAIL_LOG_COLLECTION } from './alertEmailLog.js'
 import { emailEnabled } from './emailSwitches.js'
 import { sendgridService } from './instances.js'
 import { brandEmail, esc, GOLD_TEXT, LINE, paragraph, SANS, sectionTitle } from './emailLayout.js'
+import { trafficEmailReport, type TrafficEmailReport } from './trafficEmailReport.js'
 
 /**
  * Weekly and monthly stats email for the site's admins (Ruuster parity:
@@ -18,11 +19,11 @@ import { brandEmail, esc, GOLD_TEXT, LINE, paragraph, SANS, sectionTitle } from 
 
 export type ReportKind = 'weekly' | 'monthly'
 const TZ = 'America/New_York'
-const FORM_LOG_COLLECTION = 'lead_form_log'
+export const FORM_LOG_COLLECTION = 'lead_form_log'
 
 // ── Form lead log ────────────────────────────────────────────────────────────
 
-function formLog(): mongoose.mongo.Collection<{ formType: string; at: Date }> {
+function formLog(): mongoose.mongo.Collection<{ formType: string; source?: string; at: Date }> {
   const db = mongoose.connection.db
   if (!db) throw new Error('Database not connected')
   return db.collection(FORM_LOG_COLLECTION)
@@ -31,13 +32,13 @@ function formLog(): mongoose.mongo.Collection<{ formType: string; at: Date }> {
 let formIndexReady = false
 
 /** One row per website form lead (no contact details), for the stats email. */
-export async function logLeadForm(formType: string | undefined): Promise<void> {
+export async function logLeadForm(formType: string | undefined, source?: string): Promise<void> {
   if (!formIndexReady) {
     // Keep about 13 months so the monthly report can compare with last month.
     await formLog().createIndex({ at: 1 }, { expireAfterSeconds: 400 * 24 * 60 * 60 })
     formIndexReady = true
   }
-  await formLog().insertOne({ formType: formType || 'other', at: new Date() })
+  await formLog().insertOne({ formType: formType || 'other', source: source || 'unknown', at: new Date() })
 }
 
 // ── Periods (Eastern time) ───────────────────────────────────────────────────
@@ -130,6 +131,8 @@ export type ReportData = {
   before: PeriodStats
   activeAlertSearches: number
   topHomes: { mlsNumber: string; views: number; visitors: number }[]
+  /** Visits by source and human email opens for the same period. */
+  trafficEmail?: TrafficEmailReport
 }
 
 async function statsFor(p: Period): Promise<PeriodStats> {
@@ -182,7 +185,7 @@ async function statsFor(p: Period): Promise<PeriodStats> {
 
 export async function collectReport(kind: ReportKind, now = new Date()): Promise<ReportData> {
   const { current, previous } = reportPeriods(kind, now)
-  const [thisPeriod, lastPeriod, activeAlertSearches, top] = await Promise.all([
+  const [thisPeriod, lastPeriod, activeAlertSearches, top, trafficEmail] = await Promise.all([
     statsFor(current),
     statsFor(previous),
     SavedSearchModel.countDocuments({ status: 'active' }),
@@ -192,6 +195,7 @@ export async function collectReport(kind: ReportKind, now = new Date()): Promise
       { $sort: { views: -1 } },
       { $limit: 5 },
     ]),
+    trafficEmailReport(current.fromDay, current.toDay).catch(() => undefined),
   ])
   return {
     kind,
@@ -201,6 +205,7 @@ export async function collectReport(kind: ReportKind, now = new Date()): Promise
     before: lastPeriod,
     activeAlertSearches,
     topHomes: top.map((t) => ({ mlsNumber: String(t._id), views: t.views, visitors: t.visitors })),
+    ...(trafficEmail ? { trafficEmail } : {}),
   }
 }
 
@@ -228,6 +233,51 @@ const FORM_LABELS: Record<string, string> = {
 
 const rate = (part: number, whole: number) => (whole ? `${Math.round((part / whole) * 100)}%` : 'n/a')
 
+const SOURCE_LABELS: Record<string, string> = {
+  organic: 'Google / Bing (organic)',
+  ppc: 'Paid ads',
+  social: 'Social',
+  email: 'Email',
+  referral: 'Other websites',
+  direct: 'Direct / typed in',
+  other: 'Other',
+  unknown: 'Not recorded',
+}
+
+/** Human email opens line: SendGrid's machine-open flag, else a plain note. */
+function humanOpensText(t: TrafficEmailReport): string {
+  const e = t.email
+  if (e.openedHuman === null) return `Email: ${e.sent.toLocaleString('en-US')} sent, ${e.clicked} clicked (human opens need SendGrid open events)`
+  return `Email: ${e.sent.toLocaleString('en-US')} sent, ${e.openedHuman.toLocaleString('en-US')} opened by a person (${rate(e.openedHuman, e.delivered || e.sent)}), ${e.machineOpens} auto-opened by Apple Mail, ${e.clicked} clicked`
+}
+
+function trafficLines(t: TrafficEmailReport | undefined): string[] {
+  if (!t) return []
+  return [
+    '',
+    'Visits by source (sessions / leads):',
+    ...t.traffic.bySource.map((r) => `${SOURCE_LABELS[r.source] || r.source}: ${r.sessions.toLocaleString('en-US')} / ${r.leads}`),
+    humanOpensText(t),
+  ]
+}
+
+function trafficHtml(t: TrafficEmailReport | undefined, td: string): string {
+  if (!t) return ''
+  return `
+  <div style="height:18px;line-height:18px;font-size:0;">&nbsp;</div>
+  ${sectionTitle('Visits by source')}
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">
+    <tr><td style="${td}"></td><td style="${td};text-align:right"><b>Visits</b></td><td style="${td};text-align:right"><b>Leads</b></td></tr>
+    ${t.traffic.bySource
+      .map(
+        (r) =>
+          `<tr><td style="${td}">${esc(SOURCE_LABELS[r.source] || r.source)}</td><td style="${td};text-align:right">${r.sessions.toLocaleString('en-US')}</td><td style="${td};text-align:right">${r.leads}</td></tr>`,
+      )
+      .join('')}
+  </table>
+  ${paragraph(esc(humanOpensText(t)))}`
+}
+
 export function buildReportEmail(data: ReportData, siteUrl: string): { subject: string; html: string; text: string } {
   const { now: n, before: b } = data
   const site = siteUrl.replace(/\/$/, '')
@@ -252,6 +302,7 @@ export function buildReportEmail(data: ReportData, siteUrl: string): { subject: 
     ...rows.map(([label, a, c]) => `${label}: ${a.toLocaleString('en-US')} (${changeText(a, c)})`),
     `Alert emails opened: ${rate(n.alertEmailsOpened, n.alertEmailsSent)}, clicked: ${rate(n.alertEmailsClicked, n.alertEmailsSent)}`,
     `Saved searches with alerts on right now: ${data.activeAlertSearches.toLocaleString('en-US')}`,
+    ...trafficLines(data.trafficEmail),
     '',
     data.topHomes.length ? 'Most viewed homes:' : 'No home views recorded.',
     ...data.topHomes.map(
@@ -276,6 +327,7 @@ export function buildReportEmail(data: ReportData, siteUrl: string): { subject: 
     <tr><td style="${td}">Alert emails opened / clicked</td><td style="${td};text-align:right" colspan="2">${rate(n.alertEmailsOpened, n.alertEmailsSent)} / ${rate(n.alertEmailsClicked, n.alertEmailsSent)}</td></tr>
     <tr><td style="${td}">Saved searches with alerts on now</td><td style="${td};text-align:right" colspan="2">${data.activeAlertSearches.toLocaleString('en-US')}</td></tr>
   </table>
+  ${trafficHtml(data.trafficEmail, td)}
   <div style="height:18px;line-height:18px;font-size:0;">&nbsp;</div>
   ${sectionTitle('Most viewed homes')}
   ${

@@ -25,6 +25,8 @@ import { processOpenHouseEmails } from '../services/openHouseEmail.js'
 import { processSoldAlerts } from '../services/soldAlerts.js'
 import { getListingSitemapPage } from '../services/listingSitemap.js'
 import { runReverseProspecting } from '../services/reverseProspecting.js'
+import { processPendingDeliveries } from '../services/leadEvents.js'
+import { runWhoToCall } from '../services/whoToCall.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
@@ -296,6 +298,35 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'reverse-prospecting', timezone: 'America/New_York', noOverlap: true },
     )
     logger.info('[cron] reverse-prospecting scheduled daily at 7:30 AM ET')
+
+    // Lead webhooks: send due deliveries and retries every minute.
+    cron.schedule(
+      '* * * * *',
+      async () => {
+        try {
+          await processPendingDeliveries()
+        } catch (err) {
+          logger.error({ err }, '[cron] lead-webhooks failed')
+        }
+      },
+      { name: 'lead-webhooks', noOverlap: true },
+    )
+    logger.info('[cron] lead-webhooks scheduled every minute')
+
+    // Who to call: today's list with the default rules, 7:15 AM ET (reads only).
+    cron.schedule(
+      '15 7 * * *',
+      async () => {
+        try {
+          const result = await trackScheduledJob('who-to-call', () => runWhoToCall())
+          logger.info({ data: result.summary }, '[cron] who-to-call done')
+        } catch (err) {
+          logger.error({ err }, '[cron] who-to-call failed')
+        }
+      },
+      { name: 'who-to-call', timezone: 'America/New_York', noOverlap: true },
+    )
+    logger.info('[cron] who-to-call scheduled daily at 7:15 AM ET')
 
     // /team roster follows the SureSend user list, nightly at midnight ET.
     cron.schedule(

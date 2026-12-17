@@ -1,6 +1,7 @@
 import { logger } from './instances.js'
 import { enqueueFailedActivity } from './leadActivityQueue.js'
 import { markFromRuusterEvent } from './suresendLeadFields.js'
+import { emitLeadEvent, kindForActivity } from './leadEvents.js'
 import {
   applyTagsToPerson,
   createEventRaw,
@@ -190,6 +191,30 @@ export async function trackLeadActivitySafe(
   activity: LeadActivity,
 ): Promise<void> {
   void markFromRuusterEvent(activity.email, activity.ruusterEvent)
+  const kind = kindForActivity(activity.ruusterEvent)
+  if (kind) {
+    void emitLeadEvent({
+      kind,
+      email: activity.email,
+      ...(activity.property
+        ? {
+            property: {
+              mlsNumber: activity.property.mlsNumber,
+              address: activity.property.address,
+              price: activity.property.price,
+              url: activity.property.url,
+            },
+          }
+        : {}),
+      data: {
+        ...activity.metadata,
+        ...(activity.tags?.length ? { tags: activity.tags } : {}),
+        ...(activity.removeTags?.length ? { removedTags: activity.removeTags } : {}),
+        ...(activity.propertySearch ? { search: activity.propertySearch } : {}),
+        ...(activity.pageUrl ? { pageUrl: activity.pageUrl } : {}),
+      },
+    })
+  }
   try {
     await trackLeadActivity(activity)
   } catch (err) {
