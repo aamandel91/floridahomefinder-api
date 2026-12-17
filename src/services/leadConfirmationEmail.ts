@@ -5,8 +5,7 @@ import type { SureSendLeadInput } from './suresend.js'
 import { emailEnabled } from './emailSwitches.js'
 import { agentForRecipient } from './emailAgent.js'
 import { esc, GOLD, GOLD_TEXT, noteEmail, siteUrl } from './emailLayout.js'
-
-const SITE_PHONE = '(954) 280-5673'
+import { emailPhone, phoneDigits, siteConfigNow } from './siteConfig.js'
 
 // Skip estimate: the home-value valuation email (or results page) covers confirmation.
 // Skip open_house: the open house thank-you email (openHouseVisitor.ts) replaces it.
@@ -64,7 +63,7 @@ export async function sendLeadConfirmationEmail(
     '',
     followUp,
     '',
-    `If you need us sooner, call ${SITE_PHONE}.`,
+    `If you need us sooner, call ${emailPhone()}.`,
     '',
     backendTenant.brand.siteName,
   ].join('\n')
@@ -79,7 +78,7 @@ export async function sendLeadConfirmationEmail(
       ...(summary
         ? [`<span style="display:block;border-left:2px solid ${GOLD};padding:2px 0 2px 12px;">${summary.split('\n').map(esc).join('<br />')}</span>`]
         : []),
-      `${esc(followUp)} If you need us sooner, call <a href="tel:9542805673" style="color:${GOLD_TEXT};">${SITE_PHONE}</a>.`,
+      `${esc(followUp)} If you need us sooner, call <a href="tel:${phoneDigits(siteConfigNow().business.phone)}" style="color:${GOLD_TEXT};">${emailPhone()}</a>.`,
     ],
     button: input.mlsNumber
       ? { label: 'See the home', url: `${site}/listing/${encodeURIComponent(input.mlsNumber)}` }

@@ -42,12 +42,16 @@ export interface ISiteUser extends Document {
   savedHomeAlertsOff?: boolean
   /** The buyer clicked "Stop open house emails" (Friday open house email). */
   openHouseEmailsOff?: boolean
+  /** Last time the scheduled open house run handled this buyer (one email per run day). */
+  openHouseEmailCheckedAt?: Date
   /** "Unsubscribe from all": no marketing email of any kind. */
   emailOptOut?: boolean
   /** "Email me when homes here sell" sign-ups (city, ZIP or neighborhood). See services/soldAlerts.ts. */
   soldAlerts: unknown[]
   /** The owner clicked "Stop sold-home emails". */
   soldAlertsOff?: boolean
+  /** Last time the scheduled sold homes run handled this owner (one email per run day). */
+  soldAlertsCheckedAt?: Date
   /** Saved-search text alerts: the buyer's own opt-in (exact wording kept). */
   smsAlerts?: { phone: string; consentText: string; consentAt: Date; ip?: string; optedOutAt?: Date }
   createdAt: Date
@@ -78,9 +82,11 @@ const SiteUserSchema = new Schema<ISiteUser>(
     autoSearchSeed: { type: Schema.Types.Mixed },
     savedHomeAlertsOff: { type: Boolean },
     openHouseEmailsOff: { type: Boolean },
+    openHouseEmailCheckedAt: { type: Date },
     emailOptOut: { type: Boolean },
     soldAlerts: { type: [Schema.Types.Mixed], default: [] },
     soldAlertsOff: { type: Boolean },
+    soldAlertsCheckedAt: { type: Date },
     smsAlerts: {
       type: new Schema(
         {

@@ -70,9 +70,9 @@ const DEFAULTS: Record<
   { title_template: string; description_template: string }
 > = {
   city: {
-    title_template: '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR}) | {BRAND}',
+    title_template: '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR})',
     description_template:
-      'There are currently {COUNT} homes for sale in {CITY}, {STATE_FULL}. Every MLS listing, updated every 15 minutes.'
+      '{COUNT} homes for sale in {CITY}, {STATE}[, median list price {MEDIAN_PRICE}].[ Past year: median sale {MEDIAN_SOLD_PRICE}, {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.'
   },
   city_subtype: {
     title_template: '{COUNT} {SUBTYPE_PLURAL} {INTENT_TITLE} in {CITY}, {STATE} ({YEAR})',
@@ -87,10 +87,10 @@ const DEFAULTS: Record<
   zipcode: {
     title_template: '{COUNT} Homes for Sale in {CITY}, {STATE} {ZIP} ({YEAR})',
     description_template:
-      '{COUNT} homes for sale in {CITY}, {STATE_FULL} {ZIP}. Every MLS listing in the {ZIP} zip code, updated every 15 minutes.'
+      '{COUNT} homes for sale in {CITY}, {STATE} {ZIP}[, median list price {MEDIAN_PRICE}].[ Past year: median sale {MEDIAN_SOLD_PRICE}, {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.'
   },
   property_type: {
-    title_template: '{SUBTYPE_PLURAL} {INTENT_TITLE} in {MARKET} ({YEAR}) | {BRAND}',
+    title_template: '{SUBTYPE_PLURAL} {INTENT_TITLE} in {MARKET} ({YEAR})',
     description_template:
       'Browse {SUBTYPE_PLURAL} {INTENT} across {MARKET}. View photos, prices, and property details. Every MLS listing, updated every 15 minutes.'
   },
@@ -120,9 +120,19 @@ const DEFAULTS: Record<
       'Browse {COUNT} homes for sale in the {SCHOOL_DISTRICT} school district. View photos, prices, and property details on {BRAND}.'
   },
   popular_search: {
-    title_template: '{POPULAR_SEARCH} | {BRAND}',
+    title_template: '{POPULAR_SEARCH}',
     description_template:
       'Browse listings matching {POPULAR_SEARCH}. View photos, prices, and property details on {BRAND}.'
+  },
+  mls_neighborhood: {
+    title_template: '{COUNT} {NEIGHBORHOOD} Homes for Sale, {CITY} FL',
+    description_template:
+      '{COUNT} homes for sale in {NEIGHBORHOOD}, {CITY}, {STATE}.[ {SOLD_COUNT} sold in the past year, median {MEDIAN_SOLD_PRICE} ({PRICE_PER_SQFT}/sq ft), {DAYS_ON_MARKET} days on market.] See schools and recent sales.'
+  },
+  condo_building: {
+    title_template: '{COUNT} {BUILDING} Condos for Sale, {CITY} FL',
+    description_template:
+      '{COUNT} condos for sale at {BUILDING}[, {ADDRESS}], {CITY}, {STATE}.[ {SOLD_COUNT} sold in the last {SALES_WINDOW}, median {MEDIAN_SOLD_PRICE}.] HOA fees, sales and building facts.'
   }
 }
 
@@ -153,12 +163,34 @@ interface CacheEntry {
 // short (60s) so admin tweaks show up quickly without hammering Repliers.
 const liveStatsCache = new Map<string, CacheEntry>()
 
+// Andy (2026-12-17): Google titles carry no "| The Mandel Team | eXp Realty"
+// ({BRAND}); it pushed city titles to 76 characters. Rows still holding an old
+// built-in title read as the new one; a title an admin wrote is left alone.
+const RETIRED_DEFAULT_TITLES: Record<string, string> = {
+  '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR}) | {BRAND}': '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR})',
+  '{SUBTYPE_PLURAL} {INTENT_TITLE} in {MARKET} ({YEAR}) | {BRAND}': '{SUBTYPE_PLURAL} {INTENT_TITLE} in {MARKET} ({YEAR})',
+  '{POPULAR_SEARCH} | {BRAND}': '{POPULAR_SEARCH}',
+}
+
+// Andy (2026-12-17): city and ZIP descriptions carry the last 12 months of
+// sales. Rows still holding the old built-in description read as the new one.
+const RETIRED_DEFAULT_DESCRIPTIONS: Record<string, string> = {
+  'There are currently {COUNT} homes for sale in {CITY}, {STATE_FULL}. Every MLS listing, updated every 15 minutes.':
+    '{COUNT} homes for sale in {CITY}, {STATE}[, median list price {MEDIAN_PRICE}].[ Past year: median sale {MEDIAN_SOLD_PRICE}, {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.',
+  '{COUNT} homes for sale in {CITY}, {STATE_FULL} {ZIP}. Every MLS listing in the {ZIP} zip code, updated every 15 minutes.':
+    '{COUNT} homes for sale in {CITY}, {STATE} {ZIP}[, median list price {MEDIAN_PRICE}].[ Past year: median sale {MEDIAN_SOLD_PRICE}, {DAYS_ON_MARKET} days on market.] Updated every 15 minutes.',
+}
+
 function formatRow(row: any): SeoMetaTemplate {
+  const title: string = row.titleTemplate ?? row.title_template
   return {
     id: String(row._id ?? row.id),
     page_type: row.pageType ?? row.page_type,
-    title_template: row.titleTemplate ?? row.title_template,
-    description_template: row.descriptionTemplate ?? row.description_template,
+    title_template: RETIRED_DEFAULT_TITLES[title] ?? title,
+    description_template: (() => {
+      const d: string = row.descriptionTemplate ?? row.description_template
+      return RETIRED_DEFAULT_DESCRIPTIONS[d] ?? d
+    })(),
     enabled: Boolean(row.enabled),
     updated_at: row.updatedAt ?? row.updated_at,
     updated_by_user_id:
@@ -168,6 +200,11 @@ function formatRow(row: any): SeoMetaTemplate {
           ? String(row.updated_by_user_id)
           : null,
   }
+}
+
+/** "December 2026", in Eastern time. */
+export function monthYear(d: Date = new Date()): string {
+  return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'America/New_York' })
 }
 
 function formatPrice(n: number | null | undefined): string {
@@ -236,7 +273,13 @@ export class SeoMetaTemplatesService {
   resolveTemplate(template: string, context: TemplateContext): string {
     if (!template) return ''
     const lookup = context as Record<string, string | undefined>
-    const result = template.replace(/\{([A-Z_]+)\}/g, (match, key) => {
+    // [ ... ] = optional part: dropped when any token inside it has no value,
+    // so "[ {SOLD_COUNT} sold.]" disappears on a page with no sales.
+    const withOptional = template.replace(/\[([^\[\]]*)\]/g, (_m, inner: string) => {
+      const keys = [...inner.matchAll(/\{([A-Z_]+)\}/g)].map((k) => k[1]!)
+      return keys.some((k) => !lookup[k]) ? '' : inner
+    })
+    const result = withOptional.replace(/\{([A-Z_]+)\}/g, (match, key) => {
       const val = lookup[key]
       if (val === undefined) return match
       return val
@@ -248,6 +291,7 @@ export class SeoMetaTemplatesService {
       .replace(/\s+,/g, ',')
       .replace(/,\s*,/g, ',')
       .replace(/\(\s*\)/g, '')
+      .replace(/\s+([.,])/g, '$1')
       .trim()
   }
 
@@ -283,6 +327,7 @@ export class SeoMetaTemplatesService {
       STATE: scope.stateAbbr ?? 'FL',
       STATE_FULL: scope.stateFull ?? 'Florida',
       YEAR: String(new Date().getFullYear()),
+      MONTH_YEAR: monthYear(),
       INTENT: 'for sale',
       INTENT_TITLE: 'for Sale',
     }
@@ -428,12 +473,26 @@ export class SeoMetaTemplatesService {
   async getSampleContextForPageType(
     pageType: SeoPageType
   ): Promise<TemplateContext> {
+    const brand = backendTenant.brand
+    // Same fixed values buildContext gives real pages, so the preview (and its
+    // character count) matches what Google will show.
     const base: TemplateContext = {
       CITY: 'Boca Raton',
       STATE: 'FL',
       STATE_FULL: 'Florida',
       COUNTY: 'Palm Beach',
-      COMPANY: backendTenant.brand.teamName
+      COMPANY: brand.teamName,
+      BROKERAGE: brand.brokerage,
+      BRAND: `${brand.teamName} | ${brand.brokerage}`,
+      SITE_NAME: brand.siteName,
+      YEAR: String(new Date().getFullYear()),
+      MONTH_YEAR: monthYear(),
+      INTENT: 'for sale',
+      INTENT_TITLE: 'for Sale',
+      SOLD_COUNT: '2,410',
+      MEDIAN_SOLD_PRICE: '$640,000',
+      DAYS_ON_MARKET: '41',
+      PRICE_PER_SQFT: '$352'
     }
     switch (pageType) {
       case 'city':
@@ -477,6 +536,7 @@ export class SeoMetaTemplatesService {
         const { CITY: _drop1, ...rest } = base
         return {
           ...rest,
+          MARKET: 'South Florida',
           SUBTYPE: 'Condo',
           SUBTYPE_PLURAL: 'Condos',
           COUNT: '4,820',
@@ -501,10 +561,14 @@ export class SeoMetaTemplatesService {
         return { ...base, SCHOOL: 'Boca Raton', COUNT: '52' }
       case 'school_district': {
         const { CITY: _drop3, ...rest } = base
-        return { ...rest, SCHOOL_DISTRICT: 'Palm Beach County' }
+        return { ...rest, SCHOOL_DISTRICT: 'Palm Beach County', COUNT: '1,930' }
       }
       case 'popular_search':
         return { ...base, POPULAR_SEARCH: 'Waterfront Condos Under $1M' }
+      case 'mls_neighborhood':
+        return { ...base, NEIGHBORHOOD: 'Sandalfoot Cove', COMMUNITY: 'Sandalfoot Cove', COUNT: '12', SOLD_COUNT: '52', MEDIAN_SOLD_PRICE: '$499,750', DAYS_ON_MARKET: '20', PRICE_PER_SQFT: '$298' }
+      case 'condo_building':
+        return { ...base, BUILDING: 'Chalfonte', ADDRESS: '500 S Ocean Blvd', COUNT: '9', SOLD_COUNT: '31', MEDIAN_SOLD_PRICE: '$1,150,000', SALES_WINDOW: '2 years' }
       default:
         return base
     }

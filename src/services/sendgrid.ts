@@ -5,6 +5,7 @@ import type { AppConfig } from '../config.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
 import { signInEmailLinks } from './emailSignInLinks.js'
 import { brandEmail, paragraph, SANS } from './emailLayout.js'
+import { recordEmailSent } from './recentEmails.js'
 import { SiteUserModel } from '../models/SiteUser.js'
 
 export interface SendGridSendOpts {
@@ -173,6 +174,7 @@ export default class SendGridService {
         (response.headers as Record<string, string>)['x-message-id'] ||
         (response.headers as Record<string, string>)['X-Message-Id'] ||
         crypto.randomUUID()
+      await recordEmailSent(opts.to.email)
       return { messageId }
     } catch (err) {
       this.logger.error(

@@ -2,7 +2,7 @@
  * In-process cron schedules for the backend web service.
  * Runs inside the same Render service as the HTTP server (no separate Cron Job).
  */
-import cron from 'node-cron'
+import cron, { type ScheduledTask } from 'node-cron'
 import type { Logger } from 'pino'
 import type { AppConfig } from '../config.js'
 import { siteSavedSearchDigestService } from '../services/instances.js'
@@ -30,6 +30,49 @@ import { runWhoToCall } from '../services/whoToCall.js'
 import { refreshAlertTiming } from '../services/alertTiming.js'
 import { runSeoHealth } from '../services/seoHealth.js'
 import { runJustSoldPosts } from '../services/justSoldPosts.js'
+import {
+  DEFAULT_EMAIL_SCHEDULES,
+  getEmailSchedules,
+  jobCron,
+  onEmailSchedulesChange,
+  scheduleHour,
+  storedEmailSchedules,
+  type EmailScheduleJob,
+  type EmailSchedules,
+} from '../services/emailSchedules.js'
+
+/** Email jobs whose day and time are set on Admin > Emails; rescheduled on save. */
+const emailJobs = new Map<
+  EmailScheduleJob,
+  { name: string; expr: string; timezone: string; run: () => Promise<void>; task: ScheduledTask }
+>()
+
+function scheduleEmailJob(job: EmailScheduleJob, name: string, expr: string, timezone: string, run: () => Promise<void>): void {
+  const task = cron.schedule(expr, run, { name, timezone, noOverlap: true })
+  emailJobs.set(job, { name, expr, timezone, run, task })
+}
+
+async function applyEmailSchedules(schedules: EmailSchedules, logger: Logger): Promise<void> {
+  for (const [job, entry] of emailJobs) {
+    const expr = jobCron(job, schedules[job])
+    if (expr === entry.expr) continue
+    await entry.task.destroy()
+    entry.task = cron.schedule(expr, entry.run, { name: entry.name, timezone: entry.timezone, noOverlap: true })
+    entry.expr = expr
+    logger.info({ data: { schedule: expr } }, `[cron] ${entry.name} rescheduled`)
+  }
+}
+
+/** The admin time's hour: the send hour for leads without enough history. */
+async function defaultHour(job: EmailScheduleJob): Promise<{ defaultHour: number }> {
+  return { defaultHour: scheduleHour((await getEmailSchedules())[job]) }
+}
+
+/** The cron expression a job runs on right now (Admin > Scheduled Tasks), when it is an email job. */
+export function liveEmailSchedule(name: string): string | undefined {
+  for (const entry of emailJobs.values()) if (entry.name === name) return entry.expr
+  return undefined
+}
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
@@ -180,39 +223,35 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
     logger.info('[cron] saved-home-alerts scheduled hourly at :40, 8 AM-8 PM ET')
   }
 
-  // "Email me when homes here sell": Mondays 6:30 AM Eastern.
+  // "Email me when homes here sell": Mondays, each owner in their usual hour
+  // (default 6:30 AM Eastern; day and default time on Admin > Emails).
   if (process.env.NODE_ENV === 'production' && process.env['CRON_SOLD_ALERTS_ENABLED'] !== 'false') {
-    cron.schedule(
-      '30 6 * * 1',
-      async () => {
-        try {
-          const result = await trackScheduledJob('sold-alerts', () => processSoldAlerts())
-          logger.info({ data: result }, '[cron] sold-alerts done')
-        } catch (err) {
-          logger.error({ err }, '[cron] sold-alerts failed')
-        }
-      },
-      { name: 'sold-alerts', timezone: 'America/New_York', noOverlap: true },
-    )
-    logger.info('[cron] sold-alerts scheduled Mondays 6:30 AM ET')
+    scheduleEmailJob('soldAlerts', 'sold-alerts', jobCron('soldAlerts', DEFAULT_EMAIL_SCHEDULES.soldAlerts), 'America/New_York', async () => {
+      try {
+        const bestHour = await defaultHour('soldAlerts')
+        const result = await trackScheduledJob('sold-alerts', () => processSoldAlerts({ bestHour }))
+        logger.info({ data: result }, '[cron] sold-alerts done')
+      } catch (err) {
+        logger.error({ err }, '[cron] sold-alerts failed')
+      }
+    })
+    logger.info('[cron] sold-alerts scheduled Mondays, each owner at their usual hour (default 6:30 AM ET; editable in admin)')
   }
 
-  // Friday open house email, 9 AM Eastern. Counts only until
+  // Friday open house email, each buyer in their usual hour (default 9 AM
+  // Eastern; day and default time on Admin > Emails). Counts only until
   // OPEN_HOUSE_EMAILS_LIVE=1 and SureSend is configured (see openHouseEmail.ts).
   if (process.env.NODE_ENV === 'production' && process.env['CRON_OPEN_HOUSE_EMAILS_ENABLED'] !== 'false') {
-    cron.schedule(
-      '0 9 * * 5',
-      async () => {
-        try {
-          const result = await trackScheduledJob('open-house-emails', () => processOpenHouseEmails())
-          logger.info({ data: result }, '[cron] open-house-emails done')
-        } catch (err) {
-          logger.error({ err }, '[cron] open-house-emails failed')
-        }
-      },
-      { name: 'open-house-emails', timezone: 'America/New_York', noOverlap: true },
-    )
-    logger.info('[cron] open-house-emails scheduled Fridays 9 AM ET')
+    scheduleEmailJob('openHouseEmails', 'open-house-emails', jobCron('openHouseEmails', DEFAULT_EMAIL_SCHEDULES.openHouseEmails), 'America/New_York', async () => {
+      try {
+        const bestHour = await defaultHour('openHouseEmails')
+        const result = await trackScheduledJob('open-house-emails', () => processOpenHouseEmails({ bestHour }))
+        logger.info({ data: result }, '[cron] open-house-emails done')
+      } catch (err) {
+        logger.error({ err }, '[cron] open-house-emails failed')
+      }
+    })
+    logger.info('[cron] open-house-emails scheduled Fridays, each buyer at their usual hour (default 9 AM ET; editable in admin)')
   }
 
   // Admin stats email: weekly on Monday and monthly on the 1st, 8 AM ET.
@@ -222,18 +261,16 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       ['monthly', '0 8 1 * *'],
     ]
     for (const [kind, schedule] of reports) {
-      cron.schedule(
-        schedule,
-        async () => {
-          try {
-            const result = await trackScheduledJob(`admin-stats-${kind}`, () => sendAdminStatsReport(kind))
-            logger.info({ data: result }, `[cron] admin-stats-${kind} done`)
-          } catch (err) {
-            logger.error({ err }, `[cron] admin-stats-${kind} failed`)
-          }
-        },
-        { name: `admin-stats-${kind}`, timezone: 'America/New_York', noOverlap: true },
-      )
+      const run = async () => {
+        try {
+          const result = await trackScheduledJob(`admin-stats-${kind}`, () => sendAdminStatsReport(kind))
+          logger.info({ data: result }, `[cron] admin-stats-${kind} done`)
+        } catch (err) {
+          logger.error({ err }, `[cron] admin-stats-${kind} failed`)
+        }
+      }
+      if (kind === 'weekly') scheduleEmailJob('adminStatsWeekly', 'admin-stats-weekly', schedule, 'America/New_York', run)
+      else cron.schedule(schedule, run, { name: `admin-stats-${kind}`, timezone: 'America/New_York', noOverlap: true })
     }
     logger.info('[cron] admin stats emails scheduled (Mon 8 AM, 1st 8 AM ET)')
   }
@@ -455,40 +492,20 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   }
 
   if (homeValue.enabled) {
-    if (cron.validate(homeValue.schedule)) {
-      cron.schedule(
-        homeValue.schedule,
-        async () => {
-          try {
-            logger.info('[cron] home-value-updates starting')
-            const result = await trackScheduledJob('home-value-updates', () => processDueHomeValueUpdates(homeValue.limit))
-            logger.info({ data: result }, '[cron] home-value-updates done')
-          } catch (err) {
-            logger.error({ err }, '[cron] home-value-updates failed')
-          }
-        },
-        {
-          name: 'home-value-updates',
-          timezone: homeValue.timezone,
-          noOverlap: true,
-        },
-      )
-      logger.info(
-        {
-          data: {
-            schedule: homeValue.schedule,
-            timezone: homeValue.timezone,
-            limit: homeValue.limit,
-          },
-        },
-        '[cron] home-value-updates scheduled',
-      )
-    } else {
-      logger.error(
-        { data: { schedule: homeValue.schedule } },
-        '[cron] invalid home-value-updates schedule — not starting',
-      )
-    }
+    // Each day, every hour: each owner's due update goes out in their usual
+    // hour (time set on Admin > Emails for owners without enough history).
+    const expr = jobCron('homeValueUpdates', DEFAULT_EMAIL_SCHEDULES.homeValueUpdates)
+    scheduleEmailJob('homeValueUpdates', 'home-value-updates', expr, homeValue.timezone, async () => {
+      try {
+        logger.info('[cron] home-value-updates starting')
+        const bestHour = await defaultHour('homeValueUpdates')
+        const result = await trackScheduledJob('home-value-updates', () => processDueHomeValueUpdates(homeValue.limit, { bestHour }))
+        logger.info({ data: result }, '[cron] home-value-updates done')
+      } catch (err) {
+        logger.error({ err }, '[cron] home-value-updates failed')
+      }
+    })
+    logger.info({ data: { schedule: expr, timezone: homeValue.timezone, limit: homeValue.limit } }, '[cron] home-value-updates scheduled')
   } else {
     logger.info('[cron] home-value-updates disabled')
   }
@@ -514,6 +531,12 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   } else {
     logger.info('[cron] lead-field-sync not live')
   }
+
+  // Send times saved on Admin > Emails replace the built-in ones above.
+  onEmailSchedulesChange((s) => void applyEmailSchedules(s, logger).catch((err) => logger.error({ err }, '[cron] email reschedule failed')))
+  void storedEmailSchedules()
+    .then((s) => (s ? applyEmailSchedules(s, logger) : undefined))
+    .catch((err) => logger.error({ err }, '[cron] could not read email send times'))
 
   if (!digest.enabled) {
     logger.info('[cron] saved-search-digest disabled')

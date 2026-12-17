@@ -9,8 +9,8 @@
  * renamed or regrouped by the sync; new spellings that look like an approved
  * page wait in `newMlsNames` for a person.
  *
- * A page is public once approved, and indexed only when it also has an
- * approved write-up and meets the admin price and inventory floors.
+ * A page is public once approved, and indexed when it also meets the admin
+ * price and inventory floors (a write-up is optional).
  *
  * Condo buildings (kind 'building') are pages whose sales are mostly MLS
  * style Condominium. They have their own floor (Andy 2026-12-16: median sale
@@ -136,9 +136,8 @@ export function isIndexable(
   settings: NeighborhoodPagesSettings,
   buildingSettings: CondoBuildingPagesSettings = DEFAULT_CONDO_BUILDING_PAGES_SETTINGS,
 ): boolean {
-  return (
-    page.status === 'approved' && page.writeUpStatus === 'approved' && meetsFloors(page, settings, buildingSettings)
-  )
+  // Andy 2026-12-17: an approved page above the floor goes into Google with or without a write-up.
+  return page.status === 'approved' && meetsFloors(page, settings, buildingSettings)
 }
 
 /** Public at all: approved, and a building must also clear its floor. */

@@ -14,6 +14,8 @@ import { SiteUserModel } from '../models/SiteUser.js'
 import { NeighborhoodPageModel } from '../models/NeighborhoodPage.js'
 import { RplLastStatus, RplStatus } from '../types/repliers.js'
 import { signEngagementToken } from '../lib/emailEngagementToken.js'
+import { dueThisHour, startOfEasternDay } from './alertTiming.js'
+import { lastRunHour, spacedOut } from './recentEmails.js'
 import { emailEnabled } from './emailSwitches.js'
 import { unsubscribeAllUrl } from './emailUnsubscribe.js'
 import { agentForRecipient } from './emailAgent.js'
@@ -205,7 +207,8 @@ async function sendEmail(
   return !sent.skipped
 }
 
-export async function processSoldAlerts(opts: { dryRun?: boolean; now?: Date } = {}): Promise<{
+/** `bestHour`: see processOpenHouseEmails (scheduled hourly run: each owner once that day, from their usual hour, 2 hours after any other email). */
+export async function processSoldAlerts(opts: { dryRun?: boolean; now?: Date; bestHour?: { defaultHour: number } } = {}): Promise<{
   users: number
   areas: number
   emails: number
@@ -216,9 +219,20 @@ export async function processSoldAlerts(opts: { dryRun?: boolean; now?: Date } =
   if (!(await emailEnabled('soldAlerts'))) return { ...empty, skipped: 'switch_off' }
   const now = opts.now ?? new Date()
 
-  const users = await SiteUserModel.find({ 'soldAlerts.0': { $exists: true }, soldAlertsOff: { $ne: true } })
-    .select('email name soldAlerts')
+  let users = await SiteUserModel.find({ 'soldAlerts.0': { $exists: true }, soldAlertsOff: { $ne: true } })
+    .select('email name soldAlerts soldAlertsCheckedAt')
     .lean()
+  if (opts.bestHour) {
+    // Hourly run: owners whose usual hour has come, not handled yet today,
+    // and not emailed by us in the last 2 hours (they wait for a later run).
+    const today = startOfEasternDay(now)
+    users = users.filter((u) => !(u.soldAlertsCheckedAt && u.soldAlertsCheckedAt >= today))
+    users = await dueThisHour(users, opts.bestHour.defaultHour, now, true)
+    users = await spacedOut(users, now, lastRunHour(opts.bestHour.defaultHour))
+    if (!opts.dryRun && users.length) {
+      await SiteUserModel.updateMany({ _id: { $in: users.map((u) => u._id) } }, { $set: { soldAlertsCheckedAt: now } })
+    }
+  }
 
   const sales = new Map<string, SoldHome[] | null>()
   for (const user of users) {

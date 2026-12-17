@@ -6,6 +6,7 @@
 import { tenant as backendTenant } from '../config/tenant.config.js'
 import { TeamMemberModel } from '../models/TeamMember.js'
 import { findAssignedAgentByEmail } from './suresend.js'
+import { fallbackAgentEmail } from './siteConfig.js'
 
 export type EmailAgent = {
   name: string
@@ -44,7 +45,7 @@ async function profile(base: { name?: string; email: string; phone?: string }): 
 }
 
 export async function leaderAgent(): Promise<EmailAgent> {
-  return profile({ name: backendTenant.brand.leaderName, email: backendTenant.contact.fallbackAgentEmail })
+  return profile({ name: backendTenant.brand.leaderName, email: await fallbackAgentEmail() })
 }
 
 export async function agentForRecipient(email: string): Promise<EmailAgent> {

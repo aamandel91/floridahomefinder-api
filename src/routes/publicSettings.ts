@@ -24,6 +24,15 @@ import {
 } from '../services/urlRedirects.js'
 import { getRegistrationGate, saveRegistrationGate } from '../services/registrationGate.js'
 import { getEmailSwitches, saveEmailSwitches } from '../services/emailSwitches.js'
+import { getEmailSchedules, saveEmailSchedules } from '../services/emailSchedules.js'
+import { getSynagogueList, saveSynagogueList, synagogueListProblems } from '../services/synagogueList.js'
+import {
+  DEFAULT_SITE_CONFIG,
+  getSiteConfig,
+  publicSiteConfig,
+  saveSiteConfig,
+  siteConfigProblems,
+} from '../services/siteConfig.js'
 import { gateStats, isGateEvent, isGateVariant, recordGateEvent } from '../services/gatePopupStats.js'
 import { getHiddenPhotoEntries } from '../services/hiddenListingPhotos.js'
 
@@ -591,6 +600,70 @@ router.get('/email-switches', requireAdminApi, async (_req: Request, res: Respon
 router.put('/email-switches', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     res.json(await saveEmailSwitches(req.body, req.user?.email))
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.get('/email-schedules', requireAdminApi, async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await getEmailSchedules())
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.put('/email-schedules', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await saveEmailSchedules(req.body, req.user?.email))
+  } catch (err) {
+    next(err)
+  }
+})
+
+/** Walk to Shul list changes (added, edited, hidden synagogues). Public: the website merges them in. */
+router.get('/synagogues', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.set('Cache-Control', 'public, max-age=60')
+    res.json(await getSynagogueList())
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.put('/synagogues', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const problems = synagogueListProblems(req.body)
+    if (problems.length) return res.status(400).json({ error: problems.join(' '), problems })
+    res.json(await saveSynagogueList(req.body, req.user?.email))
+  } catch (err) {
+    next(err)
+  }
+})
+
+/** Business info, partner links, homepage, sell page, tracking IDs. Lead routing is left out. */
+router.get('/site-config', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.set('Cache-Control', 'public, max-age=60')
+    res.json(publicSiteConfig(await getSiteConfig()))
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.get('/site-config/admin', requireAdminApi, async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json({ config: await getSiteConfig(), defaults: DEFAULT_SITE_CONFIG })
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.put('/site-config/admin', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const problems = siteConfigProblems(req.body)
+    if (problems.length) return res.status(400).json({ error: problems.join(' '), problems })
+    res.json({ config: await saveSiteConfig(req.body, req.user?.email), defaults: DEFAULT_SITE_CONFIG })
   } catch (err) {
     next(err)
   }

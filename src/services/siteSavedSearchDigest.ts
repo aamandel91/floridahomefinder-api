@@ -39,7 +39,8 @@ import {
 } from './savedSearchUpdate.js'
 import { RplStatus } from '../types/repliers.js'
 import { alertPace, isEmailDue, latestDate, stageHold } from './alertPacing.js'
-import { combinedSections, dueHourQuery, easternParts, startOfEasternDay } from './alertTiming.js'
+import { combinedSections, dueHourQuery, easternParts, startOfEasternDay, TIMING_RULES } from './alertTiming.js'
+import { spacedOut } from './recentEmails.js'
 import { describeCriteria } from './savedSearchSummary.js'
 import { logAlertEmail } from './alertEmailLog.js'
 import { buildAgentText, sendAgentText, sendSmsAlert } from './smsAlerts.js'
@@ -713,13 +714,16 @@ export class SiteSavedSearchDigestService {
         ],
       },
       batchSize,
+      // A lead we emailed in the last 2 hours (open house, sold homes, home
+      // value...) gets this alert in a later run today (recentEmails.ts).
+      { spacedAt: now },
     )
   }
 
   private async processAllInBatches(
     query: Record<string, unknown>,
     batchSize: number,
-    opts: { snapshotPages?: number } = {},
+    opts: { snapshotPages?: number; spacedAt?: Date } = {},
   ): Promise<{ processed: number; emailed: number; skippedEmpty: number; errors: number }> {
     const total = { processed: 0, emailed: 0, skippedEmpty: 0, errors: 0 }
     const seen: unknown[] = []
@@ -729,7 +733,8 @@ export class SiteSavedSearchDigestService {
         .limit(batchSize)
       if (!due.length) break
       seen.push(...due.map((d) => d._id))
-      const r = await this.processDocs(due, opts)
+      const send = opts.spacedAt ? await spacedOut(due, opts.spacedAt, TIMING_RULES.latestHour) : due
+      const r = await this.processDocs(send, opts)
       total.processed += r.processed
       total.emailed += r.emailed
       total.skippedEmpty += r.skippedEmpty
