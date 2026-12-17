@@ -93,6 +93,12 @@ export async function requireTeamApi(req: Request, res: Response, next: NextFunc
   }
   const role = Number(decoded.role)
   if (role !== UserRole.Admin && role !== UserRole.Root) {
+    // A site sign-in's email counts only when Google or an emailed link proved
+    // it (anyone can register an email without a password).
+    if (decoded.role === 'site_user' && decoded.emailVerified !== true) {
+      res.status(403).json({ message: 'Forbidden: sign in with Google using your SureSend email' })
+      return
+    }
     const user = await sureSendUserByEmail(decoded.email).catch(() => null)
     if (!user) {
       res.status(403).json({ message: 'Forbidden: sign in with your SureSend email' })

@@ -4,8 +4,8 @@
  * - A contact another agent already has stays with that agent: a SureSend
  *   note @mentions that agent, and they get a text that their lead walked
  *   into the open house.
- * - A contact in the Do Not Contact pond stays there: a note @mentions the
- *   host to review before reaching out.
+ * - A contact from the Do Not Contact pond goes to the host like any pond
+ *   (signing the sheet is their consent again); a note records why.
  * - The visitor gets a thank-you email from their agent: the home they
  *   toured, a private-showing link and similar homes (price drops called
  *   out). The home is saved to their site account, so the saved-home alerts

@@ -74,12 +74,15 @@ function validateProvider(
   next()
 }
 
-function siteUserJwtPayload(user: { _id: unknown; email: string }) {
+function siteUserJwtPayload(user: { _id: unknown; email: string }, emailVerified = false) {
   return {
     email: user.email,
     sub: String(user._id),
     role: 'site_user',
     userId: String(user._id),
+    // Only Google and emailed-link sign-ins prove the email. Team tools
+    // (open house setup) trust a site sign-in's email only with this.
+    ...(emailVerified ? { emailVerified: true } : {}),
   }
 }
 
@@ -103,8 +106,8 @@ function publicSiteUser(user: {
   }
 }
 
-function signSiteUserToken(user: { _id: unknown; email: string }) {
-  return jwt.sign(siteUserJwtPayload(user), jwtKeys.private, {
+function signSiteUserToken(user: { _id: unknown; email: string }, opts: { emailVerified?: boolean } = {}) {
+  return jwt.sign(siteUserJwtPayload(user, opts.emailVerified), jwtKeys.private, {
     algorithm: 'RS256',
     expiresIn: '30d',
     issuer: process.env['JWT_ISSUER'] || 'http://repliers-proxy',
@@ -372,7 +375,7 @@ async function googleSignIn(req: Request, res: Response, next: NextFunction) {
     // are handled by the registration lead flow, not a "return").
     if (!created) void recordReturnVisit(user.id, 'google')
     void touchSiteUserActivity(user.id)
-    res.json({ token: signSiteUserToken(user), user: publicSiteUser(user) })
+    res.json({ token: signSiteUserToken(user, { emailVerified: true }), user: publicSiteUser(user) })
   } catch (err) {
     next(err)
   }
@@ -1170,7 +1173,7 @@ router.post('/magic-link/redeem', magicLinkRateLimit, async (req, res, next) => 
     void recordReturnVisit(user.id, 'magic-link')
     void touchSiteUserActivity(user.id)
     res.json({
-      token: signSiteUserToken(user),
+      token: signSiteUserToken(user, { emailVerified: true }),
       user: {
         id: user.id,
         email: user.email,

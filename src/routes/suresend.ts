@@ -246,7 +246,12 @@ router.post(
           ? body.tags.map(String).filter(Boolean)
           : undefined,
         assignedUserId: asString(body.assignedUserId),
-        hostAgentUserId: asString(body.hostAgentUserId),
+        // Only the site's own server may name an open house host (it reassigns
+        // pond contacts and texts agents), never a browser.
+        hostAgentUserId:
+          config.cron.secret && req.headers['x-cron-secret'] === config.cron.secret
+            ? asString(body.hostAgentUserId)
+            : undefined,
         referralAgent: asString(body.referralAgent),
         propertyAddress: asString(body.propertyAddress),
         mlsNumber: asString(body.mlsNumber),
