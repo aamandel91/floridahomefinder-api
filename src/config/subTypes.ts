@@ -236,6 +236,8 @@ export const allSubTypes: SubTypeConfig[] = [
     params: { overallQuality: ['poor', 'below average'] },
   },
   { slug: 'rentals', label: 'Rentals', filterType: 'rental' },
+  // Month fields set to Seasonal OR "seasonal" in remarks (Andy, 2026-12-17).
+  { slug: 'seasonal-rentals', label: 'Seasonal Rentals', filterType: 'rental', params: { seasonal: 'true' } },
   { slug: 'land', label: 'Lots & Land', filterType: 'land' },
 ]
 
