@@ -58,6 +58,7 @@ import RepliersClientsService from './repliersClients.js'
 import { ListingAlertsService } from './listingAlerts.js'
 import { CrmSavedSearchEmailService } from './crmSavedSearchEmail.js'
 import { CrmSavedSearchBatchService } from './crmSavedSearchBatch.js'
+import ExactSearchService from './exactSearch.js'
 import { SiteSavedSearchDigestService } from './siteSavedSearchDigest.js'
 import EventsCollectionService from './eventsCollection/eventsCollection.js'
 import SelectClientRegistrationParams from './eventsCollection/selectors/selectClientRegistrationParams.js'
@@ -256,6 +257,7 @@ export const siteSavedSearchDigestService = new SiteSavedSearchDigestService(
   listingsService,
   sendgridService,
   magicLinkService,
+  new ExactSearchService(listingsService, schoolsLookupService),
 )
 
 // ─── Bulk page generation ─────────────────────────────────────────────────────

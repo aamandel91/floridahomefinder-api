@@ -31,6 +31,7 @@ import {
 import { ApiError } from '../lib/errors.js'
 import { applyClubCommunityScope, getClubNeighborhoods } from '../lib/clubCommunityScope.js'
 import { isExcludedPropertyStyle } from '../config/excludedPropertyStyles.js'
+import { applyVillaStyle, applyVillaSubtypeFilter } from '../config/villaSubtype.js'
 import { isCommercialListing } from '../config/excludedPropertyTypes.js'
 import { SOUTH_FL_MAP } from '../lib/polygonSearch.js'
 import { rewriteZeroResultRawFilters } from './repliers/zeroResultRawFilters.js'
@@ -218,6 +219,8 @@ export default class ListingsService {
     }
     // Item 45 — seller-controlled RESO flags (Delayed Marketing / internet opt-out / AVM).
     fieldsArr.push(...SELLER_FLAG_RAW_FIELDS)
+    // MLS subtype: tells villas apart from single family (villaSubtype.ts).
+    fieldsArr.push('raw.PropertySubType')
     fields = [...new Set(fieldsArr.filter(Boolean))].join(',')
     params.fields = fields
     return params
@@ -298,6 +301,9 @@ export default class ListingsService {
       ;(rplParams as any).map = clampMapToSouthFl(rplParams.map as any)
     }
     this.ensureRequiredFields(rplParams, lean === true, trimToCallerFields)
+    // Single family leaves MLS villas out; Villa takes them in. Before the
+    // ES plan and the cache key, so neither answers with the old rule.
+    applyVillaSubtypeFilter(rplParams as unknown as Record<string, unknown>)
 
     // ── 0. Elasticsearch copy of the active listings ─────────────────────────
     // Answers plain filter searches in one fast query, fresher than the 1 h
@@ -537,7 +543,7 @@ export default class ListingsService {
         entry.includes(',') ? entry.split(',').map((s) => s.trim()).filter(Boolean) : [entry]
       )
     }
-    const listing = await this.repliers.listings.single(rplParams)
+    const listing = applyVillaStyle(await this.repliers.listings.single(rplParams))
     this.validateAvailability(listing, params)
 
     // ── Club-communities-only tenant scope ─────────────────────────────────

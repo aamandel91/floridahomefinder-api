@@ -8,11 +8,13 @@ import {
   scrubExcludedPropertyStyles,
 } from './excludedPropertyStyles.js'
 
-test('lists Timeshare, Cabana, and Co-Ownership', () => {
+test('lists Timeshare, Cabana, Co-Ownership, Boat Slip and Deeded Parking', () => {
   assert.deepEqual([...EXCLUDED_PROPERTY_STYLES], [
     'Timeshare',
     'Cabana',
     'Co-Ownership',
+    'Boat Slip',
+    'Deeded Parking',
   ])
 })
 
@@ -33,6 +35,8 @@ test('injects not: exclusions and strips positive excluded styles', () => {
     'not:Timeshare',
     'not:Cabana',
     'not:Co-Ownership',
+    'not:Boat Slip',
+    'not:Deeded Parking',
   ])
 })
 
@@ -43,6 +47,8 @@ test('adds exclusions when style is unset', () => {
     'not:Timeshare',
     'not:Cabana',
     'not:Co-Ownership',
+    'not:Boat Slip',
+    'not:Deeded Parking',
   ])
 })
 

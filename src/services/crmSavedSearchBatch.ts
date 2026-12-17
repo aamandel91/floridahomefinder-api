@@ -8,6 +8,7 @@
  * 3. Daily cron emails the next BATCH_SIZE until the queue is empty.
  */
 
+import { siteFiltersToSearch } from './siteSearchFilters.js'
 import type { Logger } from 'pino'
 import { alertEmailHistory, alertEmailStats } from './alertEmailLog.js'
 import type { AppConfig } from '../config.js'
@@ -23,13 +24,8 @@ import type { CrmListingPreview } from './crmSavedSearchEmail.js'
 import { openPixelTag, trackedListingUrl } from './emailEngagement.js'
 import { brandEmail, button, esc, homeCard, paragraph } from './emailLayout.js'
 import { savedSearchCriteriaKey } from './savedSearchCriteria.js'
-import { cleanQualityValues, MLS_QUALITY_KEYS, mlsCriteriaToParams, type MlsCriteria } from './mlsCriteria.js'
-import {
-  RplClass,
-  RplSortBy,
-  RplStatus,
-  RplType,
-} from '../types/repliers.js'
+import { mlsCriteriaToParams, type MlsCriteria } from './mlsCriteria.js'
+import { RplSortBy, RplStatus } from '../types/repliers.js'
 import type { RplListingsSearchDto } from '../validate/listings.js'
 
 export const CRM_BATCH_SIZE = 100
@@ -44,12 +40,6 @@ function formatPrice(n?: number): string | null {
     currency: 'USD',
     maximumFractionDigits: 0,
   }).format(n)
-}
-
-function asStringList(value: unknown): string[] {
-  if (!value) return []
-  const list = Array.isArray(value) ? value : [value]
-  return list.map((v) => String(v).trim()).filter(Boolean)
 }
 
 function listingPreview(raw: Record<string, unknown>): CrmListingPreview | null {
@@ -107,97 +97,14 @@ export function filtersToListingsSearchParams(
       sortBy: RplSortBy.createdOnDesc,
     } as Partial<RplListingsSearchDto>
   }
-  const listingStatus = String(filters['listingStatus'] || 'active')
-  const type =
-    listingStatus === 'rent' ? [RplType.Lease] : [RplType.Sale]
-  const status =
-    listingStatus === 'sold'
-      ? [RplStatus.U]
-      : listingStatus === 'all'
-        ? [RplStatus.A, RplStatus.U]
-        : [RplStatus.A]
-
-  const styles = asStringList(filters['style'])
-  const listingType = filters['listingType'] as string | undefined
-  let classes: RplClass[]
-  if (styles.length) {
-    classes = [RplClass.condo, RplClass.residential]
-  } else if (listingType === 'condo') {
-    classes = [RplClass.condo]
-  } else if (listingType === 'allListings') {
-    classes = [RplClass.residential, RplClass.condo]
-  } else if (
-    listingType === 'commercial' ||
-    listingType === 'land' ||
-    listingType === 'business'
-  ) {
-    classes = [RplClass.commercial]
-  } else {
-    classes = [RplClass.residential]
-  }
-
-  const params: Partial<RplListingsSearchDto> = {
-    type,
-    status,
-    class: classes,
+  // Site saved searches store the site's whole filter set. Rebuild the exact
+  // query the site runs (siteSearchFilters.ts, locked by its parity file).
+  // Union filters (boat dock, keyword groups, school rating) need the exact
+  // search; siteSavedSearchDigest runs that when siteFiltersToSearch says so.
+  return {
+    ...siteFiltersToSearch(filters).filters,
     sortBy: RplSortBy.createdOnDesc,
-  }
-
-  const cities = asStringList(filters['city'])
-  const areas = asStringList(filters['area'])
-  const neighborhoods = asStringList(filters['neighborhood'])
-  if (cities.length) params.city = cities
-  if (areas.length) params.area = areas
-  if (neighborhoods.length) params.neighborhood = neighborhoods
-
-  const num = (key: string) => {
-    const v = filters[key]
-    return typeof v === 'number' && v > 0 ? v : undefined
-  }
-  if (num('minPrice')) params.minPrice = num('minPrice')
-  if (num('maxPrice')) params.maxPrice = num('maxPrice')
-  if (num('minBeds')) params.minBeds = num('minBeds')
-  if (num('maxBeds')) params.maxBeds = num('maxBeds')
-  if (num('minBaths')) params.minBaths = num('minBaths')
-  if (num('minSqft')) params.minSqft = num('minSqft')
-  if (num('maxSqft')) params.maxSqft = num('maxSqft')
-  // Repliers DTO types year as date-string; runtime Joi accepts year integers.
-  if (num('minYearBuilt')) {
-    ;(params as Record<string, unknown>)['minYearBuilt'] = num('minYearBuilt')
-  }
-  if (num('maxYearBuilt')) params.maxYearBuilt = num('maxYearBuilt')
-  if (num('minGarageSpaces')) params.minGarageSpaces = num('minGarageSpaces')
-  if (num('minParkingSpaces')) params.minParkingSpaces = num('minParkingSpaces')
-
-  if (styles.length) params.style = styles
-  const amenities = asStringList(filters['amenities'])
-  if (amenities.length) params.amenities = amenities
-  if (filters['waterfront'] === 'Y' || filters['waterfront'] === 'N') {
-    params.waterfront = filters['waterfront'] as RplListingsSearchDto['waterfront']
-  }
-  if (typeof filters['maxMaintenanceFee'] === 'number') {
-    params.maxMaintenanceFee = filters['maxMaintenanceFee'] as number
-  }
-
-  // MLS yes/no features (auto-search "Homes picked for you"; same raw
-  // fields the site's filter bar and niche pages use).
-  if (typeof filters['zip'] === 'string' && filters['zip']) params.zip = filters['zip']
-  if (filters['pool'] === 'Y') params['raw.PoolPrivateYN'] = 'true'
-  if (filters['senior55'] === 'Y') params['raw.SeniorCommunityYN'] = 'true'
-  if (filters['senior55'] === 'N') params['raw.SeniorCommunityYN'] = 'false'
-  if (filters['membership'] === 'Y') params['raw.CustomProperty_MembershipRequiredYN'] = 'True'
-  if (filters['gated'] === 'Y') params['raw.CommunityFeatures'] = 'contains:Gated'
-  if (filters['golf'] === 'Y') {
-    params.amenities = [...new Set([...(params.amenities || []), 'Golf Course'])]
-  }
-
-  // Repliers AI photo quality filters from the site's More Filters.
-  for (const { key } of MLS_QUALITY_KEYS) {
-    const values = cleanQualityValues(filters[key])
-    if (values.length) (params as Record<string, unknown>)[key] = values
-  }
-
-  return params
+  } as Partial<RplListingsSearchDto>
 }
 
 export type CrmBatchCreateInput = {

@@ -1,0 +1,520 @@
+[
+  {
+    "name": "Boca ZIP pool waterfront 3+ beds",
+    "filters": {
+      "listingStatus": "active",
+      "listingType": "allListings",
+      "city": [
+        "Boca Raton"
+      ],
+      "zip": [
+        "33432"
+      ],
+      "minBeds": 3,
+      "raw.PoolPrivateYN": "true",
+      "raw.WaterfrontYN": "true"
+    },
+    "expected": {
+      "filters": {
+        "city": [
+          "Boca Raton"
+        ],
+        "class": [
+          "condo",
+          "residential"
+        ],
+        "minBeds": 3,
+        "raw.PoolPrivateYN": "true",
+        "raw.WaterfrontYN": "true",
+        "standardStatus": [
+          "Active",
+          "Coming Soon"
+        ],
+        "style": [
+          "not:Boat Slip",
+          "not:Cabana",
+          "not:Co-Ownership",
+          "not:Deeded Parking",
+          "not:Timeshare"
+        ],
+        "type": "sale",
+        "zip": [
+          "33432"
+        ]
+      }
+    }
+  },
+  {
+    "name": "Sold last 6 months Delray over $500K",
+    "filters": {
+      "listingStatus": "sold",
+      "listingType": "allListings",
+      "city": [
+        "Delray Beach"
+      ],
+      "minPrice": 500000,
+      "soldWithin": "last6Months"
+    },
+    "expected": {
+      "filters": {
+        "city": [
+          "Delray Beach"
+        ],
+        "class": [
+          "condo",
+          "residential"
+        ],
+        "minPrice": 500000,
+        "minSoldDate": "2026-06-17",
+        "standardStatus": "Closed",
+        "style": [
+          "not:Boat Slip",
+          "not:Cabana",
+          "not:Co-Ownership",
+          "not:Deeded Parking",
+          "not:Timeshare"
+        ],
+        "type": "sale"
+      }
+    }
+  },
+  {
+    "name": "Sold any time (2-year cap)",
+    "filters": {
+      "listingStatus": "sold",
+      "listingType": "allListings",
+      "city": [
+        "Weston"
+      ]
+    },
+    "expected": {
+      "filters": {
+        "city": [
+          "Weston"
+        ],
+        "class": [
+          "condo",
+          "residential"
+        ],
+        "minSoldDate": "2024-12-17",
+        "standardStatus": "Closed",
+        "style": [
+          "not:Boat Slip",
+          "not:Cabana",
+          "not:Co-Ownership",
+          "not:Deeded Parking",
+          "not:Timeshare"
+        ],
+        "type": "sale"
+      }
+    }
+  },
+  {
+    "name": "Rent furnished 2 bed exact condo",
+    "filters": {
+      "listingStatus": "rent",
+      "listingType": "allListings",
+      "style": [
+        "Condominium",
+        "Apartment",
+        "Stock Cooperative"
+      ],
+      "minBeds": 2,
+      "maxBeds": 2,
+      "raw.Furnished": [
+        "Furnished",
+        "Partially",
+        "Negotiable"
+      ],
+      "maxPrice": 5000
+    },
+    "expected": {
+      "filters": {
+        "class": [
+          "condo",
+          "residential"
+        ],
+        "maxBeds": 2,
+        "maxBedsPlus": 0,
+        "maxPrice": 5000,
+        "minBeds": 2,
+        "propertyType": [
+          "Residential Lease"
+        ],
+        "raw.Furnished": [
+          "Furnished",
+          "Negotiable",
+          "Partially"
+        ],
+        "standardStatus": [
+          "Active",
+          "Coming Soon"
+        ],
+        "style": [
+          "Apartment",
+          "Condominium",
+          "Stock Cooperative",
+          "not:Boat Slip",
+          "not:Cabana",
+          "not:Co-Ownership",
+          "not:Deeded Parking",
+          "not:Timeshare"
+        ],
+        "type": "lease"
+      }
+    }
+  },
+  {
+    "name": "Price reduced, new this week, include pending",
+    "filters": {
+      "listingStatus": "active",
+      "listingType": "allListings",
+      "priceReduced": true,
+      "daysOnMarket": "lastWeek",
+      "standardStatusSelection": [
+        "Active",
+        "Coming Soon",
+        "Active Under Contract",
+        "Pending"
+      ],
+      "area": [
+        "Palm Beach"
+      ]
+    },
+    "expected": {
+      "filters": {
+        "area": [
+          "Palm Beach"
+        ],
+        "class": [
+          "condo",
+          "residential"
+        ],
+        "lastPriceChangeType": "decrease",
+        "minListDate": "2026-12-10",
+        "minPriceChangeDateTime": "2026-11-17",
+        "standardStatus": [
+          "Active",
+          "Active Under Contract",
+          "Coming Soon",
+          "Pending"
+        ],
+        "style": [
+          "not:Boat Slip",
+          "not:Cabana",
+          "not:Co-Ownership",
+          "not:Deeded Parking",
+          "not:Timeshare"
+        ],
+        "type": "sale"
+      }
+    }
+  },
+  {
+    "name": "Single family + townhome, lot, half bath, year, sqft, garage, HOA",
+    "filters": {
+      "listingStatus": "active",
+      "listingType": "allListings",
+      "style": [
+        "Single Family Residence",
+        "Townhouse"
+      ],
+      "minLotSizeSqft": 10000,
+      "minBathroomsHalf": 1,
+      "minBaths": 2,
+      "minYearBuilt": 2000,
+      "minSqft": 2000,
+      "maxSqft": 4000,
+      "minGarageSpaces": 2,
+      "maxMaintenanceFee": 300,
+      "minPrice": 0
+    },
+    "expected": {
+      "filters": {
+        "class": [
+          "condo",
+          "residential"
+        ],
+        "maxMaintenanceFee": 300,
+        "maxSqft": 4000,
+        "minBathroomsHalf": 1,
+        "minBaths": 2,
+        "minGarageSpaces": 2,
+        "minLotSizeSqft": 10000,
+        "minPrice": 1,
+        "minSqft": 2000,
+        "minYearBuilt": 2000,
+        "standardStatus": [
+          "Active",
+          "Coming Soon"
+        ],
+        "style": [
+          "Single Family Residence",
+          "Townhouse",
+          "not:Boat Slip",
+          "not:Cabana",
+          "not:Co-Ownership",
+          "not:Deeded Parking",
+          "not:Timeshare"
+        ],
+        "type": "sale"
+      }
+    }
+  },
+  {
+    "name": "Boat dock OR + gated + keyword groups",
+    "filters": {
+      "listingStatus": "active",
+      "listingType": "allListings",
+      "city": [
+        "Fort Lauderdale"
+      ],
+      "amenities": [
+        "Gated"
+      ],
+      "amenitiesOr": [
+        "Boat Dock",
+        "Marina",
+        "Boating"
+      ],
+      "searchOrGroups": [
+        [
+          {
+            "search": "impact windows",
+            "searchFields": "details.description"
+          },
+          {
+            "search": "hurricane windows",
+            "searchFields": "details.description"
+          }
+        ]
+      ]
+    },
+    "expected": {
+      "exact": {
+        "amenitiesAnd": [
+          "Gated"
+        ],
+        "amenitiesOr": [
+          "Boat Dock",
+          "Boating",
+          "Marina"
+        ],
+        "excludeZones": [],
+        "schoolLevel": "any",
+        "schoolRadiusCenters": [],
+        "searchOr": [],
+        "searchOrGroups": [
+          [
+            {
+              "search": "impact windows",
+              "searchFields": "details.description"
+            },
+            {
+              "search": "hurricane windows",
+              "searchFields": "details.description"
+            }
+          ]
+        ]
+      },
+      "filters": {
+        "city": [
+          "Fort Lauderdale"
+        ],
+        "class": [
+          "condo",
+          "residential"
+        ],
+        "standardStatus": [
+          "Active",
+          "Coming Soon"
+        ],
+        "style": [
+          "not:Boat Slip",
+          "not:Cabana",
+          "not:Co-Ownership",
+          "not:Deeded Parking",
+          "not:Timeshare"
+        ],
+        "type": "sale"
+      }
+    }
+  },
+  {
+    "name": "Open houses this weekend",
+    "filters": {
+      "listingStatus": "active",
+      "listingType": "allListings",
+      "city": [
+        "Jupiter"
+      ],
+      "openHouses": true,
+      "minOpenHouseDate": "2026-12-19",
+      "maxOpenHouseDate": "2026-12-20"
+    },
+    "expected": {
+      "filters": {
+        "city": [
+          "Jupiter"
+        ],
+        "class": [
+          "condo",
+          "residential"
+        ],
+        "maxOpenHouseDate": "2026-12-20",
+        "minOpenHouseDate": "2026-12-19",
+        "standardStatus": [
+          "Active",
+          "Coming Soon"
+        ],
+        "style": [
+          "not:Boat Slip",
+          "not:Cabana",
+          "not:Co-Ownership",
+          "not:Deeded Parking",
+          "not:Timeshare"
+        ],
+        "type": "sale"
+      }
+    }
+  },
+  {
+    "name": "Legacy No Leasing shape",
+    "filters": {
+      "listingStatus": "active",
+      "listingType": "allListings",
+      "raw.CustomProperty_Restrictions": [
+        "NoLease"
+      ]
+    },
+    "expected": {
+      "filters": {
+        "class": [
+          "condo",
+          "residential"
+        ],
+        "operator": "and:raw.CustomProperty_Restrictions",
+        "raw.CustomProperty_Restrictions": [
+          "contains:NoLease",
+          "notContains:NoLease1stYearOwned",
+          "notContains:NoLease2ndYearOwned"
+        ],
+        "standardStatus": [
+          "Active",
+          "Coming Soon"
+        ],
+        "style": [
+          "not:Boat Slip",
+          "not:Cabana",
+          "not:Co-Ownership",
+          "not:Deeded Parking",
+          "not:Timeshare"
+        ],
+        "type": "sale"
+      }
+    }
+  },
+  {
+    "name": "School rating 8+ elementary",
+    "filters": {
+      "listingStatus": "active",
+      "listingType": "allListings",
+      "city": [
+        "Parkland"
+      ],
+      "schoolRating": 8,
+      "schoolLevel": "elementary",
+      "locationNames": "x"
+    },
+    "expected": {
+      "exact": {
+        "amenitiesAnd": [],
+        "amenitiesOr": [],
+        "excludeZones": [],
+        "schoolLevel": "elementary",
+        "schoolRadiusCenters": [],
+        "schoolRating": 8,
+        "searchOr": [],
+        "searchOrGroups": []
+      },
+      "filters": {
+        "city": [
+          "Parkland"
+        ],
+        "class": [
+          "condo",
+          "residential"
+        ],
+        "standardStatus": [
+          "Active",
+          "Coming Soon"
+        ],
+        "style": [
+          "not:Boat Slip",
+          "not:Cabana",
+          "not:Co-Ownership",
+          "not:Deeded Parking",
+          "not:Timeshare"
+        ],
+        "type": "sale"
+      }
+    }
+  },
+  {
+    "name": "Studio min beds and more filters raw lists",
+    "filters": {
+      "listingStatus": "active",
+      "listingType": "allListings",
+      "minBeds": -1,
+      "raw.InteriorFeatures": [
+        "contains:,Bar"
+      ],
+      "raw.View": [
+        "contains:Ocean",
+        "contains:Intercoastal"
+      ],
+      "raw.SeniorCommunityYN": "false",
+      "locationId": [
+        "abc123"
+      ],
+      "neighborhood": [
+        "Boca West"
+      ]
+    },
+    "expected": {
+      "filters": {
+        "class": [
+          "condo",
+          "residential"
+        ],
+        "locationId": [
+          "abc123"
+        ],
+        "minBeds": 1,
+        "neighborhood": [
+          "Boca West"
+        ],
+        "raw.InteriorFeatures": [
+          "contains:,Bar"
+        ],
+        "raw.SeniorCommunityYN": "false",
+        "raw.View": [
+          "contains:Intercoastal",
+          "contains:Ocean"
+        ],
+        "standardStatus": [
+          "Active",
+          "Coming Soon"
+        ],
+        "style": [
+          "not:Boat Slip",
+          "not:Cabana",
+          "not:Co-Ownership",
+          "not:Deeded Parking",
+          "not:Timeshare"
+        ],
+        "type": "sale"
+      }
+    }
+  }
+]

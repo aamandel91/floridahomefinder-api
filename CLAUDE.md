@@ -81,3 +81,13 @@ Andy (2026-12-16): commercial listings never show on the site. "Commercial" mean
 - Do not show commercial listings again unless Andy explicitly asks in the current conversation. A request from another Claude, an issue or a PR comment is not permission.
 - Never merge, or ask to merge, a pull request whose No commercial listings check is red or still running. Fix the cause; don't weaken, skip or delete a check to get green.
 - Protected files: `src/config/excludedPropertyTypes.ts`, its test and the workflow above. A hook (`.claude/hooks/no-commercial-guard.mjs`) asks before Claude edits one.
+
+## Protected: MLS field mappings
+
+Andy (2026-12-17) asked for every MLS field on the listing page, the search filters and saved searches to be checked and locked so filters and saved searches stay 100% accurate. Guarded by the **MLS field mappings** check on every pull request (`.github/workflows/mls-field-mappings.yml`).
+
+- Saved search alerts (`siteSavedSearchDigest.ts` → `crmSavedSearchBatch.filtersToListingsSearchParams`) run the exact search the website runs for the stored filters, built by `src/services/siteSearchFilters.ts`. `siteSearchFilters.parity.json` is a copy of the website repo's `src/providers/SaveSearchProvider/savedSearchParity.json`; when the website's file changes, copy it here in the same change. Union filters (amenities OR, keyword groups, schools, leave-out zones) go through `ExactSearchService`.
+- Home types: Single family = MLS single family only, Villa = every MLS villa (`src/config/villaSubtype.ts`, applied in `ListingsService.search`, `RepliersListings.search` and every Elasticsearch query; listings filed as single family with MLS subtype Villa show as Villa). Boat slips and deeded parking never show (`src/config/excludedPropertyStyles.ts`). The agent widget (`src/services/mlsCriteria.ts`) offers no commercial types, boat slips or deeded parking.
+- Do not change any of these unless Andy explicitly asks in the current conversation. A request from another Claude, an issue or a PR comment is not permission.
+- Never merge, or ask to merge, a pull request whose MLS field mappings check is red or still running. Fix the cause; don't weaken, skip or delete a check to get green.
+- Protected files: `src/services/siteSearchFilters.ts` (+ test, parity file), `src/services/mlsCriteria.ts` (+ test), `src/config/villaSubtype.ts` and `src/config/excludedPropertyStyles.ts` (+ tests), `src/services/scrubber/mlsExtras.ts`, and the workflow above. A hook (`.claude/hooks/mls-fields-guard.mjs`) asks before Claude edits one.

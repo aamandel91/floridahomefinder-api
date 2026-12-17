@@ -8,6 +8,7 @@ import { repliersLocationsService, repliersListings } from '../services/instance
 import config from '../config.js'
 import { computeBoundsFromAreas } from '../lib/searchAreaBounds.js'
 import { repliersHeaders } from '../lib/repliersContext.js'
+import { EXCLUDED_PROPERTY_STYLES } from '../config/excludedPropertyStyles.js'
 
 const router = Router()
 
@@ -291,7 +292,7 @@ router.get('/repliers/ppc-subtypes', async (req: Request, res: Response, next: N
     const STYLE_MULTI_FAMILY = ['Multi Family', 'Duplex', 'Triplex', 'Quadruplex']
     const STYLE_LAND         = ['Unimproved Land', 'Agriculture']
     // Keep in sync with backend/src/config/excludedPropertyStyles.ts
-    const EXCLUDED_STYLES    = new Set(['Timeshare', 'Cabana', 'Co-Ownership'])
+    const EXCLUDED_STYLES    = new Set<string>(EXCLUDED_PROPERTY_STYLES)
 
     const [styleData, waterfrontData, poolData, luxuryData, rentalData, foreclosureData] =
       await Promise.all([
