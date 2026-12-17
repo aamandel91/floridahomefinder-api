@@ -145,7 +145,8 @@ export class RelatedBlogPostsService {
     blog: Blog,
     prefs: { tag: string; weight: number }[]
   ): number {
-    const lowerTags = blog.tags.map((t) => t.toLowerCase())
+    // Slug form, so a tag typed as "Boca Raton" (e.g. through the MCP) still matches.
+    const lowerTags = blog.tags.map((t) => slugify(t))
     if (lowerTags.length === 0) return 0
     let score = 0
     for (const { tag, weight } of prefs) {

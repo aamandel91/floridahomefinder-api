@@ -883,7 +883,7 @@ export function registerContentTools(server: McpServer, ctx: McpContext, auth: M
     content: z.string().min(50).describe('Full HTML/Markdown body'),
     slug: z.string().optional(),
     status: z.enum(['draft', 'published']).optional(),
-    tags: z.array(z.string()).optional(),
+    tags: z.array(z.string()).optional().describe('Slugs, e.g. boca-raton, market-update. A city slug puts the post on that city page.'),
     categories: z.array(z.string()).optional(),
     metaTitle: z.string().max(60).optional(),
     metaDescription: z.string().max(160).optional(),
