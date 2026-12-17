@@ -29,6 +29,7 @@ import { processPendingDeliveries } from '../services/leadEvents.js'
 import { runWhoToCall } from '../services/whoToCall.js'
 import { refreshAlertTiming } from '../services/alertTiming.js'
 import { runSeoHealth } from '../services/seoHealth.js'
+import { runJustSoldPosts } from '../services/justSoldPosts.js'
 
 export function startInProcessCrons(config: AppConfig, logger: Logger): void {
   const digest = config.cron.savedSearchDigest
@@ -105,6 +106,23 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'seo-health', noOverlap: true, timezone: 'America/New_York' },
     )
     logger.info('[cron] seo-health scheduled Mondays 7 AM ET')
+  }
+
+  // Just sold blog posts for the team's closings: Tuesdays 8 AM Eastern.
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_JUST_SOLD_POSTS_ENABLED'] !== 'false') {
+    cron.schedule(
+      '0 8 * * 2',
+      async () => {
+        try {
+          const r = await trackScheduledJob('just-sold-posts', () => runJustSoldPosts())
+          logger.info({ data: { checked: r.checked, created: r.created.length, skipped: r.skipped.length } }, '[cron] just-sold-posts done')
+        } catch (err) {
+          logger.error({ err }, '[cron] just-sold-posts failed')
+        }
+      },
+      { name: 'just-sold-posts', noOverlap: true, timezone: 'America/New_York' },
+    )
+    logger.info('[cron] just-sold-posts scheduled Tuesdays 8 AM ET')
   }
 
   // Alert timing: learn each lead's send hour and hot status, hourly, just
