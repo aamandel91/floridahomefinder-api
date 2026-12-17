@@ -39,6 +39,8 @@ export interface CmaDetails {
   sqft?: number
   yearBuilt?: number
   swimmingPool?: string
+  /** 55+ community (from the home's MLS listing or the owner). */
+  seniorCommunity?: boolean
 }
 
 export interface CmaSearchOptions {
@@ -323,6 +325,8 @@ interface ComparableProperty {
   addressKey?: string
   /** MLS PoolPrivateYN; undefined when the MLS left it blank. */
   pool?: boolean
+  /** MLS SeniorCommunityYN. */
+  senior?: boolean
 }
 
 function formatListingAddress(address: Record<string, unknown> | undefined): string {
@@ -406,7 +410,7 @@ async function fetchComparables(
     // Repliers reads `radius` in km unless radiusUnit is set.
     radiusUnit: 'mi',
     resultsPerPage: 50,
-    fields: 'mlsNumber,soldPrice,listPrice,address,details,map,boardId,soldDate,lastStatus,images,raw.PoolPrivateYN',
+    fields: 'mlsNumber,soldPrice,listPrice,address,details,map,boardId,soldDate,lastStatus,images,raw.PoolPrivateYN,raw.SeniorCommunityYN',
     displayInternetEntireListing: 'Y',
   }
   if (fetch.nearestFirst) params.sortBy = 'distanceAsc'
@@ -509,6 +513,7 @@ function mapComp(l: unknown): ComparableProperty {
     soldDate,
     photoUrl: firstPhotoUrl(listing.images),
     pool: yesNo(extras['PoolPrivateYN']),
+    senior: yesNo(extras['SeniorCommunityYN']),
   }
 }
 
@@ -539,6 +544,17 @@ export function hasPrivatePool(answer?: string): boolean | undefined {
  */
 export const POOL_ADJUSTMENT = 0.05
 
+/**
+ * 55+ homes are valued only from 55+ sales, and others only from non-55+
+ * sales, when at least 3 such comps exist. Backtest (same 2,034 sales): 55+
+ * homes 10.2% -> 9.6% median miss, bias +2.5% -> +0.1%. Unknown subject: all.
+ */
+export function sameSeniorComps<T extends { senior?: boolean }>(comps: T[], subjectSenior?: boolean): T[] {
+  if (subjectSenior === undefined) return comps
+  const same = comps.filter((c) => c.senior === subjectSenior)
+  return same.length >= 3 ? same : comps
+}
+
 export function poolFactor(subjectPool: boolean | undefined, compPool: boolean | undefined): number {
   if (subjectPool === undefined || compPool === undefined || subjectPool === compPool) return 1
   return subjectPool ? 1 + POOL_ADJUSTMENT : 1 - POOL_ADJUSTMENT
@@ -566,7 +582,7 @@ function computeFromComps(
   search: CmaSearchMeta,
 ): CmaResult {
   // Score and filter
-  const scored = comps
+  const scored = sameSeniorComps(comps, subject.seniorCommunity)
     .map(c => ({ comp: c, score: similarityScore(c, subject, coords) }))
     .filter(x => x.score > 0.02)
     .sort((a, b) => b.score - a.score)

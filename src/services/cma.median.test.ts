@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { hasPrivatePool, poolFactor, weightedMedian } from './cma.js'
+import { hasPrivatePool, poolFactor, sameSeniorComps, weightedMedian } from './cma.js'
 
 describe('weightedMedian', () => {
   it('ignores one far-off value that would move a mean', () => {
@@ -34,5 +34,16 @@ describe('pool adjustment', () => {
     assert.equal(poolFactor(true, true), 1)
     assert.equal(poolFactor(undefined, false), 1)
     assert.equal(poolFactor(true, undefined), 1)
+  })
+})
+
+describe('55+ comps', () => {
+  const comps = [{ senior: true }, { senior: true }, { senior: true }, { senior: false }, {}]
+  it('keeps only same-kind comps when 3+ exist', () => {
+    assert.equal(sameSeniorComps(comps, true).length, 3)
+  })
+  it('falls back to all comps when fewer than 3 match, or the home is unknown', () => {
+    assert.equal(sameSeniorComps(comps, false).length, 5)
+    assert.equal(sameSeniorComps(comps, undefined).length, 5)
   })
 })
