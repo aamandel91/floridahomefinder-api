@@ -1,9 +1,6 @@
 import type { Logger } from 'pino'
 import type { AppConfig } from '../config.js'
-import {
-  RepliersWebhookEventModel,
-  RepliersWebhookSubscriptionModel,
-} from '../models/RepliersWebhook.js'
+import { RepliersWebhookEventModel } from '../models/RepliersWebhook.js'
 import type SendGridService from './sendgrid.js'
 import type RepliersClients from './repliers/clients.js'
 import { generateUnsubscribeToken } from '../lib/unsubscribeToken.js'
@@ -51,11 +48,6 @@ export interface ProcessResult {
   skipped: number
 }
 
-export interface RegisterWebhookResult {
-  webhookId: number
-  subscriptionId: string
-}
-
 export class ListingAlertsService {
   constructor(
     private logger: Logger,
@@ -75,8 +67,10 @@ export class ListingAlertsService {
 
     // Atomically claim a batch: flip status to 'processing' so concurrent
     // runs don't double-deliver.
+    // listing.* events feed Elasticsearch (repliersListingWebhooks.ts), not alerts.
     const events = await RepliersWebhookEventModel.find({
       status: 'received',
+      event: { $not: /^listing\./ },
     })
       .sort({ createdAt: 1 })
       .limit(batchSize)
@@ -217,55 +211,6 @@ export class ListingAlertsService {
   }
 
   // ── Webhook registration ───────────────────────────────────────────────────
-
-  /**
-   * Register a new webhook subscription with Repliers for `event` and store it
-   * locally so the handshake receiver can match it.
-   */
-  async registerWebhook(
-    event: string,
-    targetUrl: string,
-  ): Promise<RegisterWebhookResult> {
-    const repliersUrl = `${this.config.repliers.base_url}/webhooks`
-
-    const resp = await fetch(repliersUrl, {
-      method: 'POST',
-      headers: {
-        'REPLIERS-API-KEY': this.config.repliers.api_key,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ event, targetUrl }),
-    })
-
-    if (!resp.ok) {
-      const body = await resp.text()
-      throw new Error(
-        `Repliers webhook registration failed: ${resp.status} ${body}`,
-      )
-    }
-
-    const data = (await resp.json()) as Record<string, unknown>
-    const webhookId = Number(data['webhookId'] ?? data['id'] ?? 0)
-    if (!webhookId) {
-      throw new Error('Repliers did not return a webhookId')
-    }
-
-    // Persist locally so the POST / handshake receiver can match by webhookId.
-    const sub = await RepliersWebhookSubscriptionModel.create({
-      webhookId,
-      event,
-      targetUrl,
-      hookSecret: '',
-      active: false, // becomes true after handshake
-    })
-
-    this.logger.info(
-      { data: { webhookId, event, targetUrl } },
-      '[ListingAlertsService] webhook registered — awaiting handshake',
-    )
-
-    return { webhookId, subscriptionId: sub.id as string }
-  }
 
   // ── Helpers ───────────────────────────────────────────────────────────────
 

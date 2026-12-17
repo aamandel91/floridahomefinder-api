@@ -12,7 +12,8 @@ import { processSearchInsights } from '../services/searchInsightJob.js'
 import { processPushAlerts } from '../services/pushAlerts.js'
 import { warmClubListings } from './warmClubListings.js'
 import { syncLeadFields } from '../services/suresendLeadFields.js'
-import { trackScheduledJob } from './cronRuns.js'
+import { recordCronRun, trackScheduledJob } from './cronRuns.js'
+import { processListingWebhookEvents } from '../services/repliersListingWebhooks.js'
 import { refreshRecentAutoSearches } from '../services/autoSearch.js'
 import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
 import { sendAdminStatsReport, type ReportKind } from '../services/adminStatsReport.js'
@@ -58,6 +59,31 @@ export function startInProcessCrons(config: AppConfig, logger: Logger): void {
       { name: 'push-alerts', noOverlap: true },
     )
     logger.info('[cron] push-alerts scheduled every 5 minutes')
+  }
+
+  // Repliers listing webhooks -> Elasticsearch: every minute. Only runs that
+  // had events are recorded, so the Jobs page isn't 1,440 empty rows a day.
+  if (process.env.NODE_ENV === 'production' && process.env['CRON_REPLIERS_WEBHOOKS_ENABLED'] !== 'false') {
+    cron.schedule(
+      '* * * * *',
+      async () => {
+        const startedAt = new Date()
+        try {
+          const result = await processListingWebhookEvents()
+          if (result.events === 0) return
+          const finishedAt = new Date()
+          await recordCronRun({
+            job: 'repliers-listing-webhooks', source: 'backend', status: result.failed ? 'failed' : 'ok',
+            trigger: 'schedule', startedAt, finishedAt, durationMs: finishedAt.getTime() - startedAt.getTime(),
+          })
+          logger.info({ data: result }, '[cron] repliers-listing-webhooks done')
+        } catch (err) {
+          logger.error({ err }, '[cron] repliers-listing-webhooks failed')
+        }
+      },
+      { name: 'repliers-listing-webhooks', noOverlap: true },
+    )
+    logger.info('[cron] repliers-listing-webhooks scheduled every minute')
   }
 
   // Instant saved-search alerts: every 10 minutes.
