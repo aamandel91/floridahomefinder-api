@@ -44,6 +44,7 @@ import zipsRouter from './zips.js'
 import relatedBlogPostsRouter from './relatedBlogPosts.js'
 import areasRouter from './areas.js'
 import citiesAdminRouter from './citiesAdmin.js'
+import cityPagesAdminRouter from './cityPagesAdmin.js'
 import cityHierarchyRouter from './cityHierarchy.js'
 import clubsRouter from './clubs.js'
 import citiesRouter from './cities.js'
@@ -131,6 +132,8 @@ router.use('/areas', areasRouter)
 // Admin-managed cities live under /cities-admin so they cannot shadow the
 // MLS page-data router (/cities) used by the public city pages.
 router.use('/cities-admin', citiesAdminRouter)
+// Admin > Cities on FHF: settings layered on the MLS city pages.
+router.use('/city-pages-admin', requireAdminApi, cityPagesAdminRouter)
 router.use('/clubs', clubsRouter)
 router.use('/seo-pages', seoPagesRouter)
 // Hierarchy endpoints under /cities (by-slug, :id/clubs). Mounted before the
