@@ -50,8 +50,22 @@ async function blogObjectId(id: bigint): Promise<string | null> {
 }
 
 export class BlogRepository {
+  /**
+   * A free slug: the unique index turned a second post with the same title
+   * into a raw "E11000 duplicate key" save error.
+   */
+  async uniqueSlug(text: string, ownId?: string | null): Promise<string> {
+    const base = this.generateSlug(text) || 'post'
+    let slug = base
+    for (let n = 2; ; n += 1) {
+      const taken = await BlogModel.findOne({ slug }).select('_id').lean()
+      if (!taken || (ownId && String(taken._id) === ownId)) return slug
+      slug = `${base}-${n}`
+    }
+  }
+
   async createBlog(input: CreateBlogInput): Promise<Blog> {
-    const slug = this.generateSlug(input.slug || input.title)
+    const slug = await this.uniqueSlug(input.slug || input.title)
     const blog = await BlogModel.create({
       slug,
       title: input.title,
@@ -67,18 +81,21 @@ export class BlogRepository {
       metaTitle: input.meta_title || undefined,
       metaDescription: input.meta_description || undefined,
       metaKeywords: input.meta_keywords || [],
-      publishedAt: input.published_at || undefined,
+      // A post saved straight to Published gets its date now (the list sorts by it).
+      publishedAt: input.published_at || (input.status === 'published' ? new Date() : undefined),
     })
     return this.formatBlog(blog.toObject() as unknown as Record<string, unknown>)
   }
 
   async updateBlog(id: bigint, input: Partial<CreateBlogInput>): Promise<Blog> {
     const updateData: Record<string, unknown> = {}
+    const _id = await blogObjectId(id)
+    if (!_id) throw new ApiError('Blog not found', { status: 404 })
 
     if (input.title) updateData.title = input.title
     // An explicit slug wins, so editing a title no longer moves a post's URL.
-    if (input.slug) updateData.slug = this.generateSlug(input.slug)
-    else if (input.title) updateData.slug = this.generateSlug(input.title)
+    if (input.slug) updateData.slug = await this.uniqueSlug(input.slug, _id)
+    else if (input.title) updateData.slug = await this.uniqueSlug(input.title, _id)
     if (input.author_name !== undefined) updateData.authorName = input.author_name || null
     if (input.description) updateData.description = input.description
     if (input.content) updateData.content = input.content
@@ -95,10 +112,7 @@ export class BlogRepository {
     if (input.meta_keywords !== undefined) updateData.metaKeywords = input.meta_keywords
     if (input.published_at !== undefined) updateData.publishedAt = input.published_at
 
-    const _id = await blogObjectId(id)
-    const blog = _id
-      ? await BlogModel.findByIdAndUpdate(_id, updateData, { new: true }).lean()
-      : null
+    const blog = await BlogModel.findByIdAndUpdate(_id, updateData, { new: true }).lean()
     if (!blog) throw new ApiError('Blog not found', { status: 404 })
 
     return this.formatBlog(blog)
@@ -137,7 +151,8 @@ export class BlogRepository {
     }
 
     if (filters.search) {
-      const regex = new RegExp(filters.search, 'i')
+      // Literal match: "(" or "?" in the admin search box made the regex throw.
+      const regex = new RegExp(filters.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
       query.$or = [
         { title: regex },
         { description: regex },
@@ -181,11 +196,7 @@ export class BlogRepository {
   }
 
   async getTags(limit: number = 50): Promise<BlogTag[]> {
-    const tags = await BlogTagModel.find()
-      .sort({ usageCount: -1 })
-      .limit(limit)
-      .lean()
-    return tags.map((t) => this.formatTag(t))
+    return this.countPublished('tags', limit)
   }
 
   async upsertCategory(name: string, description?: string): Promise<BlogCategory> {
@@ -202,8 +213,33 @@ export class BlogRepository {
   }
 
   async getCategories(): Promise<BlogCategory[]> {
-    const categories = await BlogCategoryModel.find().sort({ name: 1 }).lean()
-    return categories.map((c) => this.formatCategory(c))
+    const rows = await this.countPublished('categories')
+    return rows.map((r) => ({ ...r, description: null }))
+  }
+
+  /**
+   * Tags or categories in use on published posts, most used first. Read from
+   * the posts themselves: nothing ever wrote the blog_tags / blog_categories
+   * collections, so the blog page's tag and category filters were always empty.
+   * `slug` is the stored value, because the blog page filters on it and posts
+   * are matched by their exact tag.
+   */
+  private async countPublished(field: 'tags' | 'categories', limit?: number): Promise<BlogTag[]> {
+    const path = '$' + field
+    const rows = await BlogModel.aggregate<{ _id: string; count: number; first: Date }>([
+      { $match: { status: 'published' } },
+      { $unwind: path },
+      { $group: { _id: path, count: { $sum: 1 }, first: { $min: '$createdAt' } } },
+      { $sort: { count: -1, _id: 1 } },
+      ...(limit ? [{ $limit: limit }] : []),
+    ])
+    return rows.map((r, i) => ({
+      id: i + 1,
+      name: r._id,
+      slug: r._id,
+      usage_count: r.count,
+      created_at: new Date(r.first),
+    }))
   }
 
   async updateAutoTagColumns(

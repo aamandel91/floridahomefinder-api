@@ -5,6 +5,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { AreaModel } from '../../models/Area.js'
 import { ClubModel } from '../../models/Club.js'
 import { BlogModel } from '../../models/Blog.js'
+import { BlogRepository } from '../../repository/blogs.js'
+import { BlogService } from '../../services/blogs.js'
 import { TeamMemberModel } from '../../models/TeamMember.js'
 import { MlsSubdivisionGroupModel } from '../../models/MlsSubdivisionGroup.js'
 import type { McpContext } from '../context.js'
@@ -886,8 +888,20 @@ export function registerContentTools(server: McpServer, ctx: McpContext, auth: M
     metaTitle: z.string().max(60).optional(),
     metaDescription: z.string().max(160).optional(),
     metaKeywords: z.array(z.string()).optional(),
-    featuredImageUrl: z.string().optional(),
+    featuredImageUrl: z.string().url().optional(),
+    authorName: z.string().max(100).optional().describe('Byline shown on the post, e.g. "Andy Mandel"'),
     authorEmail: z.string().email().optional(),
+  }
+
+  // Same rules as the admin editor: unique slug, publish date, AI auto-tagging.
+  const blogRepo = new BlogRepository()
+  const blogService = new BlogService(blogRepo)
+  /** Background AI tagging, as the admin editor gets after a save. */
+  const autoTag = (slug: string) => {
+    void blogRepo
+      .getBlogBySlug(slug)
+      .then((b) => (b ? blogService.runAutoTag(b) : undefined))
+      .catch((err) => console.error('[mcp blog] auto-tag failed', err))
   }
 
   server.registerTool(
@@ -901,18 +915,22 @@ export function registerContentTools(server: McpServer, ctx: McpContext, auth: M
     },
     async (input) => {
       assertWrite(auth)
-      let slug = input.slug ? slugify(input.slug) : slugify(input.title)
-      let suffix = 2
-      while (await BlogModel.findOne({ slug })) slug = `${slug.replace(/-\d+$/, '')}-${suffix++}`
-      const published = input.status === 'published'
-      const blog = await BlogModel.create({
-        ...input,
-        slug,
+      const created = await blogService.createBlog({
+        title: input.title,
+        description: input.description,
+        content: input.content,
+        slug: input.slug ?? null,
         status: input.status ?? 'draft',
-        authorEmail: (input.authorEmail ?? actor()).toLowerCase(),
-        publishedAt: published ? new Date() : undefined,
+        tags: input.tags,
+        categories: input.categories,
+        meta_title: input.metaTitle,
+        meta_description: input.metaDescription,
+        meta_keywords: input.metaKeywords,
+        ...(input.featuredImageUrl ? { featured_image_url: input.featuredImageUrl } : {}),
+        author_name: input.authorName ?? null,
+        author_email: (input.authorEmail ?? actor()).toLowerCase(),
       })
-      return jsonResult(blog)
+      return jsonResult(await BlogModel.findOne({ slug: created.slug }).lean())
     },
   )
 
@@ -932,11 +950,12 @@ export function registerContentTools(server: McpServer, ctx: McpContext, auth: M
       if (!blog) notFound('Blog post')
       const patch: Record<string, unknown> = { ...updates }
       delete patch.authorEmail // authorship is immutable via this tool
-      if (patch.slug) patch.slug = slugify(String(patch.slug))
+      if (patch.slug) patch.slug = await blogRepo.uniqueSlug(String(patch.slug), String(blog._id))
       if (patch.status === 'published' && blog.status !== 'published' && !blog.publishedAt) {
         patch.publishedAt = new Date()
       }
-      const updated = await BlogModel.findByIdAndUpdate(blog._id, patch, { new: true }).lean()
+      const updated = await BlogModel.findByIdAndUpdate(blog._id, patch, { new: true }).lean<{ slug: string }>()
+      if (updated && (updates.title !== undefined || updates.content !== undefined)) autoTag(updated.slug)
       return jsonResult(updated)
     },
   )
