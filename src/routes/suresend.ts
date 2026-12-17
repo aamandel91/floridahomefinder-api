@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express'
 import config from '../config.js'
-import { requireAdminApi, requireAuth } from '../middleware/auth.js'
+import { requireAuth, requireTeamApi } from '../middleware/auth.js'
 import { leadRateLimit } from '../middleware/rateLimit.js'
 import { ApiError } from '../lib/errors.js'
 import {
@@ -19,6 +19,7 @@ import { AI_ASSISTANT_SOURCE, isAiAssistant } from '../services/aiTraffic.js'
 import { emitLeadEvent, kindForForm } from '../services/leadEvents.js'
 import { textAgentAboutTour } from '../services/tourRequestText.js'
 import { adCampaignTag, pageLeadMatch, recordRuleHits } from '../services/pageLeadTags.js'
+import { afterOpenHouseSignIn } from '../services/openHouseVisitor.js'
 
 const router = Router()
 
@@ -175,7 +176,7 @@ router.post(
 
 router.get(
   '/users',
-  requireAdminApi,
+  requireTeamApi,
   async (_req: Request, res: Response, next: NextFunction) => {
     try {
       const users = await listUsers()
@@ -245,6 +246,12 @@ router.post(
           ? body.tags.map(String).filter(Boolean)
           : undefined,
         assignedUserId: asString(body.assignedUserId),
+        // Only the site's own server may name an open house host (it reassigns
+        // pond contacts and texts agents), never a browser.
+        hostAgentUserId:
+          config.cron.secret && req.headers['x-cron-secret'] === config.cron.secret
+            ? asString(body.hostAgentUserId)
+            : undefined,
         referralAgent: asString(body.referralAgent),
         propertyAddress: asString(body.propertyAddress),
         mlsNumber: asString(body.mlsNumber),
@@ -325,13 +332,16 @@ router.post(
       void sendLeadConfirmationEmail(input).catch((err) =>
         console.error('[LeadConfirmationEmail] failed:', err),
       )
+      if (input.formType === 'open_house' && input.intent !== 'identify') {
+        void afterOpenHouseSignIn(input, result)
+      }
       // Ruuster parity: text the agent right away. Never blocks the lead.
       if (input.formType === 'tour_request' && input.intent !== 'identify') {
         void textAgentAboutTour(input, result.assignedUserId).catch((err) =>
           console.error('[TourText] failed:', err),
         )
       }
-      const { assignedUserId: _assignee, ...publicResult } = result
+      const { assignedUserId: _assignee, openHouse: _openHouse, ...publicResult } = result
       res.json({ success: true, ...publicResult })
     } catch (err) {
       next(err)

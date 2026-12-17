@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { McpContext } from '../context.js'
 import {
+  assertLeads,
   assertWrite,
   jsonResult,
   resolveClubObjectId,
@@ -55,7 +56,11 @@ export function registerPublicRecordTools(
     },
     async (args) => {
       const includeOwner = args.includeOwner === true
-      if (includeOwner) assertWrite(auth)
+      if (includeOwner) {
+        // Owner names: same bar as before (write) plus the leads scope.
+        assertWrite(auth)
+        assertLeads(auth)
+      }
       const locations = await lookupPublicRecordByPoint(args.lat, args.long, {
         includeOwner,
       })

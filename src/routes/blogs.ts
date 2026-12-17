@@ -25,12 +25,18 @@ function getService() {
   return new BlogService(new BlogRepository())
 }
 
+/**
+ * Any admin may edit any post. Author-only editing locked admins out of posts
+ * written by another admin or through the MCP (author "mcp:<key name>").
+ */
 function canEditBlog(
   blog: { author_email: string },
   user: NonNullable<Request['user']>,
 ): boolean {
   return (
-    blog.author_email === user.email || Number(user.role) === UserRole.Root
+    blog.author_email === user.email ||
+    Number(user.role) === UserRole.Root ||
+    Number(user.role) === UserRole.Admin
   )
 }
 
@@ -245,6 +251,8 @@ router.post(
 
 router.post(
   '/ai/suggestions',
+  // Each call runs a paid AI request: admins only.
+  requireAdminApi,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { error, value } = aiSuggestionsSchema.validate(req.body)

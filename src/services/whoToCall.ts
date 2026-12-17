@@ -244,6 +244,7 @@ function runs(): mongoose.mongo.Collection {
 export async function runWhoToCall(
   input: Partial<Record<keyof WhoToCallCriteria, unknown>> = {},
   now = new Date(),
+  opts: { save?: boolean } = {},
 ): Promise<WhoToCallResult> {
   const criteria = normalizeCriteria(input)
   const startedAt = new Date()
@@ -323,7 +324,9 @@ export async function runWhoToCall(
     byAgent: countBy(leads, (l) => l.agent, 'Unassigned'),
     leads,
   }
-  await saveRun(result)
+  // A custom MCP run (leads_follow_up) is not saved: the latest saved run is
+  // the daily list that CRM change previews check people against.
+  if (opts.save !== false) await saveRun(result)
   return result
 }
 

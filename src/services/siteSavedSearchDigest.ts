@@ -6,6 +6,8 @@
  * remainder carries to the next day. Empty pending → no email.
  */
 
+import ExactSearchService, { type ExactSearchRequest } from './exactSearch.js'
+import { siteFiltersToSearch } from './siteSearchFilters.js'
 import type { Logger } from 'pino'
 import type { AppConfig } from '../config.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
@@ -257,6 +259,8 @@ export class SiteSavedSearchDigestService {
     private listings: ListingsService,
     private sendgrid: SendGridService,
     private magicLink: MagicLinkService,
+    /** Runs saved searches with union filters, like the site does. */
+    private exact?: ExactSearchService,
   ) {}
 
   async create(input: SiteDigestCreateInput): Promise<SiteDigestApiShape> {
@@ -1133,6 +1137,10 @@ export class SiteSavedSearchDigestService {
     let pageNum = 1
     let totalCount = 0
     const pageSize = 100
+    // Boat dock, keyword groups, school rating and similar union filters run
+    // through the same exact search the site uses (web Search.request).
+    const union = agentCriteria ? undefined : siteFiltersToSearch(filters).exact
+    const { sortBy, ...unionFilters } = base as Record<string, unknown>
 
     while (mlsNumbers.length < CRM_MAX_SNAPSHOT) {
       const params = {
@@ -1142,7 +1150,18 @@ export class SiteSavedSearchDigestService {
         listings: true,
       } as RplListingsSearchDto
 
-      const result = (await this.listings.search(params)) as {
+      const result = (
+        union && this.exact
+          ? await this.exact.search({
+              ...union,
+              filters: unionFilters as ExactSearchRequest['filters'],
+              page: pageNum,
+              pageSize,
+              listings: true,
+              sortBy: String(sortBy || 'createdOnDesc'),
+            })
+          : await this.listings.search(params)
+      ) as {
         count?: number
         numPages?: number
         listings?: Record<string, unknown>[]

@@ -28,14 +28,13 @@ export const MLS_STATUSES = [
 ] as const
 export type MlsStatus = (typeof MLS_STATUSES)[number]
 
+/** No commercial types or subtypes: commercial listings never show on the
+ * site (src/config/excludedPropertyTypes.ts), so they would match nothing. */
 export const MLS_PROPERTY_TYPES = [
   { value: 'Residential', label: 'Residential', lease: false },
   { value: 'ResidentialIncome', label: 'Residential Income', lease: false },
   { value: 'ResidentialLease', label: 'Residential Lease', lease: true },
-  { value: 'Land', label: 'Land & Docks', lease: false },
-  { value: 'CommercialSale', label: 'Commercial Sale', lease: false },
-  { value: 'CommercialLease', label: 'Commercial Lease', lease: true },
-  { value: 'BusinessOpportunity', label: 'Business Opportunity', lease: false },
+  { value: 'Land', label: 'Land', lease: false },
 ] as const
 
 type Option = { value: string; label: string }
@@ -59,21 +58,12 @@ export const MLS_SUBTYPES: Option[] = [
   opt('Quadruplex'),
   opt('MultiFamily', 'Multi-Family'),
   opt('UnimprovedLand', 'Unimproved Land'),
-  opt('BoatSlip', 'Boat Slip / Dock'),
-  opt('DeededParking', 'Deeded Parking'),
   opt('Agriculture'),
-  opt('Office'),
-  opt('Retail'),
-  opt('Industrial'),
-  opt('Warehouse'),
-  opt('MixedUse', 'Mixed Use'),
-  opt('HotelMotel', 'Hotel / Motel'),
-  opt('Business'),
-  opt('SpecialPurpose', 'Special Purpose'),
 ]
 
-/** Never offered: these are not homes a buyer can own outright. */
-const EXCLUDED_SUBTYPES = ['Timeshare', 'CoOwnership']
+/** Never offered: not homes (boat slips and deeded parking are kept off the
+ * site too, Andy 2026-12-17). */
+const EXCLUDED_SUBTYPES = ['Timeshare', 'CoOwnership', 'BoatSlip', 'DeededParking']
 
 /** Feature groups: Matrix label, Repliers raw field, MLS tokens. */
 export const MLS_FEATURE_GROUPS = {

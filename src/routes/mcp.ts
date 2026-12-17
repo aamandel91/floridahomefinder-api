@@ -2,6 +2,8 @@ import { Router, Request, Response } from 'express'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { createMcpServer } from '../mcp/server.js'
 import { verifyApiKey, extractBearerToken } from '../mcp/apiKeys.js'
+import { effectiveScopes } from '../models/ApiKey.js'
+import { hit, REQUESTS_PER_MINUTE } from '../mcp/rateLimit.js'
 
 /**
  * MCP over Streamable HTTP — mounted at /api/mcp.
@@ -31,7 +33,18 @@ router.post('/', async (req: Request, res: Response) => {
     return
   }
 
-  const server = createMcpServer({ scopes: key.scopes, keyName: key.name })
+  const wait = hit(`req:${String(key._id)}`, REQUESTS_PER_MINUTE)
+  if (wait) {
+    res.setHeader('Retry-After', String(wait))
+    res.status(429).json({
+      jsonrpc: '2.0',
+      error: { code: -32000, message: `Rate limit: ${REQUESTS_PER_MINUTE} requests a minute per key. Wait ${wait} seconds.` },
+      id: null,
+    })
+    return
+  }
+
+  const server = createMcpServer({ scopes: effectiveScopes(key), keyName: key.name, keyId: String(key._id) })
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
 
   res.on('close', () => {

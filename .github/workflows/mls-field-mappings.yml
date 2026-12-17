@@ -1,0 +1,38 @@
+name: MLS field mappings
+
+# Guards Andy's 2026-12-17 lock (CLAUDE.md, "Protected: MLS field mappings"):
+# saved search alerts run the same search the site runs (parity file shared
+# with the website repo), home type rules (villas, excluded styles) and the
+# agent saved search widget's MLS choices.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# A new push to a PR cancels that PR's older, still-running check (Andy,
+# 2026-12-16: GitHub minutes).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mls-field-mappings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # The lockfile is out of sync with package.json, so npm ci fails.
+      - run: npm install --include=dev --no-audit --no-fund
+
+      - name: Guard tests
+        run: >
+          node --import tsx/esm --test
+          src/services/siteSearchFilters.test.ts
+          src/services/mlsCriteria.test.ts
+          src/config/villaSubtype.test.ts
+          src/config/excludedPropertyStyles.test.ts

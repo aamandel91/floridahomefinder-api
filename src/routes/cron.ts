@@ -869,6 +869,22 @@ router.post(
       // Non-fatal — use the full hardcoded lists
     }
 
+    // Cities an admin added from the MLS list (Admin > Cities > Add a city)
+    // sync with the built-in ones.
+    try {
+      const builtIn = new Set(activeCities.map((c) => slugify(c.name)))
+      const added = await MlsCityModel.find({ addedByAdmin: true, status: 'published' })
+        .select('name county lat lng')
+        .lean()
+      const countySet = new Set(targetCounties)
+      for (const c of added) {
+        if (builtIn.has(slugify(c.name)) || !countySet.has(c.county)) continue
+        targetCities = [...targetCities, { name: c.name, county: c.county, lat: c.lat, lng: c.lng }]
+      }
+    } catch {
+      // Non-fatal — built-in cities still sync
+    }
+
     // Pre-fetch neighborhoods per county (one API call per county, not per city)
     const neighborhoodsByCity = new Map<string, string[]>()
     for (const county of targetCounties) {

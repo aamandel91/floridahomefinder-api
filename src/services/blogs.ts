@@ -40,8 +40,18 @@ export class BlogService {
    * changed materially.
    */
   async updateBlog(id: bigint, input: Partial<CreateBlogInput>): Promise<Blog> {
+    const before = await this.blogRepo.getBlogById(id)
+    // Saving as Published (not only the Publish endpoint) stamps the date once.
+    if (input.status === 'published' && input.published_at === undefined && before && !before.published_at) {
+      input = { ...input, published_at: new Date() }
+    }
     const updated = await this.blogRepo.updateBlog(id, input)
-    const shouldRetag = input.title !== undefined || input.content !== undefined
+    // The editor sends every field on each save and auto-save, so only a real
+    // change to the title or body is worth another AI tagging run.
+    const shouldRetag =
+      !!before &&
+      ((input.title !== undefined && input.title !== before.title) ||
+        (input.content !== undefined && input.content !== before.content))
     if (shouldRetag) {
       this.runAutoTagAsync(updated).catch((err) =>
         console.error('[BlogService.updateBlog] auto-tag scheduling error', err)

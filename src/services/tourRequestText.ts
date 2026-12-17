@@ -43,11 +43,19 @@ export function buildTourText(input: SureSendLeadInput, siteUrl: string): string
 }
 
 let usersCache: { at: number; users: SureSendUser[] } | null = null
-async function sureSendUsers(): Promise<SureSendUser[]> {
+export async function sureSendUsers(): Promise<SureSendUser[]> {
   if (usersCache && Date.now() - usersCache.at < 10 * 60_000) return usersCache.users
   const users = await listUsers()
   usersCache = { at: Date.now(), users }
   return users
+}
+
+/** The SureSend user with this email, if any (team access for open house setup). */
+export async function sureSendUserByEmail(email: string | undefined): Promise<SureSendUser | null> {
+  const wanted = (email || '').trim().toLowerCase()
+  if (!wanted) return null
+  const users = await sureSendUsers()
+  return users.find((u) => u.email?.trim().toLowerCase() === wanted) || null
 }
 
 async function teamPhone(email: string | undefined): Promise<string | null> {
@@ -62,11 +70,15 @@ async function teamPhone(email: string | undefined): Promise<string | null> {
  * The lead's SureSend agent's cell: their SureSend phone, else the FHF team
  * page phone for the same email. Falls back to the team's default agent.
  */
-export async function agentPhoneFor(assignedUserId: string | undefined): Promise<string | null> {
+export async function agentPhoneFor(
+  assignedUserId: string | undefined,
+  opts: { fallback?: boolean } = {},
+): Promise<string | null> {
   const users = await sureSendUsers().catch(() => [] as SureSendUser[])
   const agent = assignedUserId ? users.find((u) => u.id === assignedUserId) : undefined
   const fromAgent = agent?.phone || (await teamPhone(agent?.email))
   if (fromAgent) return fromAgent
+  if (opts.fallback === false) return null
   const fallbackEmail = tenant.contact.fallbackAgentEmail.trim().toLowerCase()
   const fallback = users.find((u) => u.email?.trim().toLowerCase() === fallbackEmail)
   return fallback?.phone || (await teamPhone(fallbackEmail))

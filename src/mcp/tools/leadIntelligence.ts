@@ -1,16 +1,16 @@
 import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { McpContext } from '../context.js'
-import { jsonResult, type McpAuth } from './helpers.js'
+import { jsonResult, assertLeads, type McpAuth } from './helpers.js'
 import { latestWhoToCall } from '../../services/whoToCall.js'
 import { LEAD_EVENT_KINDS, listLeadEvents } from '../../services/leadEvents.js'
 import { trafficEmailReport } from '../../services/trafficEmailReport.js'
 
 /**
- * Read-only lead intelligence (Ruuster parity). CRM changes from the call
- * list stay in the admin panel, where each one is previewed before it runs.
+ * Lead intelligence (Ruuster parity). SureSend changes go through the
+ * crm_change_* tools (preview, then apply with confirm).
  */
-export function registerLeadIntelligenceTools(server: McpServer, _ctx: McpContext, _auth: McpAuth): void {
+export function registerLeadIntelligenceTools(server: McpServer, _ctx: McpContext, auth: McpAuth): void {
   server.registerTool(
     'who_to_call',
     {
@@ -26,12 +26,13 @@ export function registerLeadIntelligenceTools(server: McpServer, _ctx: McpContex
       },
     },
     async ({ agent, pond, limit }) => {
+      assertLeads(auth)
       const run = await latestWhoToCall()
       if (!run) return jsonResult({ message: 'No list yet. Run it from Admin > Who to Call.' })
       const leads = run.leads
         .filter((l) => !agent || l.agent === agent)
         .filter((l) => !pond || l.pond === pond)
-      return jsonResult({ ...run, leads: leads.slice(0, Math.min(200, limit ?? 50)), matching: leads.length })
+      return jsonResult({ ...run, leads: leads.slice(0, Math.min(200, Math.max(1, limit ?? 50))), matching: leads.length })
     },
   )
 
@@ -50,7 +51,10 @@ export function registerLeadIntelligenceTools(server: McpServer, _ctx: McpContex
         limit: z.number().optional(),
       },
     },
-    async (args) => jsonResult(await listLeadEvents({ ...args, limit: Math.min(200, args.limit ?? 50) })),
+    async (args) => {
+      assertLeads(auth)
+      return jsonResult(await listLeadEvents({ ...args, limit: Math.min(200, Math.max(1, args.limit ?? 50)) }))
+    },
   )
 
   server.registerTool(

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { ApiKeyModel, type IApiKey, type ApiKeyScope } from '../models/ApiKey.js'
+import { ApiKeyModel, SCOPES_VERSION, type IApiKey, type ApiKeyScope } from '../models/ApiKey.js'
 
 /**
  * MCP API keys.
@@ -26,11 +26,11 @@ export function generateApiKey(): { plaintext: string; keyHash: string; prefix: 
 
 export async function createApiKey(
   name: string,
-  scopes: ApiKeyScope[] = ['read', 'write'],
+  scopes: ApiKeyScope[] = ['read', 'write', 'leads'],
   createdBy?: string,
 ): Promise<{ doc: IApiKey; plaintext: string }> {
   const { plaintext, keyHash, prefix } = generateApiKey()
-  const doc = await ApiKeyModel.create({ name, keyHash, prefix, scopes, createdBy })
+  const doc = await ApiKeyModel.create({ name, keyHash, prefix, scopes, scopesVersion: SCOPES_VERSION, createdBy })
   return { doc, plaintext }
 }
 

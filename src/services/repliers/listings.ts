@@ -9,6 +9,7 @@ import {
   scrubExcludedPropertyTypes,
 } from '../../config/excludedPropertyTypes.js'
 import { rewriteZeroResultRawFilters } from './zeroResultRawFilters.js'
+import { applyVillaStyle, applyVillaSubtypeFilter } from '../../config/villaSubtype.js'
 import { applyHoaFeeFilter } from './hoaFeeFilter.js'
 import { HOA_MERGE_WINDOW, mergeHoaResults } from './hoaFeeMerge.js'
 import {
@@ -230,6 +231,8 @@ export default class RepliersListings extends RepliersBase {
     // Sitewide: never surface Timeshare / Cabana / Co-Ownership inventory.
     const rewritten = rewriteZeroResultRawFilters({ ...(params as any) })
     applyExcludedPropertyStyles(rewritten)
+    // Single family leaves MLS villas out; Villa takes them in.
+    applyVillaSubtypeFilter(rewritten)
     // Sitewide: never surface commercial listings (Andy, 2026-12-16).
     applyExcludedPropertyTypes(rewritten)
     const bodyQueries = (
@@ -331,6 +334,7 @@ export default class RepliersListings extends RepliersBase {
     // `style=not:` does not remove those buckets from details.style aggregates.
     scrubExcludedPropertyStyles(response)
     scrubExcludedPropertyTypes(response)
+    for (const listing of response?.listings ?? []) applyVillaStyle(listing)
     return response
   }
 

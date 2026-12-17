@@ -2,16 +2,19 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   describeMlsCriteria,
+  MLS_PROPERTY_TYPES,
+  MLS_SUBTYPES,
   mirrorSiteFilters,
   mlsCriteriaToParams,
   sanitizeMlsCriteria,
 } from './mlsCriteria.js'
+import { isExcludedPropertyType } from '../config/excludedPropertyTypes.js'
 
 test('defaults: Active + Coming Soon sale, timeshares left out', () => {
   const p = mlsCriteriaToParams({})
   assert.deepEqual(p['type'], ['sale'])
   assert.deepEqual(p['standardStatus'], ['Active', 'Coming Soon'])
-  assert.deepEqual(p['raw.PropertySubType'], ['not:Timeshare', 'not:CoOwnership'])
+  assert.deepEqual(p['raw.PropertySubType'], ['not:Timeshare', 'not:CoOwnership', 'not:BoatSlip', 'not:DeededParking'])
   assert.equal(p['operator'], undefined)
 })
 
@@ -61,7 +64,7 @@ test('Matrix-style search maps to MLS fields', () => {
 test('lease types search leases; Not subtypes exclude', () => {
   const p = mlsCriteriaToParams({ propertyType: 'ResidentialLease', subTypes: ['Apartment'], subTypeMode: 'not' })
   assert.deepEqual(p['type'], ['lease'])
-  assert.deepEqual(p['raw.PropertySubType'], ['not:Apartment', 'not:Timeshare', 'not:CoOwnership'])
+  assert.deepEqual(p['raw.PropertySubType'], ['not:Apartment', 'not:Timeshare', 'not:CoOwnership', 'not:BoatSlip', 'not:DeededParking'])
 })
 
 test('raw whole-number ranges use exclusions or exact values', () => {
@@ -187,4 +190,12 @@ test('quality rows: known values only, sent as Repliers params, summarized', () 
   assert.ok(text.includes('Overall quality: Excellent or Good'))
   assert.ok(text.includes('Kitchen quality: Excellent'))
   assert.deepEqual(mirrorSiteFilters(c)['kitchenQuality'], ['excellent'])
+})
+
+test('agent widget offers no commercial property types or subtypes', () => {
+  const labels = [...MLS_PROPERTY_TYPES.map((t) => t.label), ...MLS_SUBTYPES.map((s) => s.label)]
+  for (const t of MLS_PROPERTY_TYPES) assert.equal(isExcludedPropertyType(t.label), false, t.label)
+  for (const bad of ['Commercial', 'Business', 'Office', 'Retail', 'Industrial', 'Warehouse', 'Hotel', 'Mixed Use', 'Special Purpose']) {
+    assert.ok(!labels.some((l) => l.includes(bad)), bad)
+  }
 })

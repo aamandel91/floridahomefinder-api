@@ -58,6 +58,7 @@ import RepliersClientsService from './repliersClients.js'
 import { ListingAlertsService } from './listingAlerts.js'
 import { CrmSavedSearchEmailService } from './crmSavedSearchEmail.js'
 import { CrmSavedSearchBatchService } from './crmSavedSearchBatch.js'
+import ExactSearchService from './exactSearch.js'
 import { SiteSavedSearchDigestService } from './siteSavedSearchDigest.js'
 import EventsCollectionService from './eventsCollection/eventsCollection.js'
 import SelectClientRegistrationParams from './eventsCollection/selectors/selectClientRegistrationParams.js'
@@ -67,7 +68,11 @@ import BossWebhooksService from './boss/webhook.js'
 import communitiesData, { revComunities } from './stats/communities.js'
 
 // ─── Logger ───────────────────────────────────────────────────────────────────
-export const logger = pino({ level: config.app.loglevel || 'info' })
+// Over MCP stdio, stdout is the JSON-RPC channel: log to stderr there.
+export const logger =
+  process.env['MCP_STDIO'] === '1'
+    ? pino({ level: config.app.loglevel || 'info' }, pino.destination(2))
+    : pino({ level: config.app.loglevel || 'info' })
 
 // ─── Low-level adapters ───────────────────────────────────────────────────────
 
@@ -256,6 +261,7 @@ export const siteSavedSearchDigestService = new SiteSavedSearchDigestService(
   listingsService,
   sendgridService,
   magicLinkService,
+  new ExactSearchService(listingsService, schoolsLookupService),
 )
 
 // ─── Bulk page generation ─────────────────────────────────────────────────────
