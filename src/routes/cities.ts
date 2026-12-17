@@ -21,6 +21,8 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const filter: Record<string, unknown> = {
       status: req.query.status ?? 'published',
+      // Admin > Cities "Hide this page": off every city list.
+      hidden: { $ne: true },
     }
 
     if (req.query.county) {
@@ -114,7 +116,7 @@ router.get('/by-county', async (_req: Request, res: Response, next: NextFunction
 
     // Fetch all published cities then apply scope filter in-memory so that
     // normalised county name comparisons work across minor punctuation differences.
-    const allCities = await MlsCityModel.find({ status: 'published' })
+    const allCities = await MlsCityModel.find({ status: 'published', hidden: { $ne: true } })
       .sort({ county: 1, orderIndex: 1, name: 1 })
       .lean()
 
@@ -264,13 +266,17 @@ function newestCityLastmod(...values: Array<Date | string | null | undefined>): 
  * subTypeCounts are the nightly per-niche active counts, so the niche sitemap
  * can list only /{city}/{niche} pages with enough listings.
  *
- * Shape: { entries: Array<{ slug, lastmod, zipCodes, zipCounts, subTypeCounts }> }
+ * Shape: { entries: Array<{ slug, lastmod, zipCodes, zipCounts, subTypeCounts }>, hiddenSlugs: string[] }
  */
 router.get('/sitemap', async (_req: Request, res: Response, next: NextFunction) => {
   try {
-    const cities = await MlsCityModel.find({ status: 'published' })
-      .select('slug pageDataUpdatedAt listingCountUpdatedAt updatedAt zipCodes zipCounts subTypeCounts neighborhoods.stats.statsUpdatedAt')
+    const all = await MlsCityModel.find({ status: 'published' })
+      .select('slug hidden pageDataUpdatedAt listingCountUpdatedAt updatedAt zipCodes zipCounts subTypeCounts neighborhoods.stats.statsUpdatedAt')
       .lean()
+    // Hidden city pages (Admin > Cities) leave the sitemap; hiddenSlugs lets
+    // the website drop them from its built-in city list too.
+    const cities = all.filter((c) => c.hidden !== true)
+    const hiddenSlugs = all.filter((c) => c.hidden === true).map((c) => c.slug)
 
     const marketStats = await CityMarketStatsModel.find({
       citySlug: { $in: cities.map((c) => c.slug) },
@@ -299,7 +305,7 @@ router.get('/sitemap', async (_req: Request, res: Response, next: NextFunction) 
     })
 
     res.set('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400')
-    res.json({ entries })
+    res.json({ entries, hiddenSlugs })
   } catch (err) {
     next(err)
   }

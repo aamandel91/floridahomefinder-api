@@ -19,7 +19,7 @@ export const DEFAULT_SEO_TEMPLATES: Array<{
     pageType: 'city',
     titleTemplate: '{COUNT} Homes for Sale in {CITY}, {STATE} ({YEAR}) | {BRAND}',
     descriptionTemplate:
-      '{BRAND} has {COUNT} homes for sale in {CITY}, {STATE_FULL}. Every MLS listing, updated every 15 minutes.',
+      'There are currently {COUNT} homes for sale in {CITY}, {STATE_FULL}. Every MLS listing, updated every 15 minutes.',
   },
   {
     pageType: 'city_subtype',

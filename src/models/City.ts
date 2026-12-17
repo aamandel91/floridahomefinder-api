@@ -30,6 +30,11 @@ export interface ICityNeighborhood {
   stats?: ICityNeighborhoodStats
 }
 
+export interface ICityLifestyle {
+  guide: Array<{ heading: string; blurb: string; neighborhoods: string[] }>
+  thingsToDo: Array<{ name: string; blurb: string }>
+}
+
 /**
  * Cron-synced MLS city page data (collection `cities`).
  *
@@ -80,6 +85,16 @@ export interface ICity extends Document {
   status: 'draft' | 'published'
   metaTitle?: string
   metaDescription?: string
+  /** Admin: photo shown under the city page heading. */
+  heroImageUrl?: string
+  /** Admin: plain-text paragraphs added under the automatic intro sentence. */
+  intro?: string
+  /** Admin: neighborhood guide + things to do. Null = the built-in copy in the website code. */
+  lifestyle?: ICityLifestyle | null
+  /** Admin: kept off the sitemap and city lists, and the page is noindex. */
+  hidden: boolean
+  /** Admin: a city added from the MLS list, synced nightly along with the built-in cities. */
+  addedByAdmin: boolean
   createdAt: Date
   updatedAt: Date
 }
@@ -134,6 +149,11 @@ const CitySchema = new Schema<ICity>(
     status: { type: String, enum: ['draft', 'published'], default: 'published' },
     metaTitle: { type: String },
     metaDescription: { type: String },
+    heroImageUrl: { type: String },
+    intro: { type: String },
+    lifestyle: { type: Schema.Types.Mixed, default: null },
+    hidden: { type: Boolean, default: false },
+    addedByAdmin: { type: Boolean, default: false },
   },
   {
     timestamps: true,

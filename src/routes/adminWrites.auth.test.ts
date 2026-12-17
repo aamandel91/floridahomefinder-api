@@ -15,6 +15,7 @@ import { UserRole } from '../constants.js'
 
 import publicSettingsRouter from './publicSettings.js'
 import citiesAdminRouter from './citiesAdmin.js'
+import cityPagesAdminRouter from './cityPagesAdmin.js'
 import clubsRouter from './clubs.js'
 import contentPagesRouter from './contentPages.js'
 import navigationRouter from './navigation.js'
@@ -38,6 +39,12 @@ const WRITES: Array<[string, string]> = [
   ['PUT', '/cities-admin/abc'],
   ['DELETE', '/cities-admin/abc'],
   ['POST', '/cities-admin/repliers/polygon'],
+  ['GET', '/city-pages-admin'],
+  ['GET', '/city-pages-admin/candidates'],
+  ['POST', '/city-pages-admin'],
+  ['GET', '/city-pages-admin/boca-raton'],
+  ['PUT', '/city-pages-admin/boca-raton'],
+  ['DELETE', '/city-pages-admin/boca-raton'],
   ['POST', '/clubs'],
   ['PUT', '/clubs/abc'],
   ['DELETE', '/clubs/abc'],
@@ -94,6 +101,7 @@ before(async () => {
   app.use(express.json())
   app.use('/public-settings', publicSettingsRouter)
   app.use('/cities-admin', citiesAdminRouter)
+  app.use('/city-pages-admin', requireAdminApi, cityPagesAdminRouter)
   app.use('/clubs', clubsRouter)
   app.use('/content-pages', contentPagesRouter)
   app.use('/navigation', navigationRouter)
