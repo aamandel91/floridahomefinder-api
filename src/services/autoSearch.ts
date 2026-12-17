@@ -26,6 +26,7 @@ import { siteSavedSearchDigestService } from './instances.js'
 import { savedSearchCriteriaKey } from './savedSearchCriteria.js'
 import { trackLeadActivitySafe } from './leadActivity.js'
 import { personHasTag } from './suresend.js'
+import { hiddenFor, hiddenHomeNudges } from './hiddenHomes.js'
 import {
   RULES,
   autoSearchTag,
@@ -282,13 +283,18 @@ export async function refreshAutoSearch(
   // ---- Criteria ----
   const visitorIds = user.browseVisitorIds || []
   const since = new Date(now.getTime() - RULES.lookbackDays * 86_400_000)
+  // "Not for me" homes don't count as views; their reasons nudge the result.
+  const hidden = await hiddenFor(visitorIds)
+  const hiddenMls = new Set(hidden.map((h) => h.mlsNumber))
   const rows = visitorIds.length
-    ? ((await BrowseEventModel.find({ visitorId: { $in: visitorIds }, lastAt: { $gte: since } }).lean()) as unknown as BrowseRow[])
+    ? ((await BrowseEventModel.find({ visitorId: { $in: visitorIds }, lastAt: { $gte: since } }).lean()) as unknown as BrowseRow[]).filter(
+        (r) => !(r.kind === 'listing' && hiddenMls.has(r.key)),
+      )
     : []
   const favorites = new Map<string, Date>()
   for (const fav of user.favorites || []) {
     const f = fav as { mlsNumber?: string; savedAt?: string | Date }
-    if (f?.mlsNumber) favorites.set(f.mlsNumber, f.savedAt ? new Date(f.savedAt) : now)
+    if (f?.mlsNumber && !hiddenMls.has(f.mlsNumber)) favorites.set(f.mlsNumber, f.savedAt ? new Date(f.savedAt) : now)
   }
   const listingRows = rows.filter((r) => r.kind === 'listing')
   const listingKeys = new Set(listingRows.map((r) => r.key))
@@ -309,8 +315,16 @@ export async function refreshAutoSearch(
     // Widen and refine from activity once there's more than the seed.
     built = buildFromActivity(rows, favorites, now)
   }
+  if (!built && auto && hidden.length) {
+    // No new views, but a new "Not for me" reason can still move it.
+    built = { filters: { ...(auto.filters as AutoSearchFilters) }, reasons: [...(auto.autoReasons || [])], basis: (auto.autoBasis as AutoSearchResultShape['basis']) || 'activity' }
+  }
   if (!built) {
     return { ...base, action: auto ? 'unchanged' : 'skipped', reason: auto ? 'no new activity' : 'no activity yet' }
+  }
+  if (hidden.length) {
+    const nudged = hiddenHomeNudges(built.filters, hidden)
+    built = { ...built, filters: nudged.filters, reasons: [...built.reasons.filter((r) => !r.startsWith('Not for me:')), ...nudged.reasons] }
   }
 
   if (auto) {

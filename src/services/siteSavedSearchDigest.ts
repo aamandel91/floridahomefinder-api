@@ -52,6 +52,7 @@ import { unsubscribeAllUrl } from './emailUnsubscribe.js'
 import { agentForRecipient } from './emailAgent.js'
 import { brandEmail, button, esc, GOLD, GOLD_TEXT, homeCard, paragraph, SANS } from './emailLayout.js'
 import { savedSearchMap } from './savedSearchMap.js'
+import { hiddenMlsForUser } from './hiddenHomes.js'
 
 const MAGIC_TTL_DAYS = 30
 /** Homes in the first email of a new saved search (newest first). Andy 2026-12-14. */
@@ -1081,7 +1082,12 @@ export class SiteSavedSearchDigestService {
       ...(doc.sentMlsNumbers || []),
       ...(doc.pendingMlsNumbers || []),
     ])
-    const fresh = mlsNumbers.filter((mls) => !known.has(mls))
+    // "Not for me" homes are never emailed (hiddenHomes.ts).
+    const hidden = doc.userId ? await hiddenMlsForUser(doc.userId) : new Set<string>()
+    if (hidden.size && doc.pendingMlsNumbers?.some((m) => hidden.has(m))) {
+      doc.pendingMlsNumbers = doc.pendingMlsNumbers.filter((m) => !hidden.has(m))
+    }
+    const fresh = mlsNumbers.filter((mls) => !known.has(mls) && !hidden.has(mls))
     if (fresh.length) {
       doc.pendingMlsNumbers = [...(doc.pendingMlsNumbers || []), ...fresh]
     }
