@@ -15,7 +15,7 @@ describe('applySeasonalFilter', () => {
     applySeasonalFilter(p)
     assert.equal(p.type, 'lease')
     assert.equal('seasonal' in p, false)
-    assert.equal(p.body.queries.length, 13)
+    assert.equal(p.body.queries.length, 14)
     assert.deepEqual(p.body.queries[0], {
       'raw.CustomProperty_CustomFields_RentalInformationJanuary': 'Seasonal',
     })

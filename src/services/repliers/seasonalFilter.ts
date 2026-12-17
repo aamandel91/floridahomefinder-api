@@ -9,7 +9,8 @@
  * 177: 718).
  *
  * `seasonal=true` becomes a Repliers POST body `queries` union, one branch per
- * month plus one remarks branch, multiplied with any branches already there.
+ * month, one remarks branch and one Miami furnished short-lease branch,
+ * multiplied with any branches already there.
  */
 
 export const SEASONAL_MONTHS = [
@@ -23,6 +24,9 @@ export const seasonalMonthField = (month: (typeof SEASONAL_MONTHS)[number]) =>
 export const SEASONAL_BRANCHES: ReadonlyArray<Record<string, unknown>> = [
   ...SEASONAL_MONTHS.map((month) => ({ [seasonalMonthField(month)]: 'Seasonal' })),
   { search: 'seasonal', searchFields: 'details.description' },
+  // Miami MLS has no month fields: furnished with a lease under a year
+  // (Dec 17 2026: 1,109 furnished LessThan1Year, only 253 say "seasonal").
+  { 'raw.Furnished': 'Furnished', 'raw.LeaseTerm': ['LessThan1Year', 'MonthToMonth'] },
 ]
 
 const isOn = (value: unknown) => value === true || value === 'true'
