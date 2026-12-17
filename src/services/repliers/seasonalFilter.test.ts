@@ -33,6 +33,16 @@ describe('applySeasonalFilter', () => {
     assert.deepEqual(p.body.imageSearchItems, [])
   })
 
+  it("keeps the caller's remarks keywords instead of replacing them", () => {
+    const p: Record<string, any> = {
+      seasonal: true,
+      body: { queries: [{ search: 'ocean view', searchFields: 'details.description' }] },
+    }
+    applySeasonalFilter(p)
+    assert.equal(p.body.queries.length, SEASONAL_BRANCHES.length - 1)
+    assert.ok(p.body.queries.every((q: Record<string, unknown>) => q.search === 'ocean view'))
+  })
+
   it('drops seasonal=false', () => {
     const p: Record<string, any> = { seasonal: 'false', type: 'lease' }
     applySeasonalFilter(p)

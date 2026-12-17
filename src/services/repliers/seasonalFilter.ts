@@ -41,8 +41,14 @@ export function applySeasonalFilter(params: Record<string, any>): void {
   params['type'] = 'lease'
   const body = (params['body'] ?? {}) as { queries?: Array<Record<string, unknown>> }
   const existing = body.queries?.length ? body.queries : [{}]
+  // A query can hold one search/searchFields pair: where the caller's branch
+  // already searches the remarks, the "seasonal" remarks branch would replace
+  // their keywords, so that branch is left out there.
   const queries = existing.flatMap((query) =>
-    SEASONAL_BRANCHES.map((branch) => ({ ...query, ...branch })),
+    SEASONAL_BRANCHES.filter((branch) => !('search' in branch && 'search' in query)).map((branch) => ({
+      ...query,
+      ...branch,
+    })),
   )
   params['body'] = { ...body, queries }
 }
