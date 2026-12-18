@@ -4,7 +4,6 @@ import assert from 'node:assert/strict'
 import {
   applyBoardFieldParity,
   applyClosingDateWindow,
-  needsBoardFieldParity,
   applyClosingDate,
 } from './boardFieldParity.js'
 
@@ -115,11 +114,9 @@ test('Short-term rentals also matches the Miami "daily rentals allowed" value', 
   ])
 })
 
-test('searches without these filters are untouched (and may use Elasticsearch)', () => {
+test('searches without these filters are untouched', () => {
   const params = { type: 'sale', minPrice: 500000, 'raw.PoolPrivateYN': 'true', amenities: ['Pool'] }
   assert.deepEqual(run(params), params)
-  assert.equal(needsBoardFieldParity(params), false)
-  assert.equal(needsBoardFieldParity({ minParkingSpaces: 1 }), true)
 })
 
 test('agent widget: community features board 177 files elsewhere on board 175', () => {

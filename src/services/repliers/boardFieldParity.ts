@@ -259,13 +259,6 @@ export function applyBoardFieldParity(params: Params): void {
   params['body'] = { ...body, queries }
 }
 
-/** True when the search uses a filter that needs the other board's field. */
-export function needsBoardFieldParity(params: Params): boolean {
-  const copy = JSON.parse(JSON.stringify(params)) as Params
-  applyBoardFieldParity(copy)
-  return JSON.stringify(copy) !== JSON.stringify(params)
-}
-
 /**
  * Sold dates (Andy, 2026-12-18): board 175's `soldDate` is the contract
  * date, board 177's is the closing; `timestamps.closedDate` is the closing

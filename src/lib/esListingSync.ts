@@ -77,7 +77,7 @@ export async function after429<T>(call: () => Promise<T>): Promise<T> {
  * estimate, agents) and the seller display flags the scrubber reads.
  * The list is ~600 characters; Repliers accepted it (checked 2026-12-16).
  */
-export const ES_SYNC_FIELDS = [
+export const ES_SYNC_FIELDS = [...new Set([
   'mlsNumber', 'status', 'lastStatus', 'standardStatus', 'listDate',
   'soldPrice', 'listPrice', 'daysOnMarket', 'type', 'class',
   'address', 'details', 'images', 'history', 'office', 'timestamps',
@@ -88,4 +88,4 @@ export const ES_SYNC_FIELDS = [
   ...ES_FILTER_RAW_FIELDS.map((key) => `raw.${key}`),
   'raw.AssociationFee', 'raw.AssociationFeeFrequency',
   CONDITION_FIELDS,
-].join(',')
+])].join(',')
