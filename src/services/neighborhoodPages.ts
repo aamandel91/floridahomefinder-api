@@ -334,11 +334,23 @@ async function cityData(cityName: string, sinceLong: string, cache: SyncCache): 
 }
 
 /**
+ * Admin group changes reuse a city's MLS counts for a few minutes, so a run
+ * of "Put under a master" / ✕ / "Make it the master" in one city reads the
+ * MLS once instead of on every click. The nightly sync keeps its own cache.
+ */
+const ADMIN_CITY_CACHE_MS = 10 * 60 * 1000
+let adminCache: { at: number; data: SyncCache } = { at: 0, data: new Map() }
+function adminCityCache(now = Date.now()): SyncCache {
+  if (now - adminCache.at > ADMIN_CITY_CACHE_MS) adminCache = { at: now, data: new Map() }
+  return adminCache.data
+}
+
+/**
  * A master community's stats cover its own MLS names plus every
  * sub-neighborhood's, in whichever city each one is filed. Its floor and
  * counts use these. Condo sales stay its own (they only pick a page's kind).
  */
-export async function refreshMasterStats(masterId: unknown, cache: SyncCache = new Map(), now = new Date()): Promise<void> {
+export async function refreshMasterStats(masterId: unknown, cache: SyncCache = adminCityCache(), now = new Date()): Promise<void> {
   const master = await NeighborhoodPageModel.findById(masterId).lean<INeighborhoodPage>()
   if (!master) return
   // A drawn sub's homes are already under the master's MLS names: not counted twice.
@@ -350,6 +362,8 @@ export async function refreshMasterStats(masterId: unknown, cache: SyncCache = n
   for (const p of [master, ...kids]) byCity.set(p.cityName, [...(byCity.get(p.cityName) ?? []), ...p.mlsNames])
   let activeCount = 0
   const sales: Sale[] = []
+  // A group in two cities reads both at once.
+  await Promise.all([...byCity.keys()].map((cityName) => cityData(cityName, sinceLong, cache)))
   for (const [cityName, names] of byCity) {
     const { active, sold } = await cityData(cityName, sinceLong, cache)
     const wanted = sameNames(names)
@@ -791,7 +805,7 @@ export async function setNeighborhoodParent(
   )
   // Counts follow now; if the MLS is busy, the nightly sync catches up.
   try {
-    const cache: SyncCache = new Map()
+    const cache = adminCityCache()
     for (const id of new Set([...oldParents, ...(parentId ? [parentId] : [])])) await refreshMasterStats(id, cache)
     // A page taken off its master gets its own counts back.
     if (!parentId) await refreshOwnStats(pages, cache)
@@ -985,6 +999,8 @@ export async function listNeighborhoodPagesForAdmin(filter: {
   group?: string
   /** Only the sub-neighborhoods of this master. */
   parentId?: string
+  /** Most rows to return (default and most: 2,000). */
+  limit?: number
 }): Promise<{
   pages: Array<
     INeighborhoodPage & {
@@ -1038,7 +1054,7 @@ export async function listNeighborhoodPagesForAdmin(filter: {
   }
   const pages = await NeighborhoodPageModel.find(query)
     .sort({ cityName: 1, activeCount: -1 })
-    .limit(2000)
+    .limit(Math.min(2000, Math.max(1, filter.limit ?? 2000)))
     .lean<INeighborhoodPage[]>()
   // Master names for sub-neighborhoods, and how many each master has.
   const parentIds = [...new Set(pages.map((p) => p.parentId && String(p.parentId)).filter(Boolean))]
