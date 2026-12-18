@@ -459,6 +459,48 @@ export async function updateNeighborhoodPage(
   return page.toObject() as INeighborhoodPage
 }
 
+export const NEIGHBORHOOD_BULK_ACTIONS = [
+  'approve',
+  'exclude',
+  'review',
+  'kind-neighborhood',
+  'kind-building',
+  'approve-write-up',
+] as const
+export type NeighborhoodBulkAction = (typeof NEIGHBORHOOD_BULK_ACTIONS)[number]
+
+/**
+ * One change applied to many pages at once (Admin > Neighborhood Pages bulk
+ * bar). "approve-write-up" only touches pages that have a write-up.
+ */
+export async function bulkUpdateNeighborhoodPages(
+  ids: string[],
+  action: NeighborhoodBulkAction,
+  reviewedBy?: string,
+): Promise<{ matched: number; modified: number }> {
+  const filter: Record<string, unknown> = { _id: { $in: ids } }
+  let update: Record<string, unknown>
+  switch (action) {
+    case 'approve':
+    case 'exclude':
+      update = { status: action === 'approve' ? 'approved' : 'excluded', reviewedBy, reviewedAt: new Date() }
+      break
+    case 'review':
+      update = { status: 'suggested' }
+      break
+    case 'kind-neighborhood':
+    case 'kind-building':
+      update = { kind: action === 'kind-building' ? 'building' : 'neighborhood' }
+      break
+    case 'approve-write-up':
+      filter['writeUp'] = { $nin: [null, ''] }
+      update = { writeUpStatus: 'approved' }
+      break
+  }
+  const result = await NeighborhoodPageModel.updateMany(filter, { $set: update })
+  return { matched: result.matchedCount, modified: result.modifiedCount }
+}
+
 // ── Reads ──────────────────────────────────────────────────────────────────
 
 export async function listNeighborhoodPagesForAdmin(filter: {
