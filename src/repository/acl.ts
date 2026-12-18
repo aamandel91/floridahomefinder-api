@@ -10,7 +10,7 @@ export class AclRepository {
     return AclModel.findOneAndUpdate(
       { email: email.toLowerCase() },
       { email: email.toLowerCase(), role, orgId, createdAt: new Date() },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     ).lean()
   }
 

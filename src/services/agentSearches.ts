@@ -146,7 +146,7 @@ async function leadHousehold(
 ): Promise<Array<{ email: string; name?: string }>> {
   const [coBuyers, fromCrm] = await Promise.all([
     coBuyerIds?.length
-      ? SiteUserModel.find({ _id: { $in: coBuyerIds } }).select({ email: 1, name: 1 }).lean()
+      ? SiteUserModel.find({ _id: { $in: coBuyerIds as mongoose.Types.ObjectId[] } }).select({ email: 1, name: 1 }).lean()
       : [],
     findHouseholdContactsByEmail(email).catch((err) => {
       logger.warn({ err }, '[AgentSearches] SureSend relationships failed')

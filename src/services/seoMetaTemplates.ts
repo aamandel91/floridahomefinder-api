@@ -247,7 +247,7 @@ export class SeoMetaTemplatesService {
         updatedAt: new Date(),
         ...(userId != null ? { updatedByUserId: String(userId) } : {}),
       },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     ).lean()
     return formatRow(row)
   }

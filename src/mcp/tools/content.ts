@@ -162,7 +162,7 @@ export function registerContentTools(server: McpServer, ctx: McpContext, auth: M
       const area = await resolveByIdOrSlug<{ _id: unknown }>(AreaModel, id_or_slug)
       if (!area) notFound('Area')
       if (updates.slug) updates.slug = slugify(updates.slug)
-      const updated = await AreaModel.findByIdAndUpdate(area._id, updates, { new: true }).lean()
+      const updated = await AreaModel.findByIdAndUpdate(area._id, updates, { returnDocument: 'after' }).lean()
       return jsonResult(updated)
     },
   )
@@ -351,11 +351,11 @@ export function registerContentTools(server: McpServer, ctx: McpContext, auth: M
       if (area) query.areaId = await resolveAreaId(area)
       const select = clubMcpSelect(response)
       let finder = ClubModel.find(query).sort({ orderIndex: 1, name: 1 }).limit(clampLimit(limit, 100, 500))
-      if (select) finder = finder.select(select)
+      if (select) finder = finder.select(select) as typeof finder
       const clubs = await finder.lean()
       return jsonResult({
         count: clubs.length,
-        clubs: clubs.map((c) => trimClubForMcp(c as Record<string, unknown>, response)),
+        clubs: clubs.map((c) => trimClubForMcp(c as unknown as Record<string, unknown>, response)),
       })
     },
   )
@@ -372,8 +372,8 @@ export function registerContentTools(server: McpServer, ctx: McpContext, auth: M
       let finder = mongoose.Types.ObjectId.isValid(id_or_slug)
         ? ClubModel.findById(id_or_slug)
         : ClubModel.findOne({ slug: id_or_slug.toLowerCase() })
-      if (select) finder = finder.select(select)
-      const club = (await finder.lean()) as Record<string, unknown> | null
+      if (select) finder = finder.select(select) as typeof finder
+      const club = (await finder.lean()) as unknown as Record<string, unknown> | null
       if (!club) notFound('Club')
       return jsonResult(trimClubForMcp(club, response))
     },
@@ -954,7 +954,7 @@ export function registerContentTools(server: McpServer, ctx: McpContext, auth: M
       if (patch.status === 'published' && blog.status !== 'published' && !blog.publishedAt) {
         patch.publishedAt = new Date()
       }
-      const updated = await BlogModel.findByIdAndUpdate(blog._id, patch, { new: true }).lean<{ slug: string }>()
+      const updated = await BlogModel.findByIdAndUpdate(blog._id, patch, { returnDocument: 'after' }).lean<{ slug: string }>()
       if (updated && (updates.title !== undefined || updates.content !== undefined)) autoTag(updated.slug)
       return jsonResult(updated)
     },
@@ -974,7 +974,7 @@ export function registerContentTools(server: McpServer, ctx: McpContext, auth: M
       const updated = await BlogModel.findByIdAndUpdate(
         blog._id,
         { status: 'published', publishedAt: new Date() },
-        { new: true },
+        { returnDocument: 'after' },
       ).lean()
       return jsonResult(updated)
     },
@@ -1077,7 +1077,7 @@ export function registerContentTools(server: McpServer, ctx: McpContext, auth: M
       if (full_name) patch.fullName = full_name
       if (updates.slug) patch.slug = slugify(updates.slug)
       if (updates.tenant_scope) patch.tenantScope = updates.tenant_scope
-      const updated = await TeamMemberModel.findByIdAndUpdate(id, patch, { new: true }).lean()
+      const updated = await TeamMemberModel.findByIdAndUpdate(id, patch, { returnDocument: 'after' }).lean()
       if (!updated) notFound('Team member')
       return jsonResult(updated)
     },

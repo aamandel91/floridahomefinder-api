@@ -78,7 +78,7 @@ export async function recordReturnVisit(
         ],
       },
       { $set: { lastReturnVisitAt: now } },
-      { new: true },
+      { returnDocument: 'after' },
     )
       .select('email name')
       .lean()

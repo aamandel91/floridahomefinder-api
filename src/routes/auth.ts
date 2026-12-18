@@ -680,7 +680,7 @@ router.patch('/site-user/me', requireAuth, async (req, res, next) => {
             $unset: { passwordResetTokenHash: 1, passwordResetExpires: 1 },
           }
         : { $set: updates },
-      { new: true },
+      { returnDocument: 'after' },
     )
     if (!user) {
       return res.status(404).json({ message: 'User not found' })
@@ -701,7 +701,7 @@ router.delete('/site-user/me', requireAuth, async (req, res, next) => {
     if (req.user?.role !== 'site_user') {
       return res.status(403).json({ message: 'Not a site user' })
     }
-    await SiteUserModel.deleteOne({ _id: req.user.userId })
+    await SiteUserModel.deleteOne({ _id: String(req.user.userId) })
     res.json({ result: true })
   } catch (err) {
     next(err)
