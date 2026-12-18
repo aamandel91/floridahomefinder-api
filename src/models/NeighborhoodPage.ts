@@ -41,6 +41,10 @@ export interface INeighborhoodPage {
   statsUpdatedAt?: Date
   writeUp?: string
   writeUpStatus: NeighborhoodWriteUpStatus
+  /** Google title for this page only; empty = the SEO Titles default. Tokens like {COUNT} work. */
+  seoTitle?: string
+  /** Meta description for this page only; empty = the SEO Titles default. */
+  seoDescription?: string
   reviewedBy?: string
   reviewedAt?: Date
   createdAt: Date
@@ -68,6 +72,8 @@ const NeighborhoodPageSchema = new Schema<INeighborhoodPage>(
     statsUpdatedAt: { type: Date },
     writeUp: { type: String },
     writeUpStatus: { type: String, enum: ['none', 'draft', 'approved'], default: 'none' },
+    seoTitle: { type: String, trim: true },
+    seoDescription: { type: String, trim: true },
     reviewedBy: { type: String },
     reviewedAt: { type: Date },
   },

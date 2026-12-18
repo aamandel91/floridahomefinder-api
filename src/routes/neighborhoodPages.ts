@@ -64,6 +64,8 @@ const editSchema = joi
     kind: joi.string().valid('neighborhood', 'building'),
     writeUp: joi.string().allow('').max(20_000),
     writeUpStatus: joi.string().valid('none', 'draft', 'approved'),
+    seoTitle: joi.string().allow('').max(200),
+    seoDescription: joi.string().allow('').max(400),
     mlsNames: joi.array().items(joi.string().trim().min(1).max(100)).min(1).max(200),
     newMlsNames: joi.array().items(joi.string().trim().min(1).max(100)).max(200),
   })

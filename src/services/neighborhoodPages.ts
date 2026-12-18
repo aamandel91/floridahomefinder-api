@@ -3,7 +3,8 @@
  *
  * Sync (per active city):
  *   - active listings per MLS neighborhood name: one Repliers aggregates call
- *   - sales in the last 12 months per name: the stored sold index (Mongo)
+ *   - sales per name: the stored MLS sales (services/neighborhoodSales.ts),
+ *     refreshed once at the start of each nightly run
  *   - names grouped into suggested pages (lib/neighborhoodNames.ts)
  * A name already on a page keeps feeding that page. A reviewed page is never
  * renamed or regrouped by the sync; new spellings that look like an approved
@@ -22,10 +23,10 @@ import config from '../config.js'
 import { activeCities, mlsPlaceName, slugify } from '../config/activeMarkets.js'
 import { LEGACY_SIERRA_CONDO_PAGES } from '../config/legacySierraCondoPages.js'
 import { NeighborhoodPageModel, type INeighborhoodPage } from '../models/NeighborhoodPage.js'
-import { SoldListingIndexModel } from '../models/SoldListingIndex.js'
 import { RplClass, RplLastStatus, RplStandardStatus, RplStatus, RplType } from '../types/repliers.js'
 import { neighborhoodSlug, suggestNeighborhoodGroups } from '../lib/neighborhoodNames.js'
 import { adminSettingsService, repliersListings } from './instances.js'
+import { salesByName, syncNeighborhoodSales, type Sale } from './neighborhoodSales.js'
 
 export const NEIGHBORHOOD_PAGES_SETTINGS_KEY = 'neighborhood_pages'
 export const CONDO_BUILDING_PAGES_SETTINGS_KEY = 'condo_building_pages'
@@ -219,23 +220,6 @@ async function condoSalesByName(cityName: string, since: string): Promise<Record
   return out
 }
 
-type Sale = { price: number; date: string }
-
-async function soldPricesByName(cityName: string, since: string): Promise<Map<string, Sale[]>> {
-  const rows = await SoldListingIndexModel.aggregate<{ _id: string; sales: Sale[] }>([
-    {
-      $match: {
-        'address.city': { $regex: `^${mlsPlaceName(cityName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' },
-        soldDate: { $gte: since },
-        neighborhood: { $exists: true, $ne: '' },
-        soldPrice: { $gt: 0 },
-      },
-    },
-    { $group: { _id: '$neighborhood', sales: { $push: { price: '$soldPrice', date: '$soldDate' } } } },
-  ])
-  return new Map(rows.map((r) => [r._id.trim(), r.sales]))
-}
-
 export function statsFor(
   names: string[],
   active: Record<string, number>,
@@ -321,7 +305,7 @@ export async function syncCityNeighborhoods(
   const sinceLong = monthsBefore(now, Math.max(12, buildingSettings.months))
   const [active, sold, condo] = await Promise.all([
     activeCountsByName(city.name),
-    soldPricesByName(city.name, sinceLong),
+    salesByName(mlsPlaceName(city.name), sinceLong),
     condoSalesByName(city.name, sinceLong),
   ])
   const names = [...new Set([...Object.keys(active), ...sold.keys()])].filter(Boolean)
@@ -385,6 +369,16 @@ let running: Promise<unknown> | null = null
 export function syncAllNeighborhoodPages(): Promise<unknown> {
   running ??= (async () => {
     const results: unknown[] = []
+    // MLS sales first: every city's sold stats read them. If that fails,
+    // keep yesterday's stats rather than count from a half-filled store.
+    const buildingSettings = await getCondoBuildingPagesSettings()
+    try {
+      results.push({
+        sales: await syncNeighborhoodSales(monthsBefore(new Date(), Math.max(12, buildingSettings.months))),
+      })
+    } catch (err) {
+      return [{ sales: { error: err instanceof Error ? err.message : String(err) } }]
+    }
     for (const city of [...activeCities, ...legacyOnlyCities()]) {
       try {
         results.push(await syncCityNeighborhoods(city))
@@ -434,7 +428,7 @@ export async function splitNeighborhoodName(id: string, mlsName: string): Promis
 export type NeighborhoodPageEdit = Partial<
   Pick<
     INeighborhoodPage,
-    'name' | 'slug' | 'status' | 'kind' | 'writeUp' | 'writeUpStatus' | 'mlsNames' | 'newMlsNames'
+    'name' | 'slug' | 'status' | 'kind' | 'writeUp' | 'writeUpStatus' | 'mlsNames' | 'newMlsNames' | 'seoTitle' | 'seoDescription'
   >
 >
 
@@ -600,6 +594,8 @@ function publicShape(
     medianSoldPriceLong: page.medianSoldPriceLong ?? null,
     salesWindowMonths: buildingSettings.months,
     writeUp: page.writeUpStatus === 'approved' ? (page.writeUp ?? null) : null,
+    seoTitle: page.seoTitle || null,
+    seoDescription: page.seoDescription || null,
     indexable: isIndexable(page, settings, buildingSettings),
     updatedAt: page.updatedAt,
   }
