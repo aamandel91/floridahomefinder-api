@@ -330,6 +330,11 @@ export async function listSchoolZonePages(citySlug?: string) {
     liveBySlug: p.liveBySlug ?? null,
     activeCount: p.activeCount,
     soldCount24m: p.soldCount24m,
+    /** MLS cities with homes in the zone (website city sidebar: zones with homes for sale in that city). */
+    cities: (p.cities ?? []).map((c) => ({ name: c.name, active: c.active })),
+    /** MLS field and spellings (website listing page: links a home to its school zone pages). */
+    field: SCHOOL_FIELDS[p.level],
+    mlsNames: p.mlsNames,
     updatedAt: (p.statsUpdatedAt ?? p.updatedAt)?.toISOString?.() ?? null,
   }))
 }
