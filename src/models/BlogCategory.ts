@@ -23,8 +23,6 @@ const BlogCategorySchema = new Schema<IBlogCategory>(
   },
 )
 
-BlogCategorySchema.index({ slug: 1 })
-
 export const BlogCategoryModel: Model<IBlogCategory> =
   mongoose.models['BlogCategory'] ||
   mongoose.model<IBlogCategory>('BlogCategory', BlogCategorySchema)

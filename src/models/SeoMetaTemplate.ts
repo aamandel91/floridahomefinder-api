@@ -110,8 +110,6 @@ const SeoMetaTemplateSchema = new Schema<ISeoMetaTemplate>(
   },
 )
 
-SeoMetaTemplateSchema.index({ pageType: 1 })
-
 export const SeoMetaTemplateModel: Model<ISeoMetaTemplate> =
   mongoose.models['SeoMetaTemplate'] ||
   mongoose.model<ISeoMetaTemplate>('SeoMetaTemplate', SeoMetaTemplateSchema)

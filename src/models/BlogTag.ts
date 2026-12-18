@@ -21,7 +21,5 @@ const BlogTagSchema = new Schema<IBlogTag>(
   },
 )
 
-BlogTagSchema.index({ slug: 1 })
-
 export const BlogTagModel: Model<IBlogTag> =
   mongoose.models['BlogTag'] || mongoose.model<IBlogTag>('BlogTag', BlogTagSchema)

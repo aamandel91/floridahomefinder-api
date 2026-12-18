@@ -1011,7 +1011,7 @@ export function registerContentTools(server: McpServer, ctx: McpContext, auth: M
     languages: z.array(z.string()).optional(),
     service_area_city_slugs: z.array(z.string()).optional(),
     club_slugs: z.array(z.string()).optional(),
-    social_links: z.record(z.string()).optional(),
+    social_links: z.record(z.string(), z.string()).optional(),
     repliers_agent_ids: z.array(z.string()).optional(),
     sort_order: z.number().optional(),
     active: z.boolean().optional(),

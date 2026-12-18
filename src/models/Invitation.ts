@@ -30,7 +30,6 @@ const InvitationSchema = new Schema<IInvitation>(
 )
 
 InvitationSchema.index({ orgId: 1 })
-InvitationSchema.index({ token: 1 })
 
 export const InvitationModel: Model<IInvitation> =
   mongoose.models['Invitation'] ||
