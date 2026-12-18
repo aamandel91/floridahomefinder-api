@@ -36,6 +36,7 @@ import { isCommercialListing } from '../config/excludedPropertyTypes.js'
 import { SOUTH_FL_MAP } from '../lib/polygonSearch.js'
 import { rewriteZeroResultRawFilters } from './repliers/zeroResultRawFilters.js'
 import { esSearchPlan } from './elasticsearch/listingSearchPlan.js'
+import { applyBoardFieldParity } from './repliers/boardFieldParity.js'
 import { MlsCityModel } from '../models/City.js'
 const debug = _debug('repliers:services:listings')
 
@@ -310,7 +311,14 @@ export default class ListingsService {
     // result cache below. Anything it cannot answer exactly goes to Repliers.
     // Opt-in: alert emails and other background jobs need the newest listings
     // and stay on Repliers.
-    const esPlan = allowEs === true ? esSearchPlan(rplParams as unknown as Record<string, unknown>) : null
+    // Filters whose field differs per MLS board search every board's field
+    // (boardFieldParity), on ES as on Repliers.
+    let esPlan = null
+    if (allowEs === true) {
+      const esParams = JSON.parse(JSON.stringify(rplParams)) as Record<string, unknown>
+      applyBoardFieldParity(esParams)
+      esPlan = esSearchPlan(esParams)
+    }
     if (esPlan) {
       const tEs = Date.now()
       const { elasticsearchListingsService } = await import('./instances.js')

@@ -321,6 +321,8 @@ export const DEFAULT_LINK_SETTINGS = {
     popularSearches: true,   // "Popular Searches" link sections
     browseByType:    true,   // "Browse by Type" link sections
     quickActions:    true,   // Just Listed, Open Houses, Price Reduced, etc.
+    schools:         true,   // School links in area page sidebars
+    research:        true,   // Research links (compare cities, market report, synagogues) in area page sidebars
   },
   propertyTypes: {
     'single-family-homes': true,

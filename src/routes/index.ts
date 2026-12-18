@@ -8,7 +8,7 @@ import adminRouter from './admin.js'
 import adminMediaRouter from './adminMedia.js'
 import adminToolsRouter from './adminTools.js'
 import leadIntelligenceRouter from './leadIntelligence.js'
-import seoHealthRouter from './seoHealth.js'
+import seoHealthRouter, { seoHealthGoogleCallback } from './seoHealth.js'
 import leadEventsFeedRouter from './leadEventsFeed.js'
 import listingsRouter from './listings.js'
 import favoritesRouter from './favorites.js'
@@ -40,12 +40,15 @@ import seoMetaTemplatesRouter from './seoMetaTemplates.js'
 import nichesRouter from './niches.js'
 import leadTagRulesRouter from './leadTagRules.js'
 import neighborhoodPagesRouter from './neighborhoodPages.js'
+import schoolZonesRouter from './schoolZones.js'
 import zipsRouter from './zips.js'
 import relatedBlogPostsRouter from './relatedBlogPosts.js'
 import areasRouter from './areas.js'
 import citiesAdminRouter from './citiesAdmin.js'
 import cityPagesAdminRouter from './cityPagesAdmin.js'
 import cityTypePagesAdminRouter from './cityTypePagesAdmin.js'
+import areaPagesAdminRouter from './areaPagesAdmin.js'
+import { sitePagesAdminRouter, sitePagesPublicRouter } from './sitePages.js'
 import cityHierarchyRouter from './cityHierarchy.js'
 import clubsRouter from './clubs.js'
 import citiesRouter from './cities.js'
@@ -58,6 +61,7 @@ import unsubscribeRouter from './unsubscribe.js'
 import communitiesRouter from './communities.js'
 import walkScoresRouter from './walkScores.js'
 import googleReviewsRouter from './googleReviews.js'
+import zillowReviewsRouter from './zillowReviews.js'
 import exactSearchRouter from './exactSearch.js'
 import suresendRouter from './suresend.js'
 import emailEngagementRouter from './emailEngagement.js'
@@ -83,6 +87,7 @@ router.use('/admin', requireAdminApi, adminMediaRouter)
 router.use('/admin', requireAdminApi, adminToolsRouter)
 router.use('/admin', requireAdminApi, leadIntelligenceRouter)
 router.use('/admin', requireAdminApi, seoHealthRouter)
+router.use(seoHealthGoogleCallback)
 router.use('/lead-events', leadEventsFeedRouter)
 router.use('/admin/home-value', requireAdminApi, homeValueAdminRouter)
 router.use('/admin/cma', requireAdminApi, cmaAdminRouter)
@@ -127,6 +132,7 @@ router.use('/search', requireSiteOrigin, searchWithSchoolsRouter)
 router.use('/seo-meta-templates', seoMetaTemplatesRouter)
 router.use('/niches', nichesRouter)
 router.use('/neighborhood-pages', neighborhoodPagesRouter)
+router.use('/school-zones', schoolZonesRouter)
 router.use('/zips', zipsRouter)
 router.use('/related-blog-posts', relatedBlogPostsRouter)
 router.use('/areas', areasRouter)
@@ -136,6 +142,10 @@ router.use('/cities-admin', citiesAdminRouter)
 // Admin > Cities on FHF: settings layered on the MLS city pages.
 router.use('/city-pages-admin', requireAdminApi, cityPagesAdminRouter)
 router.use('/city-type-pages-admin', requireAdminApi, cityTypePagesAdminRouter)
+router.use('/area-pages-admin', requireAdminApi, areaPagesAdminRouter)
+// Content pages (/mortgage ...) and Admin > Content Pages.
+router.use('/site-pages', sitePagesPublicRouter)
+router.use('/site-pages-admin', requireAdminApi, sitePagesAdminRouter)
 router.use('/clubs', clubsRouter)
 router.use('/seo-pages', seoPagesRouter)
 // Hierarchy endpoints under /cities (by-slug, :id/clubs). Mounted before the
@@ -152,6 +162,7 @@ router.use('/unsubscribe', unsubscribeRouter)
 router.use('/communities', communitiesRouter)
 router.use('/walk-scores', walkScoresRouter)
 router.use('/google-reviews', googleReviewsRouter)
+router.use('/zillow-reviews', zillowReviewsRouter)
 router.use('/suresend', suresendRouter)
 router.use('/lead-tag-rules', leadTagRulesRouter)
 router.use('/email-engagement', emailEngagementRouter)

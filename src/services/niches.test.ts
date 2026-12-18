@@ -56,6 +56,7 @@ describe('built-in niche filters', () => {
     assert.deepEqual(filtersFor('foreclosures')['raw.SpecialListingConditions'], [
       'contains:RealEstateOwned',
       'contains:InForeclosure',
+      'contains:ShortSale',
     ])
   })
 })

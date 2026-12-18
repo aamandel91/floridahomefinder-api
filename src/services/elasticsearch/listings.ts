@@ -16,7 +16,7 @@ import {
   esClassValues,
   ES_FILTER_RAW_FIELDS,
   ES_STORED_RAW_FIELDS,
-  FILTER_DOC_VERSION,
+  PARITY_DOC_VERSION,
   rawValues,
   type EsSearchPlan,
 } from './listingSearchPlan.js'
@@ -1040,7 +1040,9 @@ export class ElasticsearchListingsService {
     const priceChange = asStringList(filters['lastPriceChangeType'])
     if (priceChange.length) filterClauses.push({ terms: { lastPriceChangeType: priceChange } })
     const pool = asStringList(filters['raw.PoolPrivateYN']).map((v) => v.toLowerCase())
-    if (pool.length) filterClauses.push({ terms: { poolPrivate: pool } })
+    // not:true = blank or No (board 177 leaves No blank).
+    if (pool.length && pool.every((v) => v === 'not:true')) mustNot.push({ term: { poolPrivate: 'true' } })
+    else if (pool.length) filterClauses.push({ terms: { poolPrivate: pool } })
     const waterfront = asStringList(filters['raw.WaterfrontYN']).map((v) => v.toLowerCase())
     if (waterfront.length) filterClauses.push({ terms: { waterfrontYN: waterfront } })
     const subTypes = asStringList(filters['raw.PropertySubType'])
@@ -1049,28 +1051,26 @@ export class ElasticsearchListingsService {
     if (rawTypes.length) includeExclude('rawPropertyType', rawTypes, true)
 
     // ── More Filters raw MLS fields (docVersion 5), Repliers semantics ────
-    const andFields = new Set(asStringList(filters['operator']).map((op) => op.replace(/^and:/, '')))
-    const wildcardEscape = (v: string) => v.replace(/[\\*?]/g, (c) => `\\${c}`)
-    for (const name of ES_FILTER_RAW_FIELDS) {
-      const values = rawValues(filters[`raw.${name}`])
-      if (!values.length) continue
-      const field = `rawq.${name}`
-      const exact = (v: string) => ({ term: { [field]: { value: v, case_insensitive: true } } })
-      const contains = (v: string) => ({
-        wildcard: { [field]: { value: `*${wildcardEscape(v)}*`, case_insensitive: true } },
+    const raw = esRawFieldClauses(filters)
+    filterClauses.push(...raw.filter)
+    mustNot.push(...raw.mustNot)
+
+    // Board parity (repliers/boardFieldParity.ts): OR of each board's field.
+    const branches = Array.isArray(filters['queries']) ? (filters['queries'] as Array<Record<string, unknown>>) : []
+    if (branches.length) {
+      filterClauses.push({
+        bool: {
+          should: branches.map((branch) => {
+            const clauses = esRawFieldClauses(branch)
+            for (const [key, field] of [['minParkingSpaces', 'parkingSpaces'], ['minGarageSpaces', 'garageSpaces']] as const) {
+              const min = asNumber(branch[key])
+              if (min != null) clauses.filter.push({ range: { [field]: { gte: min } } })
+            }
+            return { bool: { filter: clauses.filter, must_not: clauses.mustNot } }
+          }),
+          minimum_should_match: 1,
+        },
       })
-      const include: object[] = []
-      const exclude: object[] = []
-      for (const v of values) {
-        if (v.startsWith('contains:')) include.push(contains(v.slice(9)))
-        else if (v.startsWith('notContains:')) exclude.push(contains(v.slice(12)))
-        else if (v === 'not:null') include.push({ exists: { field } })
-        else if (v.startsWith('not:')) exclude.push(exact(v.slice(4)))
-        else include.push(exact(v))
-      }
-      if (andFields.has(`raw.${name}`)) filterClauses.push(...include)
-      else if (include.length) filterClauses.push({ bool: { should: include, minimum_should_match: 1 } })
-      mustNot.push(...exclude)
     }
 
     // Max HOA is a monthly cap that keeps no-fee homes (repliers/hoaFeeFilter.ts);
@@ -1342,8 +1342,44 @@ function esDocToMapPin(src: Record<string, unknown> | null | undefined): Record<
 }
 
 
+/**
+ * Repliers raw.* filter semantics on the copy's rawq fields: plain = exact,
+ * `contains:` = substring, `not:` = exclude, `notContains:` = exclude substring;
+ * values OR unless operator=and:raw.<field>.
+ */
+function esRawFieldClauses(filters: Record<string, unknown>): { filter: object[]; mustNot: object[] } {
+  const filter: object[] = []
+  const mustNot: object[] = []
+  const operators = filters['operator']
+  const opList = Array.isArray(operators) ? operators.map(String) : operators == null || operators === '' ? [] : String(operators).split(',')
+  const andFields = new Set(opList.map((op) => op.trim().replace(/^and:/, '')))
+  const wildcardEscape = (v: string) => v.replace(/[\\*?]/g, (c) => `\\${c}`)
+  for (const name of ES_FILTER_RAW_FIELDS) {
+    const values = rawValues(filters[`raw.${name}`])
+    if (!values.length) continue
+    const field = `rawq.${name}`
+    const exact = (v: string) => ({ term: { [field]: { value: v, case_insensitive: true } } })
+    const contains = (v: string) => ({
+      wildcard: { [field]: { value: `*${wildcardEscape(v)}*`, case_insensitive: true } },
+    })
+    const include: object[] = []
+    const exclude: object[] = []
+    for (const v of values) {
+      if (v.startsWith('contains:')) include.push(contains(v.slice(9)))
+      else if (v.startsWith('notContains:')) exclude.push(contains(v.slice(12)))
+      else if (v === 'not:null') include.push({ exists: { field } })
+      else if (v.startsWith('not:')) exclude.push(exact(v.slice(4)))
+      else include.push(exact(v))
+    }
+    if (andFields.has(`raw.${name}`)) filter.push(...include)
+    else if (include.length) filter.push({ bool: { should: include, minimum_should_match: 1 } })
+    mustNot.push(...exclude)
+  }
+  return { filter, mustNot }
+}
+
 /** Bump when toDoc gains fields the results list depends on. */
-export const SEARCH_DOC_VERSION = FILTER_DOC_VERSION
+export const SEARCH_DOC_VERSION = PARITY_DOC_VERSION
 /** Docs from this version on carry the card fields plain searches read. */
 const CARD_DOC_VERSION = 4
 

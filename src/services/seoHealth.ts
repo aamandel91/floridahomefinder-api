@@ -15,6 +15,8 @@
  * Search Console needs a Google service account with read access to the
  * property: GSC_SERVICE_ACCOUNT_JSON (the key file's JSON) and GSC_SITE_URL
  * ("sc-domain:floridahomefinder.com" or "https://www.floridahomefinder.com/").
+ * Or, when Google won't let the service account be added, the owner's own
+ * sign-in from Admin > Page Health (gscOAuth.ts), which wins when connected.
  */
 import { createSign } from 'node:crypto'
 
@@ -22,6 +24,7 @@ import mongoose from 'mongoose'
 
 import { MlsCityModel } from '../models/City.js'
 import { getNiches } from './niches.js'
+import { oauthAccessToken } from './gscOAuth.js'
 
 export const HEALTH_RULES = {
   days: 28,
@@ -200,14 +203,20 @@ export async function runSeoHealth(now = new Date()): Promise<SeoHealthReport> {
   const report: SeoHealthReport = { ranAt: now, range: null, searchConsole: 'not_configured', almostPage1: [], slipping: [], thinHidden: [] }
   report.thinHidden = await thinHidden()
   const sa = serviceAccount()
-  if (sa) {
+  const viaOwner = await oauthAccessToken().catch((err) => {
+    report.error = (err instanceof Error ? err.message : String(err)).slice(0, 300)
+    report.searchConsole = 'error'
+    return null
+  })
+  if (process.env['GSC_SITE_URL'] && (viaOwner || sa)) {
     const range = healthRanges(now)
     report.range = range
     try {
-      const token = await accessToken(sa)
+      const token = viaOwner || (await accessToken(sa as ServiceAccount))
       const [cur, prev] = await Promise.all([pagesFor(token, range.start, range.end), pagesFor(token, range.prevStart, range.prevEnd)])
       Object.assign(report, classifyPages(cur, prev))
       report.searchConsole = 'ok'
+      delete report.error
     } catch (err) {
       report.searchConsole = 'error'
       report.error = (err instanceof Error ? err.message : String(err)).slice(0, 300)

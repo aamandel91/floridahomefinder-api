@@ -226,3 +226,40 @@ test('doc keeps raw filter strings and a monthly HOA fee, hidden from listings',
   const listing = esDocToListing(doc)!
   for (const key of ['rawq', 'hoaFeeNum', 'hoaMonthly']) assert.equal(key in listing, false, key)
 })
+
+test('board-parity searches run on ES once docs carry the other board\'s fields (docVersion 6)', async () => {
+  const { applyBoardFieldParity } = await import('../repliers/boardFieldParity.js')
+  const parity = (extra: Record<string, unknown>) => {
+    const p: Record<string, unknown> = { ...pageParams, ...extra }
+    applyBoardFieldParity(p)
+    return esSearchPlan(p)
+  }
+  const stories = parity({ 'raw.StoriesTotal': '1' })
+  assert.ok(stories)
+  assert.equal(stories.minDocVersion, 6)
+  assert.deepEqual(stories.filters['queries'], [{ 'raw.StoriesTotal': '1' }, { 'raw.Stories': '1' }])
+  assert.ok(parity({ 'raw.CommunityFeatures': 'contains:Clubhouse' }))
+  assert.ok(parity({ minParkingSpaces: 2 }))
+  assert.ok(parity({ 'raw.PoolPrivateYN': 'false' }))
+  assert.ok(parity({ 'raw.AssociationYN': 'false' }))
+  // Branches with fields the copy doesn't keep stay on Repliers.
+  assert.equal(parity({ amenities: ['Gated'] }), null)
+  assert.equal(parity({ 'raw.AssociationYN': 'true' }), null)
+
+  const svc = new ElasticsearchListingsService({} as never)
+  const q = JSON.stringify(
+    (svc as unknown as { buildHistogramQuery: (f: Record<string, unknown>, c: string[]) => object }).buildHistogramQuery(
+      stories.filters,
+      [],
+    ),
+  )
+  assert.ok(q.includes('{"bool":{"should":[{"bool":{"filter":[{"bool":{"should":[{"term":{"rawq.StoriesTotal"'))
+  assert.ok(q.includes('{"term":{"rawq.Stories":{"value":"1"'))
+  const pool = JSON.stringify(
+    (svc as unknown as { buildHistogramQuery: (f: Record<string, unknown>, c: string[]) => object }).buildHistogramQuery(
+      parity({ 'raw.PoolPrivateYN': 'false' })!.filters,
+      [],
+    ),
+  )
+  assert.ok(pool.includes('{"term":{"poolPrivate":"true"}}'))
+})

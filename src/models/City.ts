@@ -98,6 +98,10 @@ export interface ICity extends Document {
   addedByAdmin: boolean
   /** Admin > City Type Pages: per-type on/off, intro and Google text, keyed by niche slug (lib/cityTypePages.ts). */
   typePages?: Record<string, CityTypePageSettings> | null
+  /** Admin > ZIP & School Pages: per-ZIP settings, keyed by ZIP (same shape as typePages). */
+  zipPages?: Record<string, CityTypePageSettings> | null
+  /** Admin > ZIP & School Pages: per school zone / district page, keyed by its URL slug. */
+  schoolPages?: Record<string, CityTypePageSettings> | null
   createdAt: Date
   updatedAt: Date
 }
@@ -158,6 +162,8 @@ const CitySchema = new Schema<ICity>(
     hidden: { type: Boolean, default: false },
     addedByAdmin: { type: Boolean, default: false },
     typePages: { type: Schema.Types.Mixed, default: undefined },
+    zipPages: { type: Schema.Types.Mixed, default: undefined },
+    schoolPages: { type: Schema.Types.Mixed, default: undefined },
   },
   {
     timestamps: true,

@@ -28,6 +28,14 @@ export interface SubTypeConfig {
   params?: Record<string, string | string[]>
 }
 
+/** Home types a "Condos for sale" niche shows when it names none (same as /{city}/condos). */
+export const CONDO_NICHE_STYLES = ['Condominium', 'Apartment', 'Stock Cooperative']
+
+/** Every Home type in the niche admin but Condos (FHA / VA Approved). */
+export const NON_CONDO_NICHE_STYLES = [
+  'Single Family Residence', 'Townhouse', 'Villa', 'Multi Family', 'Duplex', 'Triplex', 'Quadruplex',
+]
+
 /**
  * Build Repliers search query params from a subtype config.
  * Mirrors buildSubTypeFilters() in frontend/src/services/pageGeneration.ts.
@@ -45,7 +53,9 @@ export function buildSubTypeFilters(
       params.type = 'lease'
       break
     case 'land':
-      params.class = 'commercial'
+      // MLS property type Land (vacant lots, agriculture). Class "commercial"
+      // left out ~92% of land: most lots are filed as residential.
+      params.type = 'sale'
       params.propertyType = 'Land'
       break
     default:
@@ -55,6 +65,8 @@ export function buildSubTypeFilters(
 
   if (subType.style)
     params.style = Array.isArray(subType.style) ? subType.style : [subType.style]
+  // "Condos for sale" means condos: without this it counted houses too.
+  else if (subType.filterType === 'condo') params.style = CONDO_NICHE_STYLES
   if (subType.minPrice) params.minPrice = subType.minPrice
   if (subType.waterfront) params.waterfront = subType.waterfront
   if (subType.swimmingPool) params.swimmingPool = subType.swimmingPool
@@ -138,7 +150,9 @@ export const allSubTypes: SubTypeConfig[] = [
     slug: 'no-hoa',
     label: 'No HOA Homes',
     filterType: 'residential',
-    params: { 'raw.AssociationYN': 'false' },
+    // Same as More Filters "No HOA": no fee on file and not flagged as having
+    // an HOA. AssociationYN=false alone missed board 177, which never sets it.
+    params: { maxMaintenanceFee: '0' },
   },
   {
     slug: 'ocean-access',
@@ -167,10 +181,11 @@ export const allSubTypes: SubTypeConfig[] = [
   },
   {
     slug: 'foreclosures',
-    label: 'Foreclosures',
+    label: 'Foreclosures & Short Sales',
     filterType: 'residential',
+    // Repeated raw values are OR: bank-owned, in foreclosure or short sale.
     params: {
-      'raw.SpecialListingConditions': ['contains:RealEstateOwned', 'contains:InForeclosure'],
+      'raw.SpecialListingConditions': ['contains:RealEstateOwned', 'contains:InForeclosure', 'contains:ShortSale'],
     },
   },
   {
@@ -182,13 +197,16 @@ export const allSubTypes: SubTypeConfig[] = [
   {
     slug: 'fha-approved',
     label: 'FHA Approved',
-    filterType: 'condo',
+    filterType: 'residential',
+    // Every home type but condos (Andy, 2026-12-18), financing accepted FHA.
+    style: NON_CONDO_NICHE_STYLES,
     params: { 'raw.ListingTerms': 'contains:FHA' },
   },
   {
     slug: 'va-approved',
     label: 'VA Approved',
     filterType: 'residential',
+    style: NON_CONDO_NICHE_STYLES,
     params: { 'raw.ListingTerms': 'contains:VaLoan' },
   },
   // Found in listing descriptions (web page-generation.ts has the FAQ copy).
@@ -233,7 +251,8 @@ export const allSubTypes: SubTypeConfig[] = [
     slug: 'fixer-upper-homes',
     label: 'Fixer-Upper Homes',
     filterType: 'residential',
-    params: { overallQuality: ['poor', 'below average'] },
+    // Lots score "poor" on photos too: leave land out (Andy, 2026-12-18).
+    params: { overallQuality: ['poor', 'below average'], propertyType: 'not:Land' },
   },
   { slug: 'rentals', label: 'Rentals', filterType: 'rental' },
   // Month fields set to Seasonal OR "seasonal" in remarks (Andy, 2026-12-17).

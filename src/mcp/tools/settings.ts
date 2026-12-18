@@ -78,6 +78,8 @@ const DEFAULT_LINK_SETTINGS = {
     popularSearches: true,
     browseByType: true,
     quickActions: true,
+    schools: true,
+    research: true,
   },
   propertyTypes: {
     'single-family-homes': true,
@@ -240,7 +242,7 @@ export function registerSettingsTools(server: McpServer, ctx: McpContext, auth: 
       title: 'Get SEO link settings',
       description:
         'Returns which internal-link sections (areas, clubs, neighborhoods, zipCodes, cities, ' +
-        'marketStats, blogs, relatedReading, popularSearches, browseByType, quickActions) and ' +
+        'marketStats, blogs, relatedReading, popularSearches, browseByType, quickActions, schools, research) and ' +
         'which /{city}/{slug} property-type pages are enabled. Disabled sections are also ' +
         'excluded from robots.txt and sitemaps.',
     },

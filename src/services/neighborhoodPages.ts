@@ -21,13 +21,16 @@
  */
 import mongoose from 'mongoose'
 import config from '../config.js'
-import { activeCities, mlsPlaceName, slugify } from '../config/activeMarkets.js'
+import { activeCities, activeCounties, mlsPlaceName, slugify } from '../config/activeMarkets.js'
 import { LEGACY_SIERRA_CONDO_PAGES } from '../config/legacySierraCondoPages.js'
 import { NeighborhoodPageModel, type INeighborhoodPage } from '../models/NeighborhoodPage.js'
 import { RplClass, RplLastStatus, RplStandardStatus, RplStatus, RplType } from '../types/repliers.js'
+import { boundaryMapParam, type Boundary } from '../lib/neighborhoodBoundary.js'
+import { findMasters } from '../lib/neighborhoodMasters.js'
 import { neighborhoodSlug, suggestNeighborhoodGroups } from '../lib/neighborhoodNames.js'
 import { adminSettingsService, repliersListings } from './instances.js'
 import { salesByName, syncNeighborhoodSales, type Sale } from './neighborhoodSales.js'
+import { syncSchoolZonePages } from './schoolZonePages.js'
 
 export const NEIGHBORHOOD_PAGES_SETTINGS_KEY = 'neighborhood_pages'
 export const CONDO_BUILDING_PAGES_SETTINGS_KEY = 'condo_building_pages'
@@ -265,6 +268,56 @@ export function statsFor(
   return statsFromSales(sumFor(wanted, active), salesFor(wanted, sold), sumFor(wanted, condo), since12m)
 }
 
+/** Most sales a drawn sub-neighborhood's stats read (10 pages of 100). */
+const DRAWN_SALE_PAGES = 10
+
+/**
+ * Stats for a sub-neighborhood drawn on the map: the homes for sale and the
+ * sales inside its outline, straight from the MLS (both boards; a sale on
+ * both counts once). A few calls per drawn page.
+ */
+async function drawnStats(boundary: Boundary, since12m: string, sinceLong: string) {
+  type Res = { count?: number; listings?: Array<{ mlsNumber?: string; soldPrice?: unknown; soldDate?: unknown }> }
+  const map = boundaryMapParam(boundary)
+  const base = { map, type: [RplType.Sale], boardId: config.settings.defaults.boardId }
+  const search = (params: Record<string, unknown>) =>
+    repliersListings.search({ ...base, ...params } as unknown as Parameters<typeof repliersListings.search>[0], false) as unknown as Promise<Res>
+  const active = await search({
+    standardStatus: [RplStandardStatus.Active, RplStandardStatus.ComingSoon],
+    listings: false,
+    resultsPerPage: 1,
+  })
+  const sales: Sale[] = []
+  const seen = new Set<string>()
+  for (let pageNum = 1; pageNum <= DRAWN_SALE_PAGES; pageNum++) {
+    const res = await search({
+      status: [RplStatus.U],
+      lastStatus: [RplLastStatus.Sld],
+      minSoldDate: sinceLong,
+      resultsPerPage: 100,
+      pageNum,
+      fields: 'mlsNumber,soldPrice,soldDate',
+    })
+    for (const l of res.listings ?? []) {
+      const price = Number(l.soldPrice)
+      const date = String(l.soldDate ?? '').slice(0, 10)
+      if (!(price > 0) || !date || (l.mlsNumber && seen.has(l.mlsNumber))) continue
+      if (l.mlsNumber) seen.add(l.mlsNumber)
+      sales.push({ price, date })
+    }
+    if ((res.listings ?? []).length < 100) break
+  }
+  return statsFromSales(Number(active.count ?? 0), sales, 0, since12m)
+}
+
+/** Refresh a drawn sub-neighborhood's counts now. */
+export async function refreshDrawnStats(page: Pick<INeighborhoodPage, '_id' | 'boundary'>, now = new Date()): Promise<void> {
+  if (!page.boundary) return
+  const buildingSettings = await getCondoBuildingPagesSettings()
+  const stats = await drawnStats(page.boundary, monthsBefore(now, 12), monthsBefore(now, Math.max(12, buildingSettings.months)))
+  await NeighborhoodPageModel.updateOne({ _id: page._id }, { $set: { ...stats, statsUpdatedAt: now } })
+}
+
 /** One city's MLS counts for a sync run, shared with the master-community pass. */
 type CityData = { active: Record<string, number>; sold: Map<string, Sale[]> }
 type SyncCache = Map<string, CityData>
@@ -288,7 +341,8 @@ async function cityData(cityName: string, sinceLong: string, cache: SyncCache): 
 export async function refreshMasterStats(masterId: unknown, cache: SyncCache = new Map(), now = new Date()): Promise<void> {
   const master = await NeighborhoodPageModel.findById(masterId).lean<INeighborhoodPage>()
   if (!master) return
-  const kids = await NeighborhoodPageModel.find({ parentId: master._id }).lean<INeighborhoodPage[]>()
+  // A drawn sub's homes are already under the master's MLS names: not counted twice.
+  const kids = await NeighborhoodPageModel.find({ parentId: master._id, boundary: null }).lean<INeighborhoodPage[]>()
   const buildingSettings = await getCondoBuildingPagesSettings()
   const since12m = monthsBefore(now, 12)
   const sinceLong = monthsBefore(now, Math.max(12, buildingSettings.months))
@@ -328,7 +382,8 @@ async function seedLegacySierraCondoPages(citySlug: string, city: { name: string
         { citySlug, status: 'suggested' },
         { $pull: { mlsNames: { $in: legacy.mlsNames } } },
       )
-      await NeighborhoodPageModel.deleteMany({ citySlug, status: 'suggested', mlsNames: { $size: 0 } })
+      // A sync-made master has no MLS names of its own: it stays.
+      await NeighborhoodPageModel.deleteMany({ citySlug, status: 'suggested', mlsNames: { $size: 0 }, autoMaster: { $ne: true } })
     }
     await NeighborhoodPageModel.create({
       citySlug,
@@ -453,7 +508,9 @@ export async function syncCityNeighborhoods(
         { _id: match._id },
         {
           $addToSet: { mlsNames: { $each: group.raw } },
-          ...(master && !match.parentId && String(master._id) !== String(match._id) ? { $set: { parentId: master._id } } : {}),
+          ...(master && !match.parentId && String(master._id) !== String(match._id)
+            ? { $set: { parentId: master._id, parentSource: 'admin' } }
+            : {}),
         },
       )
       match.mlsNames.push(...group.raw)
@@ -472,7 +529,7 @@ export async function syncCityNeighborhoods(
       slug: await uniqueSlug(citySlug, slug),
       mlsNames: group.raw,
       status: 'suggested',
-      ...(master ? { parentId: master._id, ownPage: false } : {}),
+      ...(master ? { parentId: master._id, parentSource: 'admin', ownPage: false } : {}),
     })
     existing.push(doc.toObject() as INeighborhoodPage)
     created++
@@ -484,6 +541,17 @@ export async function syncCityNeighborhoods(
   const pages = await NeighborhoodPageModel.find({ citySlug }).lean<INeighborhoodPage[]>()
   let updated = 0
   for (const page of pages) {
+    if (page.boundary) {
+      // Drawn on the map: its homes are the ones inside the outline.
+      try {
+        const stats = await drawnStats(page.boundary, since12m, sinceLong)
+        await NeighborhoodPageModel.updateOne({ _id: page._id }, { $set: { ...stats, statsUpdatedAt: now } })
+        updated++
+      } catch (err) {
+        console.warn(`[neighborhood-pages] drawn page ${page.slug} stats failed; kept yesterday's`, err)
+      }
+      continue
+    }
     const stats = statsFor(page.mlsNames, active, sold, condo, since12m)
     const kind =
       page.status === 'suggested' && !page.legacySierra
@@ -495,6 +563,96 @@ export async function syncCityNeighborhoods(
     updated++
   }
   return { city: city.name, names: names.length, created, updated }
+}
+
+/** City and county names: never a master neighborhood ("Mayfair At Parkland" is Mayfair). */
+const PLACE_NAMES = [...activeCities.map((c) => c.name), ...activeCounties, ...legacyOnlyCities().map((c) => c.name)]
+
+/**
+ * Put each neighborhood in the city under its master community, read from
+ * the MLS names (lib/neighborhoodMasters). Only pages the sync placed itself
+ * move: a person's choice in admin ('admin') stays, and so do condo
+ * buildings, excluded pages and masters a person built. A name found inside
+ * several other names ("Polo Club") becomes a new master page.
+ */
+export async function groupCityMasters(city: { name: string; county?: string }): Promise<{
+  city: string
+  subs: number
+  newMasters: number
+}> {
+  const citySlug = slugify(city.name)
+  const pages = await NeighborhoodPageModel.find({ citySlug }).lean<INeighborhoodPage[]>()
+  const adminKids = new Set(
+    (await NeighborhoodPageModel.distinct('parentId', { parentId: { $ne: null }, parentSource: { $ne: 'auto' } })).map(String),
+  )
+  const grouped = pages.filter((p) => p.status !== 'excluded' && p.kind !== 'building' && !p.legacySierra && !p.boundary)
+  // A page a person placed keeps its place; names that belong with it follow it to its master.
+  const placedByAdmin = (p: INeighborhoodPage) => p.parentSource === 'admin' || (!!p.parentId && p.parentSource !== 'auto')
+  const candidates = grouped.filter((p) => !placedByAdmin(p))
+  const byId = new Map(pages.map((p) => [String(p._id), p]))
+  const { masterOf, newMasters } = findMasters(
+    grouped.map((p) => ({
+      id: String(p._id),
+      name: p.name,
+      mlsNames: p.mlsNames,
+      homes: (p.activeCount ?? 0) + (p.soldCountLong ?? 0),
+    })),
+    PLACE_NAMES,
+  )
+  const created = new Map<string, mongoose.Types.ObjectId>()
+  for (const [key, name] of newMasters) {
+    const slug = neighborhoodSlug(name)
+    const found =
+      (await NeighborhoodPageModel.findOne({ citySlug, autoMasterKey: key }, { _id: 1 }).lean<INeighborhoodPage>()) ??
+      (await NeighborhoodPageModel.findOne({ citySlug, slug, parentId: null }, { _id: 1 }).lean<INeighborhoodPage>())
+    const id =
+      found?._id ??
+      (
+        await NeighborhoodPageModel.create({
+          citySlug,
+          cityName: city.name,
+          county: city.county,
+          name,
+          slug: await uniqueSlug(citySlug, slug),
+          mlsNames: [],
+          status: 'suggested',
+          kind: 'neighborhood',
+          autoMaster: true,
+          autoMasterKey: key,
+        })
+      )._id
+    created.set(key, id as mongoose.Types.ObjectId)
+  }
+  const ops = []
+  let subs = 0
+  for (const p of candidates) {
+    const to = masterOf.get(String(p._id))
+    // A master a person built keeps its own place at the top.
+    let target = adminKids.has(String(p._id)) ? undefined : to?.startsWith('new:') ? created.get(to) : to
+    const placed = target ? byId.get(String(target)) : undefined
+    if (placed?.parentId && placedByAdmin(placed)) target = placed.parentId
+    if (target && String(target) === String(p._id)) target = undefined
+    if (target) {
+      subs++
+      if (String(p.parentId) === String(target)) continue
+      ops.push({
+        updateOne: {
+          filter: { _id: p._id },
+          update: { $set: { parentId: new mongoose.Types.ObjectId(String(target)), parentSource: 'auto', ownPage: false } },
+        },
+      })
+    } else if (p.parentSource === 'auto') {
+      ops.push({ updateOne: { filter: { _id: p._id }, update: { $set: { parentId: null, parentSource: null } } } })
+    }
+  }
+  if (ops.length) await NeighborhoodPageModel.bulkWrite(ops)
+  // A sync-made master with nothing under it any more goes, unless a person worked on it.
+  const masters = new Set((await NeighborhoodPageModel.distinct('parentId', { parentId: { $ne: null } })).map(String))
+  const empty = pages.filter(
+    (p) => p.autoMaster && p.status === 'suggested' && !p.writeUp && !masters.has(String(p._id)),
+  )
+  if (empty.length) await NeighborhoodPageModel.deleteMany({ _id: { $in: empty.map((p) => p._id) } })
+  return { city: city.name, subs, newMasters: newMasters.size }
 }
 
 let running: Promise<unknown> | null = null
@@ -517,10 +675,16 @@ export function syncAllNeighborhoodPages(): Promise<unknown> {
     for (const city of [...activeCities, ...legacyOnlyCities()]) {
       try {
         results.push(await syncCityNeighborhoods(city, new Date(), cache))
+        results.push(await groupCityMasters(city))
       } catch (err) {
         results.push({ city: city.name, error: err instanceof Error ? err.message : String(err) })
       }
     }
+    // One page per master (Andy 2026-12-18): only a sub drawn on the map keeps its own page.
+    await NeighborhoodPageModel.updateMany(
+      { parentId: { $ne: null }, ownPage: true, boundary: null },
+      { $set: { ownPage: false } },
+    )
     // Master communities last: they add up sub-neighborhoods from any city.
     const masters: unknown[] = await NeighborhoodPageModel.distinct('parentId', { parentId: { $ne: null } })
     for (const masterId of masters) {
@@ -529,6 +693,12 @@ export function syncAllNeighborhoodPages(): Promise<unknown> {
       } catch (err) {
         results.push({ master: String(masterId), error: err instanceof Error ? err.message : String(err) })
       }
+    }
+    // School attendance zone pages ride the same nightly run (same MLS window).
+    try {
+      results.push({ schoolZones: await syncSchoolZonePages() })
+    } catch (err) {
+      results.push({ schoolZones: { error: err instanceof Error ? err.message : String(err) } })
     }
     return results
   })().finally(() => {
@@ -543,7 +713,10 @@ export async function mergeNeighborhoodPages(targetId: string, sourceIds: string
   const sources = await NeighborhoodPageModel.find({ _id: { $in: sourceIds } }).lean<INeighborhoodPage[]>()
   const target = await NeighborhoodPageModel.findById(targetId)
   if (!target) return null
-  const others = sources.filter((s) => String(s._id) !== String(target._id) && s.citySlug === target.citySlug)
+  // A page drawn on the map has no MLS names to merge: it stays as it is.
+  const others = target.boundary
+    ? []
+    : sources.filter((s) => String(s._id) !== String(target._id) && s.citySlug === target.citySlug && !s.boundary)
   target.mlsNames = [...new Set([...target.mlsNames, ...others.flatMap((s) => s.mlsNames)])]
   target.activeCount += others.reduce((sum, s) => sum + (s.activeCount ?? 0), 0)
   // Their old addresses redirect to the page kept (AgentLoft does the same).
@@ -580,8 +753,6 @@ export async function setNeighborhoodParent(
 ): Promise<{ modified: number } | { error: string }> {
   const pages = await NeighborhoodPageModel.find({ _id: { $in: ids } }).lean<INeighborhoodPage[]>()
   const oldParents = [...new Set(pages.map((p) => p.parentId && String(p.parentId)).filter(Boolean))] as string[]
-  const settings = parentId ? await getNeighborhoodPagesSettings() : null
-  const buildingSettings = parentId ? await getCondoBuildingPagesSettings() : undefined
   if (parentId) {
     if (ids.includes(parentId)) return { error: 'A page cannot be its own master community' }
     const parent = await NeighborhoodPageModel.findById(parentId).lean<INeighborhoodPage>()
@@ -600,8 +771,9 @@ export async function setNeighborhoodParent(
     }
     if (parentMoves) await NeighborhoodPageModel.updateOne({ _id: parent._id }, { $set: { parentId: null } })
   }
-  // A sub-neighborhood above the floors keeps its own page; a small one
-  // redirects into the master. Either can be switched in admin.
+  // One page per master (Andy 2026-12-18): a sub's URL redirects into its
+  // master. Marked 'admin' so the nightly grouping leaves the choice alone,
+  // including "Take off master" (no parent, still 'admin').
   const result = await NeighborhoodPageModel.bulkWrite(
     pages.map((p) => ({
       updateOne: {
@@ -609,7 +781,9 @@ export async function setNeighborhoodParent(
         update: {
           $set: {
             parentId: parentId ? new mongoose.Types.ObjectId(parentId) : null,
-            ownPage: parentId ? (String(p.parentId) === parentId ? !!p.ownPage : meetsFloors(p, settings!, buildingSettings)) : false,
+            parentSource: 'admin',
+            // A drawn sub keeps its own page; any other sub folds into its master.
+            ownPage: !!p.boundary,
           },
         },
       },
@@ -635,6 +809,10 @@ async function refreshOwnStats(pages: INeighborhoodPage[], cache: SyncCache, now
   const sinceLong = monthsBefore(now, Math.max(12, buildingSettings.months))
   for (const page of pages) {
     if (masters.has(String(page._id))) continue
+    if (page.boundary) {
+      await refreshDrawnStats(page, now)
+      continue
+    }
     const { active, sold } = await cityData(page.cityName, sinceLong, cache)
     const wanted = sameNames(page.mlsNames)
     const stats = statsFromSales(sumFor(wanted, active), salesFor(wanted, sold), page.condoSalesLong ?? 0, since12m)
@@ -660,6 +838,46 @@ export async function splitNeighborhoodName(id: string, mlsName: string): Promis
   return doc.toObject() as INeighborhoodPage
 }
 
+/**
+ * A sub-neighborhood drawn on the map under a master (Andy 2026-12-18): its
+ * own page at /{city}/{slug} with the homes inside the outline, linked from
+ * the master. It starts approved (a person drew it); the master's page and
+ * counts stay as they are.
+ */
+export async function createDrawnSubPage(
+  parentId: string,
+  name: string,
+  boundary: Boundary,
+  reviewedBy?: string,
+): Promise<INeighborhoodPage | { error: string }> {
+  const master = await NeighborhoodPageModel.findById(parentId).lean<INeighborhoodPage>()
+  if (!master) return { error: 'Master neighborhood not found' }
+  if (master.parentId) return { error: `"${master.name}" is itself under a master, so draw this under that master` }
+  if (master.boundary) return { error: 'A drawn page cannot have pages drawn under it' }
+  const doc = await NeighborhoodPageModel.create({
+    citySlug: master.citySlug,
+    cityName: master.cityName,
+    county: master.county,
+    name,
+    slug: await uniqueSlug(master.citySlug, neighborhoodSlug(name)),
+    mlsNames: [],
+    boundary,
+    status: 'approved',
+    kind: 'neighborhood',
+    parentId: master._id,
+    parentSource: 'admin',
+    ownPage: true,
+    reviewedBy,
+    reviewedAt: new Date(),
+  })
+  try {
+    await refreshDrawnStats(doc)
+  } catch (err) {
+    console.warn('[neighborhood-pages] drawn page stats failed; nightly sync will fill them', err)
+  }
+  return (await NeighborhoodPageModel.findById(doc._id).lean<INeighborhoodPage>())!
+}
+
 export type NeighborhoodPageEdit = Partial<
   Pick<
     INeighborhoodPage,
@@ -675,6 +893,7 @@ export type NeighborhoodPageEdit = Partial<
     | 'seoDescription'
     | 'ownPage'
     | 'matchWords'
+    | 'boundary'
   >
 >
 
@@ -693,12 +912,22 @@ export async function updateNeighborhoodPage(
   if (edit.slug && edit.slug !== page.slug) {
     page.formerSlugs = [...(page.formerSlugs ?? []), { citySlug: page.citySlug, slug: page.slug }]
   }
+  if (edit.boundary && !page.boundary) return { error: 'Only a page drawn on the map has an outline' }
   Object.assign(page, edit)
   if (edit.status && edit.status !== 'suggested') {
     page.reviewedBy = reviewedBy
     page.reviewedAt = new Date()
   }
+  if (edit.boundary) page.markModified('boundary')
   await page.save()
+  if (edit.boundary) {
+    try {
+      await refreshDrawnStats(page)
+      return (await NeighborhoodPageModel.findById(page._id).lean<INeighborhoodPage>())!
+    } catch (err) {
+      console.warn('[neighborhood-pages] drawn page stats failed; nightly sync will fill them', err)
+    }
+  }
   return page.toObject() as INeighborhoodPage
 }
 
@@ -785,6 +1014,8 @@ export async function listNeighborhoodPagesForAdmin(filter: {
   }
   if (filter.parentId) query['parentId'] = filter.parentId
   if (filter.group === 'sub') query['parentId'] = { $ne: null }
+  // One page per master (Andy 2026-12-18): masters and pages not in a group.
+  if (filter.group === 'pages') query['parentId'] = null
   if (filter.group === 'master' || filter.group === 'none') {
     const masterIds = await NeighborhoodPageModel.distinct('parentId', { parentId: { $ne: null } })
     if (filter.group === 'master') query['_id'] = { $in: masterIds }
@@ -937,6 +1168,8 @@ function publicShape(
     writeUp: page.writeUpStatus === 'approved' ? (page.writeUp ?? null) : null,
     seoTitle: page.seoTitle || null,
     seoDescription: page.seoDescription || null,
+    /** Drawn on the map: its homes are the ones inside this outline. */
+    boundary: page.boundary ?? null,
     indexable: isIndexable(page, settings, buildingSettings),
     updatedAt: page.updatedAt,
   }

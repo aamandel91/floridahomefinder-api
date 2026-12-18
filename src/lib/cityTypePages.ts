@@ -17,6 +17,13 @@ export interface CityTypePageSettings {
   metaDescription?: string
 }
 
+/**
+ * City doc fields holding per-page admin settings, keyed by the page's last
+ * URL part: type pages (/{city}/{niche}), ZIP pages (/{city}/{zip}) and
+ * school zone or district pages (/{city}/schools/{slug}). Same shape for all.
+ */
+export type AreaPagesField = 'typePages' | 'zipPages' | 'schoolPages'
+
 export const TYPE_PAGE_LIMITS = { intro: 3000, metaTitle: 120, metaDescription: 320 } as const
 
 export const SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/
@@ -36,10 +43,10 @@ const FIELD_NAMES: Record<(typeof TEXT_FIELDS)[number], string> = {
  * the field (the page goes back to its automatic text). Keys left out of the
  * body don't change.
  */
-export function parseTypePageEdit(niche: string, body: unknown): Result {
+export function parseTypePageEdit(niche: string, body: unknown, field: AreaPagesField = 'typePages'): Result {
   if (!SLUG_PATTERN.test(niche)) return { ok: false, message: 'Unknown page type.' }
   const input = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>
-  const path = (field: string) => `typePages.${niche}.${field}`
+  const path = (name: string) => `${field}.${niche}.${name}`
   const update: Update = { $set: {}, $unset: {} }
 
   if ('status' in input) {
@@ -47,23 +54,23 @@ export function parseTypePageEdit(niche: string, body: unknown): Result {
     else if (input.status === 'on') update.$unset[path('off')] = 1
     else return { ok: false, message: 'Status must be on or off.' }
   }
-  for (const field of TEXT_FIELDS) {
-    if (!(field in input)) continue
-    const value = input[field]
-    if (value != null && typeof value !== 'string') return { ok: false, message: `${FIELD_NAMES[field]} must be text.` }
+  for (const name of TEXT_FIELDS) {
+    if (!(name in input)) continue
+    const value = input[name]
+    if (value != null && typeof value !== 'string') return { ok: false, message: `${FIELD_NAMES[name]} must be text.` }
     const text = typeof value === 'string' ? value.trim() : ''
     if (!text) {
-      update.$unset[path(field)] = 1
+      update.$unset[path(name)] = 1
       continue
     }
-    if (text.length > TYPE_PAGE_LIMITS[field]) {
-      return { ok: false, message: `${FIELD_NAMES[field]} is too long (${TYPE_PAGE_LIMITS[field]} characters max).` }
+    if (text.length > TYPE_PAGE_LIMITS[name]) {
+      return { ok: false, message: `${FIELD_NAMES[name]} is too long (${TYPE_PAGE_LIMITS[name]} characters max).` }
     }
     const flag = fairHousingFlag(text)
     if (flag) {
-      return { ok: false, message: `${FIELD_NAMES[field]}: "${flag}" can read as describing who should live here (fair housing). Describe the homes and the place instead.` }
+      return { ok: false, message: `${FIELD_NAMES[name]}: "${flag}" can read as describing who should live here (fair housing). Describe the homes and the place instead.` }
     }
-    update.$set[path(field)] = text
+    update.$set[path(name)] = text
   }
   if (!Object.keys(update.$set).length && !Object.keys(update.$unset).length) {
     return { ok: false, message: 'Nothing to change.' }
@@ -78,15 +85,16 @@ export type BulkAction = (typeof BULK_ACTIONS)[number]
 export function bulkTypePageUpdates(
   pages: Array<{ city: string; niche: string }>,
   action: BulkAction,
+  field: AreaPagesField = 'typePages',
 ): Map<string, Update> {
   const byCity = new Map<string, Update>()
   for (const { city, niche } of pages) {
     if (!SLUG_PATTERN.test(city) || !SLUG_PATTERN.test(niche)) continue
     const update = byCity.get(city) ?? { $set: {}, $unset: {} }
-    const path = (field: string) => `typePages.${niche}.${field}`
+    const path = (name: string) => `${field}.${niche}.${name}`
     if (action === 'off') update.$set[path('off')] = true
     if (action === 'on') update.$unset[path('off')] = 1
-    if (action === 'clear-text') for (const field of TEXT_FIELDS) update.$unset[path(field)] = 1
+    if (action === 'clear-text') for (const name of TEXT_FIELDS) update.$unset[path(name)] = 1
     byCity.set(city, update)
   }
   return byCity

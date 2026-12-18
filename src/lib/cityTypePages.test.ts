@@ -67,3 +67,11 @@ test('rows say why a page is or is not in Google', () => {
   assert.equal(rows[2]!.hasIntro, true)
   assert.deepEqual(offTypeSlugs({ townhomes: { off: true }, condos: {} }), ['townhomes'])
 })
+
+test('ZIP and school page settings use their own city doc field', () => {
+  const zip = parseTypePageEdit('33067', { status: 'off', metaTitle: 'Homes in 33067' }, 'zipPages')
+  assert.ok(zip.ok)
+  if (zip.ok) assert.deepEqual(zip.update.$set, { 'zipPages.33067.off': true, 'zipPages.33067.metaTitle': 'Homes in 33067' })
+  const byCity = bulkTypePageUpdates([{ city: 'parkland', niche: 'park-trails-elementary-school' }], 'off', 'schoolPages')
+  assert.deepEqual(byCity.get('parkland')?.$set, { 'schoolPages.park-trails-elementary-school.off': true })
+})

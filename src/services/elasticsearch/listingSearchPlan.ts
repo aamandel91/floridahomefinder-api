@@ -62,13 +62,22 @@ export const ES_FILTER_RAW_FIELDS = [
   'SpecialListingConditions', 'Furnished', 'EntryLevel', 'StoriesTotal',
   'NewConstructionYN', 'AssociationYN', 'CustomProperty_Restrictions',
   'CustomProperty_StormProtection', 'CustomProperty_MembershipRequiredYN',
+  // docVersion 6: the fields the other MLS board uses for the same fact
+  // (repliers/boardFieldParity.ts), so those searches stay on ES.
+  'Stories', 'Levels', 'SecurityFeatures', 'Fencing', 'RoomType', 'ListingTerms',
 ] as const
 const FILTER_RAW = new Set<string>(ES_FILTER_RAW_FIELDS)
+const PARITY_RAW = new Set<string>(['Stories', 'Levels', 'SecurityFeatures', 'Fencing', 'RoomType', 'ListingTerms'])
 const RAW_VALUE_PREFIX = /^([a-z]+):/i
 const RAW_VALUE_PREFIXES = new Set(['contains', 'notContains', 'not'])
 
 /** Docs written before these fields were indexed can't answer them. */
 export const FILTER_DOC_VERSION = 5
+/** Docs that also carry the other board's fields (PARITY_RAW). */
+export const PARITY_DOC_VERSION = 6
+
+/** Keys a board-parity OR branch (`body.queries`) may hold on ES. */
+const BRANCH_KEYS = new Set(['minParkingSpaces', 'minGarageSpaces', 'operator'])
 
 const NUMBER_KEYS = [
   'minSqft', 'maxSqft', 'minYearBuilt', 'maxYearBuilt', 'minLotSizeSqft',
@@ -188,18 +197,14 @@ export function esClassValues(value: unknown): string[] | null {
  * The ES query for a Repliers-shaped search, or null when Repliers must
  * answer it (unknown param, unstored field, other sort, non-active status).
  */
-export function esSearchPlan(params: Record<string, unknown>): EsSearchPlan | null {
-  const rawKeys: string[] = []
-  for (const [key, value] of Object.entries(params)) {
-    if (!hasValue(value)) continue
-    if (key.startsWith('raw.') && FILTER_RAW.has(key.slice(4))) {
-      rawKeys.push(key)
-      continue
-    }
-    if (key === 'operator' || key === 'maxMaintenanceFee') continue
-    if (!FILTER_KEYS.has(key) && !CONTROL_KEYS.has(key)) return null
-  }
-
+/**
+ * The raw.* keys of a filter set, or null when one of them (or its operator)
+ * is something the copy can't answer the way Repliers does.
+ */
+function rawFilterKeys(params: Record<string, unknown>): string[] | null {
+  const rawKeys = Object.keys(params).filter(
+    (key) => key.startsWith('raw.') && FILTER_RAW.has(key.slice(4)) && hasValue(params[key]),
+  )
   // operator=and:raw.<field> ANDs that field's values (No Leasing).
   const andFields = new Set<string>()
   for (const op of list(params['operator'])) {
@@ -215,6 +220,50 @@ export function esSearchPlan(params: Record<string, unknown>): EsSearchPlan | nu
     }
   }
   if ([...andFields].some((f) => !rawKeys.includes(f))) return null
+  return rawKeys
+}
+
+/** Board-parity OR branches (`body.queries`) ES can answer, else null. */
+function parityBranches(body: unknown): Array<Record<string, unknown>> | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null
+  const { queries, ...rest } = body as Record<string, unknown>
+  if (Object.keys(rest).length || !Array.isArray(queries) || !queries.length) return null
+  const branches: Array<Record<string, unknown>> = []
+  for (const branch of queries) {
+    if (!branch || typeof branch !== 'object' || Array.isArray(branch)) return null
+    const b = branch as Record<string, unknown>
+    for (const [key, value] of Object.entries(b)) {
+      if (!hasValue(value)) continue
+      if (key.startsWith('raw.') ? !FILTER_RAW.has(key.slice(4)) : !BRANCH_KEYS.has(key)) return null
+    }
+    for (const key of ['minParkingSpaces', 'minGarageSpaces']) {
+      if (hasValue(b[key]) && !Number.isFinite(Number(b[key]))) return null
+    }
+    if (!rawFilterKeys(b)) return null
+    branches.push(b)
+  }
+  return branches
+}
+
+/**
+ * The ES query for a Repliers-shaped search, or null when Repliers must
+ * answer it (unknown param, unstored field, other sort, non-active status).
+ */
+export function esSearchPlan(params: Record<string, unknown>): EsSearchPlan | null {
+  let branches: Array<Record<string, unknown>> | null = null
+  for (const [key, value] of Object.entries(params)) {
+    if (!hasValue(value)) continue
+    if (key.startsWith('raw.') && FILTER_RAW.has(key.slice(4))) continue
+    if (key === 'operator' || key === 'maxMaintenanceFee') continue
+    if (key === 'body') {
+      branches = parityBranches(value)
+      if (!branches) return null
+      continue
+    }
+    if (!FILTER_KEYS.has(key) && !CONTROL_KEYS.has(key)) return null
+  }
+  const rawKeys = rawFilterKeys(params)
+  if (!rawKeys) return null
   if (hasValue(params['maxMaintenanceFee'])) {
     const cap = Number(params['maxMaintenanceFee'])
     if (!Number.isFinite(cap) || cap < 0) return null
@@ -236,6 +285,8 @@ export function esSearchPlan(params: Record<string, unknown>): EsSearchPlan | nu
   for (const key of YES_NO_RAW_KEYS) {
     if (!hasValue(params[key])) continue
     const values = list(params[key]).map((v) => v.toLowerCase())
+    // "Not yes" (board 177 leaves No blank): every value is not:true.
+    if (values.every((v) => v === 'not:true')) continue
     if (values.length !== 1 || !['true', 'false'].includes(values[0]!)) return null
   }
   if (hasValue(params['lastPriceChangeType'])) {
@@ -276,12 +327,16 @@ export function esSearchPlan(params: Record<string, unknown>): EsSearchPlan | nu
   for (const key of [...rawKeys, 'operator', 'maxMaintenanceFee']) {
     if (hasValue(params[key])) filters[key] = params[key]
   }
+  if (branches) filters['queries'] = branches
   filters['status'] = 'A'
-  const usesNewFields = rawKeys.length > 0 || hasValue(params['maxMaintenanceFee'])
+  const branchRaw = (branches ?? []).flatMap((b) => Object.keys(b).filter((k) => k.startsWith('raw.')))
+  const usesParityFields = [...rawKeys, ...branchRaw].some((k) => PARITY_RAW.has(k.slice(4)))
+  const usesNewFields = rawKeys.length > 0 || branchRaw.length > 0 || hasValue(params['maxMaintenanceFee'])
+  const minDocVersion = usesParityFields || branches ? PARITY_DOC_VERSION : usesNewFields ? FILTER_DOC_VERSION : null
 
   return {
     filters,
-    ...(usesNewFields ? { minDocVersion: FILTER_DOC_VERSION } : {}),
+    ...(minDocVersion ? { minDocVersion } : {}),
     sort: [...sortClauses, { mlsNumber: { order: 'asc' } }],
     from: (page - 1) * (size || 1),
     size,
