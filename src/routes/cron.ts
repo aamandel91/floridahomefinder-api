@@ -30,6 +30,7 @@ import { priceSegments, type PriceRange } from '../lib/repliersPriceSegments.js'
 import { ES_SYNC_FIELDS, after429, boundsToMapParam, isListingExcluded } from '../lib/esListingSync.js'
 import { setInRedis, invalidatePattern, getFromRedis, setListingSingleInRedis } from '../lib/listingsRedisCache.js'
 import { refreshListingSitemapEsCache } from '../services/listingSitemapEs.js'
+import { redisAvailable } from '../providers/redis.js'
 import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
 import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
 import { syncZipProfiles } from '../services/zipProfiles.js'
@@ -491,6 +492,13 @@ router.get('/listings-sync/status', requireCronSecret, async (_req: Request, res
  */
 router.post('/listings-sitemap-es-refresh', requireCronSecret, async (_req, res) => {
   const startedAt = Date.now()
+  // The cache lives in Redis. Without it the full Elasticsearch walk stores
+  // nothing (hourly, plus once per sitemap publish), and the website's
+  // publish builds listing sitemaps from /listings/sitemap instead.
+  if (!redisAvailable()) {
+    res.json({ ok: true, skipped: 'Redis not configured' })
+    return
+  }
   try {
     const meta = await refreshListingSitemapEsCache(elasticsearchListingsService)
     res.json({ ok: true, ...meta, durationMs: Date.now() - startedAt })
