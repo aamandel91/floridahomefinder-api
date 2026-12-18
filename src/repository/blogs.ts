@@ -78,6 +78,7 @@ export class BlogRepository {
       status: input.status,
       tags: input.tags || [],
       categories: input.categories || [],
+      faq: input.faq || [],
       metaTitle: input.meta_title || undefined,
       metaDescription: input.meta_description || undefined,
       metaKeywords: input.meta_keywords || [],

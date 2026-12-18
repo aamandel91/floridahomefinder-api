@@ -91,6 +91,7 @@ export interface CreateBlogInput {
   meta_description?: string
   meta_keywords?: string[]
   published_at?: Date | null
+  faq?: { question: string; answer: string }[]
 }
 
 export interface UpdateBlogInput extends Partial<CreateBlogInput> {

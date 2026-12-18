@@ -877,6 +877,10 @@ export function registerContentTools(server: McpServer, ctx: McpContext, auth: M
     },
   )
 
+  /** FAQ text goes into JSON-LD as is: no tags and no '<' that could close the script. */
+  const plainText = (v: string) => v.replace(/<[^>]*>/g, ' ').replace(/</g, '').replace(/\s+/g, ' ').trim()
+  const cleanFaq = (faq: { question: string; answer: string }[]) =>
+    faq.map((f) => ({ question: plainText(f.question), answer: plainText(f.answer) })).filter((f) => f.question && f.answer)
   const blogFields = {
     title: z.string().min(3).max(200),
     description: z.string().min(10).max(500),
@@ -891,6 +895,11 @@ export function registerContentTools(server: McpServer, ctx: McpContext, auth: M
     featuredImageUrl: z.string().url().optional(),
     authorName: z.string().max(100).optional().describe('Byline shown on the post, e.g. "Andy Mandel"'),
     authorEmail: z.string().email().optional(),
+    faq: z
+      .array(z.object({ question: z.string().min(3).max(300), answer: z.string().min(3).max(2000) }))
+      .max(20)
+      .optional()
+      .describe('Questions and answers shown as FAQ rich results (FAQPage schema). Plain text, no HTML. Put the FAQ here, not as a script in content.'),
   }
 
   // Same rules as the admin editor: unique slug, publish date, AI auto-tagging.
@@ -929,6 +938,7 @@ export function registerContentTools(server: McpServer, ctx: McpContext, auth: M
         ...(input.featuredImageUrl ? { featured_image_url: input.featuredImageUrl } : {}),
         author_name: input.authorName ?? null,
         author_email: (input.authorEmail ?? actor()).toLowerCase(),
+        ...(input.faq ? { faq: cleanFaq(input.faq as { question: string; answer: string }[]) } : {}),
       })
       return jsonResult(await BlogModel.findOne({ slug: created.slug }).lean())
     },
@@ -950,6 +960,7 @@ export function registerContentTools(server: McpServer, ctx: McpContext, auth: M
       if (!blog) notFound('Blog post')
       const patch: Record<string, unknown> = { ...updates }
       delete patch.authorEmail // authorship is immutable via this tool
+      if (updates.faq) patch.faq = cleanFaq(updates.faq as { question: string; answer: string }[])
       if (patch.slug) patch.slug = await blogRepo.uniqueSlug(String(patch.slug), String(blog._id))
       if (patch.status === 'published' && blog.status !== 'published' && !blog.publishedAt) {
         patch.publishedAt = new Date()
