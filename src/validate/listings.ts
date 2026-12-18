@@ -235,7 +235,7 @@ export interface RplListingsSearchDto {
   ['raw.AssociationAmenities']?: string | string[]
   /** Niche pages: no-HOA homes (exact true/false). */
   ['raw.AssociationYN']?: string
-  /** Niche pages: foreclosures (contains:RealEstateOwned, contains:InForeclosure). */
+  /** Niche pages: foreclosures & short sales (contains:RealEstateOwned, contains:InForeclosure, contains:ShortSale). */
   ['raw.SpecialListingConditions']?: string | string[]
   /** LiveBy location IDs from /locations/autocomplete. */
   locationId?: string[]

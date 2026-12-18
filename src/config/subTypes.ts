@@ -172,10 +172,11 @@ export const allSubTypes: SubTypeConfig[] = [
   },
   {
     slug: 'foreclosures',
-    label: 'Foreclosures',
+    label: 'Foreclosures & Short Sales',
     filterType: 'residential',
+    // Repeated raw values are OR: bank-owned, in foreclosure or short sale.
     params: {
-      'raw.SpecialListingConditions': ['contains:RealEstateOwned', 'contains:InForeclosure'],
+      'raw.SpecialListingConditions': ['contains:RealEstateOwned', 'contains:InForeclosure', 'contains:ShortSale'],
     },
   },
   {
