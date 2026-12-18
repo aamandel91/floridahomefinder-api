@@ -1,7 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { applyBoardFieldParity, needsBoardFieldParity } from './boardFieldParity.js'
+import {
+  applyBoardFieldParity,
+  applyClosingDateWindow,
+  needsBoardFieldParity,
+  applyClosingDate,
+} from './boardFieldParity.js'
 
 const run = (params: Record<string, any>) => {
   const p = JSON.parse(JSON.stringify(params))
@@ -20,9 +25,13 @@ test('1 Story niche (Levels=One) also matches Stories=1', () => {
   assert.deepEqual(p.body.queries, [{ 'raw.Levels': 'One' }, { 'raw.Stories': '1' }])
 })
 
-test('Stories 3+ exclusions are left alone', () => {
-  const p = run({ 'raw.StoriesTotal': ['not:0', 'not:1', 'not:2', 'not:null'] })
-  assert.equal(p.body, undefined)
+test('Stories 3+ (exclusions) and agent story ranges also search the per-home Stories field', () => {
+  const nots = ['not:0', 'not:1', 'not:2', 'not:null']
+  assert.deepEqual(run({ 'raw.StoriesTotal': nots }).body.queries, [{ 'raw.StoriesTotal': nots }, { 'raw.Stories': nots }])
+  assert.deepEqual(run({ 'raw.StoriesTotal': ['2', '3'] }).body.queries, [
+    { 'raw.StoriesTotal': ['2', '3'] },
+    { 'raw.Stories': ['2', '3'] },
+  ])
 })
 
 test('Gated amenity also matches community and security features; other amenities ride along', () => {
@@ -111,4 +120,82 @@ test('searches without these filters are untouched (and may use Elasticsearch)',
   assert.deepEqual(run(params), params)
   assert.equal(needsBoardFieldParity(params), false)
   assert.equal(needsBoardFieldParity({ minParkingSpaces: 1 }), true)
+})
+
+test('agent widget: community features board 177 files elsewhere on board 175', () => {
+  assert.deepEqual(run({ 'raw.CommunityFeatures': 'contains:GolfCourseCommunity' }).body.queries, [
+    { 'raw.CommunityFeatures': 'contains:GolfCourseCommunity' },
+    { 'raw.AssociationAmenities': 'contains:GolfCourse' },
+  ])
+  assert.deepEqual(run({ 'raw.AssociationAmenities': 'contains:Gated' }).body.queries, [
+    { 'raw.AssociationAmenities': 'contains:Gated' },
+    { 'raw.CommunityFeatures': 'contains:Gated' },
+    { 'raw.SecurityFeatures': 'contains:Gated' },
+  ])
+})
+
+test('agent widget: OR list keeps one branch and adds every missing alias', () => {
+  const p = run({ 'raw.CommunityFeatures': ['contains:Clubhouse', 'contains:Fitness', 'contains:Marina'] })
+  assert.deepEqual(p.body.queries, [
+    { 'raw.CommunityFeatures': ['contains:Clubhouse', 'contains:Fitness', 'contains:Marina'] },
+    { 'raw.AssociationAmenities': 'contains:Clubhouse' },
+    { 'raw.AssociationAmenities': 'contains:Fitness' },
+  ])
+})
+
+test('an alias already in the list adds nothing (site View City + Skyline)', () => {
+  const params = { 'raw.View': ['contains:City', 'contains:Skyline'] }
+  assert.deepEqual(run(params), params)
+})
+
+test('agent widget "leave out" also leaves the fact out where the other board keeps it', () => {
+  const p = run({ 'raw.CommunityFeatures': 'notContains:Gated' })
+  assert.equal(p.body, undefined)
+  assert.equal(p['raw.SecurityFeatures'], 'notContains:Gated')
+  const q = run({ 'raw.CustomProperty_Restrictions': ['notContains:BuyerApprovalRequired', 'notContains:NoBoats'], operator: 'and:raw.CustomProperty_Restrictions' })
+  assert.deepEqual(q['raw.CustomProperty_Restrictions'], [
+    'notContains:BuyerApprovalRequired',
+    'notContains:NoBoats',
+    'notContains:AssociationApprovalRequired',
+  ])
+  assert.equal(q.operator, 'and:raw.CustomProperty_Restrictions')
+})
+
+test('Fence (board 177) also matches board 175 Fencing values', () => {
+  const p = run({ 'raw.ExteriorFeatures': 'contains:Fence' })
+  assert.equal(p.body.queries.length, 2)
+  assert.ok(p.body.queries[1]['raw.Fencing'].includes('contains:Fenced'))
+})
+
+test('New construction No is "not true"; HOA flag follows the fee like the site', () => {
+  assert.deepEqual(run({ 'raw.NewConstructionYN': 'false' })['raw.NewConstructionYN'], ['not:true', 'not:True'])
+  const no = run({ 'raw.AssociationYN': 'false' })
+  assert.equal(no['raw.AssociationYN'], undefined)
+  assert.equal(no.maxMaintenanceFee, 0)
+  assert.deepEqual(run({ 'raw.AssociationYN': 'true' }).body.queries, [
+    { 'raw.AssociationYN': 'true' },
+    { minMaintenanceFee: 1 },
+  ])
+})
+
+test('sold-date windows search the closing date (board 175 soldDate = contract date)', () => {
+  const p: Record<string, any> = { minSoldDate: '2026-11-18', maxSoldDate: '2026-12-18', fields: 'mlsNumber,soldDate' }
+  applyClosingDateWindow(p)
+  assert.deepEqual(p, {
+    minClosedDate: '2026-11-18',
+    maxClosedDate: '2026-12-18',
+    fields: 'mlsNumber,soldDate,timestamps.closedDate',
+  })
+  const keep: Record<string, any> = { minSoldDate: '2026-01-01', minClosedDate: '2026-02-01', fields: 'soldDate,timestamps' }
+  applyClosingDateWindow(keep)
+  assert.deepEqual(keep, { minClosedDate: '2026-02-01', fields: 'soldDate,timestamps' })
+})
+
+test('a row shows its closing date as the sold date', () => {
+  const row: Record<string, any> = { soldDate: '2022-02-23T00:00:00.000-00:00', timestamps: { closedDate: '2026-12-11T00:00:00.000-00:00' } }
+  applyClosingDate(row)
+  assert.equal(row.soldDate, '2026-12-11T00:00:00.000-00:00')
+  const active: Record<string, any> = { soldDate: null, timestamps: { closedDate: null } }
+  applyClosingDate(active)
+  assert.equal(active.soldDate, null)
 })

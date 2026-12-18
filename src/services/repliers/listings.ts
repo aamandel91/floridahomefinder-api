@@ -11,7 +11,7 @@ import {
 import { rewriteZeroResultRawFilters } from './zeroResultRawFilters.js'
 import { dropPrivateAggregates } from '../scrubber/privateAggregates.js'
 import { applySeasonalFilter } from './seasonalFilter.js'
-import { applyBoardFieldParity } from './boardFieldParity.js'
+import { applyBoardFieldParity, applyClosingDateWindow, applyClosingDate } from './boardFieldParity.js'
 import { applyVillaStyle, applyVillaSubtypeFilter } from '../../config/villaSubtype.js'
 import { applyHoaFeeFilter } from './hoaFeeFilter.js'
 import { HOA_MERGE_WINDOW, mergeHoaResults } from './hoaFeeMerge.js'
@@ -239,6 +239,8 @@ export default class RepliersListings extends RepliersBase {
     applySeasonalFilter(rewritten)
     // Same filter, same homes on both MLS boards (fields differ per board).
     applyBoardFieldParity(rewritten)
+    // Sold dates are closing dates on both boards (board 175 soldDate = contract).
+    applyClosingDateWindow(rewritten)
     applyExcludedPropertyStyles(rewritten)
     // Single family leaves MLS villas out; Villa takes them in.
     applyVillaSubtypeFilter(rewritten)
@@ -343,7 +345,10 @@ export default class RepliersListings extends RepliersBase {
     // `style=not:` does not remove those buckets from details.style aggregates.
     scrubExcludedPropertyStyles(response)
     scrubExcludedPropertyTypes(response)
-    for (const listing of response?.listings ?? []) applyVillaStyle(listing)
+    for (const listing of response?.listings ?? []) {
+      applyVillaStyle(listing)
+      applyClosingDate(listing)
+    }
     return response
   }
 
