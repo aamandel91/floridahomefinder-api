@@ -46,6 +46,7 @@ import areasRouter from './areas.js'
 import citiesAdminRouter from './citiesAdmin.js'
 import cityPagesAdminRouter from './cityPagesAdmin.js'
 import cityTypePagesAdminRouter from './cityTypePagesAdmin.js'
+import areaPagesAdminRouter from './areaPagesAdmin.js'
 import cityHierarchyRouter from './cityHierarchy.js'
 import clubsRouter from './clubs.js'
 import citiesRouter from './cities.js'
@@ -136,6 +137,7 @@ router.use('/cities-admin', citiesAdminRouter)
 // Admin > Cities on FHF: settings layered on the MLS city pages.
 router.use('/city-pages-admin', requireAdminApi, cityPagesAdminRouter)
 router.use('/city-type-pages-admin', requireAdminApi, cityTypePagesAdminRouter)
+router.use('/area-pages-admin', requireAdminApi, areaPagesAdminRouter)
 router.use('/clubs', clubsRouter)
 router.use('/seo-pages', seoPagesRouter)
 // Hierarchy endpoints under /cities (by-slug, :id/clubs). Mounted before the
