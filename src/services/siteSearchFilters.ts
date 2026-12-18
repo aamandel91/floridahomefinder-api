@@ -202,6 +202,9 @@ export function siteFiltersToSearch(input: Record<string, unknown>, now = new Da
   // Furnished is For Rent only (web adapter.ts).
   if (status === 'rent' && (f['details.furnished'] || f['raw.Furnished'])) out['raw.Furnished'] = [...FURNISHED_RAW]
   else delete out['raw.Furnished']
+  // Seasonal rentals are For Rent only too (web adapter.ts).
+  if (status === 'rent' && String(f['seasonal']) === 'true') out['seasonal'] = 'true'
+  else delete out['seasonal']
 
   // Auto-search shorthand keys (crmSavedSearchBatch, "Homes picked for you").
   if (f['pool'] === 'Y') out['raw.PoolPrivateYN'] = 'true'

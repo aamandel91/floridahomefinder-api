@@ -516,5 +516,87 @@
         "type": "sale"
       }
     }
+  },
+  {
+    "name": "Seasonal rentals furnished Boca",
+    "filters": {
+      "listingStatus": "rent",
+      "listingType": "allListings",
+      "city": [
+        "Boca Raton"
+      ],
+      "seasonal": "true",
+      "raw.Furnished": [
+        "Furnished",
+        "Partially",
+        "Negotiable"
+      ]
+    },
+    "expected": {
+      "filters": {
+        "city": [
+          "Boca Raton"
+        ],
+        "class": [
+          "condo",
+          "residential"
+        ],
+        "propertyType": [
+          "Residential Lease"
+        ],
+        "raw.Furnished": [
+          "Furnished",
+          "Negotiable",
+          "Partially"
+        ],
+        "seasonal": "true",
+        "standardStatus": [
+          "Active",
+          "Coming Soon"
+        ],
+        "style": [
+          "not:Boat Slip",
+          "not:Cabana",
+          "not:Co-Ownership",
+          "not:Deeded Parking",
+          "not:Timeshare"
+        ],
+        "type": "lease"
+      }
+    }
+  },
+  {
+    "name": "Seasonal is dropped on a for-sale search",
+    "filters": {
+      "listingStatus": "active",
+      "listingType": "allListings",
+      "city": [
+        "Boca Raton"
+      ],
+      "seasonal": "true"
+    },
+    "expected": {
+      "filters": {
+        "city": [
+          "Boca Raton"
+        ],
+        "class": [
+          "condo",
+          "residential"
+        ],
+        "standardStatus": [
+          "Active",
+          "Coming Soon"
+        ],
+        "style": [
+          "not:Boat Slip",
+          "not:Cabana",
+          "not:Co-Ownership",
+          "not:Deeded Parking",
+          "not:Timeshare"
+        ],
+        "type": "sale"
+      }
+    }
   }
 ]
