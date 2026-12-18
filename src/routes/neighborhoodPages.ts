@@ -9,7 +9,9 @@ import {
   listPublicNeighborhoodPages,
   NEIGHBORHOOD_BULK_ACTIONS,
   bulkUpdateNeighborhoodPages,
+  attachMatchingPages,
   mergeNeighborhoodPages,
+  setNeighborhoodParent,
   saveCondoBuildingPagesSettings,
   saveNeighborhoodPagesSettings,
   splitNeighborhoodName,
@@ -31,6 +33,8 @@ import {
  *   PUT  /neighborhood-pages/admin/:id         admin: rename / URL / status / write-up / spellings
  *   POST /neighborhood-pages/admin/bulk        admin: { ids, action } one change to many pages
  *   POST /neighborhood-pages/admin/merge       admin: { targetId, sourceIds }
+ *   POST /neighborhood-pages/admin/parent      admin: { ids, parentId|null } put under / take off a master community
+ *   POST /neighborhood-pages/admin/:id/attach-matching   admin: put every page with the master's match words under it
  *   POST /neighborhood-pages/admin/:id/split   admin: { mlsName } moves one spelling to its own page
  *   POST /neighborhood-pages/admin/sync        admin: refresh suggestions + stats now
  */
@@ -68,6 +72,8 @@ const editSchema = joi
     seoDescription: joi.string().allow('').max(400),
     mlsNames: joi.array().items(joi.string().trim().min(1).max(100)).min(1).max(200),
     newMlsNames: joi.array().items(joi.string().trim().min(1).max(100)).max(200),
+    ownPage: joi.boolean(),
+    matchWords: joi.array().items(joi.string().trim().min(3).max(60)).max(20),
   })
   .min(1)
 
@@ -81,6 +87,8 @@ router.get('/admin', requireAdminApi, async (req: Request, res: Response, next: 
         kind: typeof q['kind'] === 'string' ? q['kind'] : undefined,
         qualifies: q['qualifies'] === '1' || q['qualifies'] === 'true',
         q: typeof q['q'] === 'string' ? q['q'].slice(0, 100) : undefined,
+        group: typeof q['group'] === 'string' ? q['group'] : undefined,
+        parentId: typeof q['parent'] === 'string' && /^[a-f0-9]{24}$/.test(q['parent']) ? q['parent'] : undefined,
       }),
     )
   } catch (err) {
@@ -153,6 +161,32 @@ router.post('/admin/merge', requireAdminApi, async (req: Request, res: Response,
     const page = await mergeNeighborhoodPages(value.targetId, value.sourceIds)
     if (!page) return res.status(404).json({ error: 'Page not found' })
     res.json({ page })
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.post('/admin/parent', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { error, value } = joi
+      .object({ ids: joi.array().items(id).min(1).max(500).required(), parentId: id.allow(null).required() })
+      .validate(req.body ?? {})
+    if (error) return res.status(400).json({ error: error.message })
+    const result = await setNeighborhoodParent(value.ids, value.parentId)
+    if ('error' in result) return res.status(400).json(result)
+    res.json(result)
+  } catch (err) {
+    next(err)
+  }
+})
+
+router.post('/admin/:id/attach-matching', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { error, value } = id.required().validate(req.params['id'])
+    if (error) return res.status(400).json({ error: error.message })
+    const result = await attachMatchingPages(value)
+    if ('error' in result) return res.status(400).json(result)
+    res.json(result)
   } catch (err) {
     next(err)
   }

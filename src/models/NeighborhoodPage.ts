@@ -30,6 +30,26 @@ export interface INeighborhoodPage {
   kind: NeighborhoodPageKind
   /** An old Sierra condo page that ranked in Google: built whatever its price (Andy 2026-12-16). */
   legacySierra?: boolean
+  /**
+   * The master community this page sits under (Heron Bay over Heron Bay East,
+   * The Falls at Heron Bay, ...). It may be in another city. A master page
+   * shows its own homes plus every sub-neighborhood's, and links to each
+   * approved one (Andy 2026-12-17). One level only.
+   */
+  parentId?: mongoose.Types.ObjectId | null
+  /**
+   * A sub-neighborhood keeps its own page when true; when false its URL
+   * redirects to the master (AgentLoft's merge). Set per sub in admin.
+   */
+  ownPage?: boolean
+  /**
+   * A master's match words: a new MLS name containing one (in a city the
+   * group covers) goes under this master by itself, without its own page.
+   * Empty = the master's name.
+   */
+  matchWords?: string[]
+  /** Old addresses (merged-away pages, renamed URLs) that redirect here. */
+  formerSlugs?: Array<{ citySlug: string; slug: string }>
   activeCount: number
   soldCount12m: number
   medianSoldPrice12m: number | null
@@ -63,6 +83,10 @@ const NeighborhoodPageSchema = new Schema<INeighborhoodPage>(
     status: { type: String, enum: ['suggested', 'approved', 'excluded'], default: 'suggested' },
     kind: { type: String, enum: ['neighborhood', 'building'], default: 'neighborhood' },
     legacySierra: { type: Boolean, default: false },
+    parentId: { type: Schema.Types.ObjectId, default: null },
+    ownPage: { type: Boolean, default: false },
+    matchWords: { type: [String], default: [] },
+    formerSlugs: { type: [{ _id: false, citySlug: String, slug: String }], default: [] },
     activeCount: { type: Number, default: 0 },
     soldCount12m: { type: Number, default: 0 },
     medianSoldPrice12m: { type: Number, default: null },
@@ -83,6 +107,8 @@ const NeighborhoodPageSchema = new Schema<INeighborhoodPage>(
 NeighborhoodPageSchema.index({ citySlug: 1, slug: 1 }, { unique: true })
 NeighborhoodPageSchema.index({ citySlug: 1, mlsNames: 1 })
 NeighborhoodPageSchema.index({ status: 1, medianSoldPrice12m: -1 })
+NeighborhoodPageSchema.index({ parentId: 1 })
+NeighborhoodPageSchema.index({ 'formerSlugs.citySlug': 1, 'formerSlugs.slug': 1 })
 
 export const NeighborhoodPageModel: Model<INeighborhoodPage> =
   mongoose.models['NeighborhoodPage'] || mongoose.model<INeighborhoodPage>('NeighborhoodPage', NeighborhoodPageSchema)

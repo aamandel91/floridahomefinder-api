@@ -83,3 +83,15 @@ test('old Sierra condo pages keep their old address and are all listed', async (
   const oasis = LEGACY_SIERRA_CONDO_PAGES.find((p) => p.citySlug === 'miami' && p.slug === 'oasis-condo')
   assert.ok(oasis && oasis.mlsNames.length > 0)
 })
+
+test('MLS names match without regard to capitals, each spelling counted once', () => {
+  // Repliers aggregates send "Heron Bay Two"; listings and sales say "HERON BAY TWO" (live 2026-12-17).
+  const sold = new Map([
+    ['HERON BAY TWO', [{ price: 900_000, date: '2026-10-01' }]],
+    ['Heron Bay Two', [{ price: 700_000, date: '2026-09-01' }]],
+  ])
+  const stats = statsFor(['Heron Bay Two', 'HERON BAY TWO'], { 'Heron Bay Two': 2 }, sold, {}, '2026-01-01')
+  assert.equal(stats.activeCount, 2)
+  assert.equal(stats.soldCount12m, 2)
+  assert.equal(stats.medianSoldPrice12m, 800_000)
+})

@@ -19,6 +19,7 @@
  * all, except the old Sierra condo pages that ranked in Google
  * (config/legacySierraCondoPages.ts), which are built whatever their price.
  */
+import mongoose from 'mongoose'
 import config from '../config.js'
 import { activeCities, mlsPlaceName, slugify } from '../config/activeMarkets.js'
 import { LEGACY_SIERRA_CONDO_PAGES } from '../config/legacySierraCondoPages.js'
@@ -220,6 +221,39 @@ async function condoSalesByName(cityName: string, since: string): Promise<Record
   return out
 }
 
+/**
+ * MLS names match without regard to capitals: Repliers aggregates send
+ * "Heron Bay Two" while the listings and sales say "HERON BAY TWO", and a
+ * page can hold both spellings (each counted once).
+ */
+function sameNames(names: string[]): Set<string> {
+  return new Set(names.map((n) => n.trim().toLowerCase()))
+}
+
+function sumFor(wanted: Set<string>, counts: Record<string, number>): number {
+  let sum = 0
+  for (const [name, n] of Object.entries(counts)) if (wanted.has(name.trim().toLowerCase())) sum += n
+  return sum
+}
+
+function salesFor(wanted: Set<string>, sold: Map<string, Sale[]>): Sale[] {
+  const out: Sale[] = []
+  for (const [name, list] of sold) if (wanted.has(name.trim().toLowerCase())) out.push(...list)
+  return out
+}
+
+function statsFromSales(activeCount: number, sales: Sale[], condoSalesLong: number, since12m: string) {
+  const recent = sales.filter((s) => s.date >= since12m).map((s) => s.price)
+  return {
+    activeCount,
+    soldCount12m: recent.length,
+    medianSoldPrice12m: median(recent),
+    soldCountLong: sales.length,
+    medianSoldPriceLong: median(sales.map((s) => s.price)),
+    condoSalesLong,
+  }
+}
+
 export function statsFor(
   names: string[],
   active: Record<string, number>,
@@ -227,16 +261,49 @@ export function statsFor(
   condo: Record<string, number>,
   since12m: string,
 ) {
-  const sales = names.flatMap((n) => sold.get(n) ?? [])
-  const recent = sales.filter((s) => s.date >= since12m).map((s) => s.price)
-  return {
-    activeCount: names.reduce((sum, n) => sum + (active[n] ?? 0), 0),
-    soldCount12m: recent.length,
-    medianSoldPrice12m: median(recent),
-    soldCountLong: sales.length,
-    medianSoldPriceLong: median(sales.map((s) => s.price)),
-    condoSalesLong: names.reduce((sum, n) => sum + (condo[n] ?? 0), 0),
+  const wanted = sameNames(names)
+  return statsFromSales(sumFor(wanted, active), salesFor(wanted, sold), sumFor(wanted, condo), since12m)
+}
+
+/** One city's MLS counts for a sync run, shared with the master-community pass. */
+type CityData = { active: Record<string, number>; sold: Map<string, Sale[]> }
+type SyncCache = Map<string, CityData>
+
+async function cityData(cityName: string, sinceLong: string, cache: SyncCache): Promise<CityData> {
+  const key = cityName.toLowerCase()
+  let data = cache.get(key)
+  if (!data) {
+    const [active, sold] = await Promise.all([activeCountsByName(cityName), salesByName(mlsPlaceName(cityName), sinceLong)])
+    data = { active, sold }
+    cache.set(key, data)
   }
+  return data
+}
+
+/**
+ * A master community's stats cover its own MLS names plus every
+ * sub-neighborhood's, in whichever city each one is filed. Its floor and
+ * counts use these. Condo sales stay its own (they only pick a page's kind).
+ */
+export async function refreshMasterStats(masterId: unknown, cache: SyncCache = new Map(), now = new Date()): Promise<void> {
+  const master = await NeighborhoodPageModel.findById(masterId).lean<INeighborhoodPage>()
+  if (!master) return
+  const kids = await NeighborhoodPageModel.find({ parentId: master._id }).lean<INeighborhoodPage[]>()
+  const buildingSettings = await getCondoBuildingPagesSettings()
+  const since12m = monthsBefore(now, 12)
+  const sinceLong = monthsBefore(now, Math.max(12, buildingSettings.months))
+  const byCity = new Map<string, string[]>()
+  for (const p of [master, ...kids]) byCity.set(p.cityName, [...(byCity.get(p.cityName) ?? []), ...p.mlsNames])
+  let activeCount = 0
+  const sales: Sale[] = []
+  for (const [cityName, names] of byCity) {
+    const { active, sold } = await cityData(cityName, sinceLong, cache)
+    const wanted = sameNames(names)
+    activeCount += sumFor(wanted, active)
+    sales.push(...salesFor(wanted, sold))
+  }
+  const stats = statsFromSales(activeCount, sales, master.condoSalesLong ?? 0, since12m)
+  await NeighborhoodPageModel.updateOne({ _id: master._id }, { $set: { ...stats, statsUpdatedAt: now } })
 }
 
 function monthsBefore(now: Date, months: number): string {
@@ -295,9 +362,65 @@ async function uniqueSlug(citySlug: string, wanted: string): Promise<string> {
   return slug
 }
 
+/** Lower-case words a master matches: its match words, else its own name. */
+function wordsOf(master: INeighborhoodPage): string[] {
+  const words = master.matchWords?.length ? master.matchWords : [master.name]
+  return words.map((w) => w.trim().toLowerCase()).filter((w) => w.length >= 3)
+}
+
+/** Masters whose group covers this city (the master's own city or a sub's). */
+async function mastersCovering(cityName: string): Promise<INeighborhoodPage[]> {
+  const masterIds = await NeighborhoodPageModel.distinct('parentId', { parentId: { $ne: null } })
+  const subCities = await NeighborhoodPageModel.distinct('parentId', { parentId: { $in: masterIds }, cityName })
+  return NeighborhoodPageModel.find({
+    _id: { $in: masterIds },
+    $or: [{ cityName }, { _id: { $in: subCities } }],
+  }).lean<INeighborhoodPage[]>()
+}
+
+/** The master whose match words appear in one of these names (longest words win). */
+function masterFor(names: string[], masters: INeighborhoodPage[]): INeighborhoodPage | null {
+  const lower = names.map((n) => ` ${n.toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `)
+  let best: { master: INeighborhoodPage; len: number } | null = null
+  for (const master of masters) {
+    for (const word of wordsOf(master)) {
+      const w = ` ${word.replace(/[^a-z0-9]+/g, ' ').trim()} `
+      if (lower.some((n) => n.includes(w)) && (!best || w.length > best.len)) best = { master, len: w.length }
+    }
+  }
+  return best?.master ?? null
+}
+
+/**
+ * Put every page in the group's cities whose name or MLS names have the
+ * master's match words under it (admin "Add every match" button). Pages
+ * already under a master, masters and excluded pages stay as they are.
+ */
+export async function attachMatchingPages(masterId: string): Promise<{ added: number } | { error: string }> {
+  const master = await NeighborhoodPageModel.findById(masterId).lean<INeighborhoodPage>()
+  if (!master) return { error: 'Master community not found' }
+  if (master.parentId) return { error: `"${master.name}" is itself under a master community` }
+  const subs = await NeighborhoodPageModel.find({ parentId: master._id }, { cityName: 1 }).lean<INeighborhoodPage[]>()
+  const cities = [...new Set([master.cityName, ...subs.map((s) => s.cityName)])]
+  const masterIds = (await NeighborhoodPageModel.distinct('parentId', { parentId: { $ne: null } })).map(String)
+  const candidates = await NeighborhoodPageModel.find({
+    cityName: { $in: cities },
+    parentId: null,
+    status: { $ne: 'excluded' },
+    _id: { $ne: master._id },
+  }).lean<INeighborhoodPage[]>()
+  const ids = candidates
+    .filter((p) => !masterIds.includes(String(p._id)) && masterFor([p.name, ...p.mlsNames], [master]))
+    .map((p) => String(p._id))
+  if (!ids.length) return { added: 0 }
+  const result = await setNeighborhoodParent(ids, String(master._id))
+  return 'error' in result ? result : { added: result.modified }
+}
+
 export async function syncCityNeighborhoods(
   city: { name: string; county?: string },
   now = new Date(),
+  cache: SyncCache = new Map(),
 ): Promise<{ city: string; names: number; created: number; updated: number }> {
   const citySlug = slugify(city.name)
   const buildingSettings = await getCondoBuildingPagesSettings()
@@ -308,6 +431,7 @@ export async function syncCityNeighborhoods(
     salesByName(mlsPlaceName(city.name), sinceLong),
     condoSalesByName(city.name, sinceLong),
   ])
+  cache.set(city.name.toLowerCase(), { active, sold })
   const names = [...new Set([...Object.keys(active), ...sold.keys()])].filter(Boolean)
 
   await seedLegacySierraCondoPages(citySlug, city)
@@ -317,12 +441,21 @@ export async function syncCityNeighborhoods(
 
   // Names not on any page yet get grouped into suggestions.
   const loose = names.filter((n) => !owner.has(n.toLowerCase()))
+  const masters = await mastersCovering(city.name)
   let created = 0
   for (const group of suggestNeighborhoodGroups(loose, active)) {
     const slug = neighborhoodSlug(group.label)
     const match = existing.find((p) => p.slug === slug)
+    // A new name with a master's match words ("... at Heron Bay") goes under that master.
+    const master = masterFor([group.label, ...group.raw], masters)
     if (match && match.status === 'suggested') {
-      await NeighborhoodPageModel.updateOne({ _id: match._id }, { $addToSet: { mlsNames: { $each: group.raw } } })
+      await NeighborhoodPageModel.updateOne(
+        { _id: match._id },
+        {
+          $addToSet: { mlsNames: { $each: group.raw } },
+          ...(master && !match.parentId && String(master._id) !== String(match._id) ? { $set: { parentId: master._id } } : {}),
+        },
+      )
       match.mlsNames.push(...group.raw)
       continue
     }
@@ -339,6 +472,7 @@ export async function syncCityNeighborhoods(
       slug: await uniqueSlug(citySlug, slug),
       mlsNames: group.raw,
       status: 'suggested',
+      ...(master ? { parentId: master._id, ownPage: false } : {}),
     })
     existing.push(doc.toObject() as INeighborhoodPage)
     created++
@@ -379,11 +513,21 @@ export function syncAllNeighborhoodPages(): Promise<unknown> {
     } catch (err) {
       return [{ sales: { error: err instanceof Error ? err.message : String(err) } }]
     }
+    const cache: SyncCache = new Map()
     for (const city of [...activeCities, ...legacyOnlyCities()]) {
       try {
-        results.push(await syncCityNeighborhoods(city))
+        results.push(await syncCityNeighborhoods(city, new Date(), cache))
       } catch (err) {
         results.push({ city: city.name, error: err instanceof Error ? err.message : String(err) })
+      }
+    }
+    // Master communities last: they add up sub-neighborhoods from any city.
+    const masters: unknown[] = await NeighborhoodPageModel.distinct('parentId', { parentId: { $ne: null } })
+    for (const masterId of masters) {
+      try {
+        await refreshMasterStats(masterId, cache)
+      } catch (err) {
+        results.push({ master: String(masterId), error: err instanceof Error ? err.message : String(err) })
       }
     }
     return results
@@ -402,9 +546,100 @@ export async function mergeNeighborhoodPages(targetId: string, sourceIds: string
   const others = sources.filter((s) => String(s._id) !== String(target._id) && s.citySlug === target.citySlug)
   target.mlsNames = [...new Set([...target.mlsNames, ...others.flatMap((s) => s.mlsNames)])]
   target.activeCount += others.reduce((sum, s) => sum + (s.activeCount ?? 0), 0)
+  // Their old addresses redirect to the page kept (AgentLoft does the same).
+  target.formerSlugs = [
+    ...(target.formerSlugs ?? []),
+    ...others.flatMap((s) => [{ citySlug: s.citySlug, slug: s.slug }, ...(s.formerSlugs ?? [])]),
+  ]
+  const gone = others.map((s) => s._id)
+  // A merged-away page's place under a master, or its sub-neighborhoods, move to the page kept.
+  if (!target.parentId) target.parentId = others.find((s) => s.parentId)?.parentId ?? null
+  if (target.parentId && [...gone, target._id].some((g) => String(g) === String(target.parentId))) target.parentId = null
   await target.save()
-  await NeighborhoodPageModel.deleteMany({ _id: { $in: others.map((s) => s._id) } })
+  await NeighborhoodPageModel.updateMany(
+    { parentId: { $in: gone }, _id: { $ne: target._id } },
+    { $set: { parentId: target.parentId ? null : target._id } },
+  )
+  await NeighborhoodPageModel.deleteMany({ _id: { $in: gone } })
+  if (target.parentId) {
+    await refreshMasterStats(target.parentId).catch((err) =>
+      console.warn('[neighborhood-pages] master stats refresh failed; nightly sync will redo it', err),
+    )
+  }
   return target.toObject() as INeighborhoodPage
+}
+
+/**
+ * Put pages under a master community (any city), or take them off with
+ * parentId null. One level: a master can't sit under another master, and a
+ * page with sub-neighborhoods can't become one.
+ */
+export async function setNeighborhoodParent(
+  ids: string[],
+  parentId: string | null,
+): Promise<{ modified: number } | { error: string }> {
+  const pages = await NeighborhoodPageModel.find({ _id: { $in: ids } }).lean<INeighborhoodPage[]>()
+  const oldParents = [...new Set(pages.map((p) => p.parentId && String(p.parentId)).filter(Boolean))] as string[]
+  const settings = parentId ? await getNeighborhoodPagesSettings() : null
+  const buildingSettings = parentId ? await getCondoBuildingPagesSettings() : undefined
+  if (parentId) {
+    if (ids.includes(parentId)) return { error: 'A page cannot be its own master community' }
+    const parent = await NeighborhoodPageModel.findById(parentId).lean<INeighborhoodPage>()
+    if (!parent) return { error: 'Master community not found' }
+    // Switching the master: the new one may sit under a page that is moving under it.
+    const parentMoves = parent.parentId && ids.includes(String(parent.parentId))
+    if (parent.parentId && !parentMoves) return { error: `"${parent.name}" is itself under a master community` }
+    // A page with sub-neighborhoods can only move if they all move with it.
+    const left = await NeighborhoodPageModel.find(
+      { parentId: { $in: pages.map((p) => p._id) }, _id: { $nin: [...ids, parentId] } },
+      { parentId: 1 },
+    ).lean<INeighborhoodPage[]>()
+    if (left.length) {
+      const names = pages.filter((p) => left.some((k) => String(k.parentId) === String(p._id))).map((p) => p.name)
+      return { error: `${names.join(', ')} already has sub-neighborhoods, so it can't go under another master` }
+    }
+    if (parentMoves) await NeighborhoodPageModel.updateOne({ _id: parent._id }, { $set: { parentId: null } })
+  }
+  // A sub-neighborhood above the floors keeps its own page; a small one
+  // redirects into the master. Either can be switched in admin.
+  const result = await NeighborhoodPageModel.bulkWrite(
+    pages.map((p) => ({
+      updateOne: {
+        filter: { _id: p._id },
+        update: {
+          $set: {
+            parentId: parentId ? new mongoose.Types.ObjectId(parentId) : null,
+            ownPage: parentId ? (String(p.parentId) === parentId ? !!p.ownPage : meetsFloors(p, settings!, buildingSettings)) : false,
+          },
+        },
+      },
+    })),
+  )
+  // Counts follow now; if the MLS is busy, the nightly sync catches up.
+  try {
+    const cache: SyncCache = new Map()
+    for (const id of new Set([...oldParents, ...(parentId ? [parentId] : [])])) await refreshMasterStats(id, cache)
+    // A page taken off its master gets its own counts back.
+    if (!parentId) await refreshOwnStats(pages, cache)
+  } catch (err) {
+    console.warn('[neighborhood-pages] master stats refresh failed; nightly sync will redo it', err)
+  }
+  return { modified: result.modifiedCount }
+}
+
+/** Own-name stats for these pages (as the nightly sync would set them). */
+async function refreshOwnStats(pages: INeighborhoodPage[], cache: SyncCache, now = new Date()): Promise<void> {
+  const masters = new Set((await NeighborhoodPageModel.distinct('parentId', { parentId: { $ne: null } })).map(String))
+  const buildingSettings = await getCondoBuildingPagesSettings()
+  const since12m = monthsBefore(now, 12)
+  const sinceLong = monthsBefore(now, Math.max(12, buildingSettings.months))
+  for (const page of pages) {
+    if (masters.has(String(page._id))) continue
+    const { active, sold } = await cityData(page.cityName, sinceLong, cache)
+    const wanted = sameNames(page.mlsNames)
+    const stats = statsFromSales(sumFor(wanted, active), salesFor(wanted, sold), page.condoSalesLong ?? 0, since12m)
+    await NeighborhoodPageModel.updateOne({ _id: page._id }, { $set: { ...stats, statsUpdatedAt: now } })
+  }
 }
 
 /** Move one MLS spelling off a page into its own suggested page. */
@@ -428,7 +663,18 @@ export async function splitNeighborhoodName(id: string, mlsName: string): Promis
 export type NeighborhoodPageEdit = Partial<
   Pick<
     INeighborhoodPage,
-    'name' | 'slug' | 'status' | 'kind' | 'writeUp' | 'writeUpStatus' | 'mlsNames' | 'newMlsNames' | 'seoTitle' | 'seoDescription'
+    | 'name'
+    | 'slug'
+    | 'status'
+    | 'kind'
+    | 'writeUp'
+    | 'writeUpStatus'
+    | 'mlsNames'
+    | 'newMlsNames'
+    | 'seoTitle'
+    | 'seoDescription'
+    | 'ownPage'
+    | 'matchWords'
   >
 >
 
@@ -443,6 +689,9 @@ export async function updateNeighborhoodPage(
     if (await NeighborhoodPageModel.exists({ citySlug: page.citySlug, slug: edit.slug })) {
       return { error: 'Another page in this city already uses that URL' }
     }
+  }
+  if (edit.slug && edit.slug !== page.slug) {
+    page.formerSlugs = [...(page.formerSlugs ?? []), { citySlug: page.citySlug, slug: page.slug }]
   }
   Object.assign(page, edit)
   if (edit.status && edit.status !== 'suggested') {
@@ -503,8 +752,20 @@ export async function listNeighborhoodPagesForAdmin(filter: {
   kind?: string
   qualifies?: boolean
   q?: string
+  /** master: has sub-neighborhoods; sub: under a master; none: neither. */
+  group?: string
+  /** Only the sub-neighborhoods of this master. */
+  parentId?: string
 }): Promise<{
-  pages: Array<INeighborhoodPage & { meetsFloors: boolean; indexable: boolean }>
+  pages: Array<
+    INeighborhoodPage & {
+      meetsFloors: boolean
+      indexable: boolean
+      parentName: string | null
+      parentPath: string | null
+      subCount: number
+    }
+  >
   settings: NeighborhoodPagesSettings
   buildingSettings: CondoBuildingPagesSettings
 }> {
@@ -522,6 +783,13 @@ export async function listNeighborhoodPagesForAdmin(filter: {
     const rx = { $regex: filter.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' }
     query['$or'] = [{ name: rx }, { mlsNames: rx }]
   }
+  if (filter.parentId) query['parentId'] = filter.parentId
+  if (filter.group === 'sub') query['parentId'] = { $ne: null }
+  if (filter.group === 'master' || filter.group === 'none') {
+    const masterIds = await NeighborhoodPageModel.distinct('parentId', { parentId: { $ne: null } })
+    if (filter.group === 'master') query['_id'] = { $in: masterIds }
+    else Object.assign(query, { _id: { $nin: masterIds }, parentId: null })
+  }
   if (filter.qualifies) {
     const neighborhoodFloor = {
       kind: { $ne: 'building' },
@@ -533,33 +801,92 @@ export async function listNeighborhoodPagesForAdmin(filter: {
       medianSoldPriceLong: { $gt: buildingSettings.minMedianPrice },
       soldCountLong: { $gte: buildingSettings.minSales },
     }
-    query['$and'] = [{ $or: [neighborhoodFloor, buildingFloor] }]
+    // Old Sierra condo pages always clear the floor (meetsBuildingFloor).
+    const legacyBuilding = { kind: 'building', legacySierra: true }
+    query['$and'] = [{ $or: [neighborhoodFloor, buildingFloor, legacyBuilding] }]
   }
   const pages = await NeighborhoodPageModel.find(query)
     .sort({ cityName: 1, activeCount: -1 })
     .limit(2000)
     .lean<INeighborhoodPage[]>()
+  // Master names for sub-neighborhoods, and how many each master has.
+  const parentIds = [...new Set(pages.map((p) => p.parentId && String(p.parentId)).filter(Boolean))]
+  const parents = await NeighborhoodPageModel.find({ _id: { $in: parentIds } }, { name: 1, cityName: 1, citySlug: 1, slug: 1 }).lean<INeighborhoodPage[]>()
+  const parentById = new Map(parents.map((p) => [String(p._id), p]))
+  const subCounts = await NeighborhoodPageModel.aggregate<{ _id: unknown; n: number }>([
+    { $match: { parentId: { $in: pages.map((p) => p._id) } } },
+    { $group: { _id: '$parentId', n: { $sum: 1 } } },
+  ])
+  const subCountById = new Map(subCounts.map((c) => [String(c._id), c.n]))
   return {
     settings,
     buildingSettings,
-    pages: pages.map((p) => ({
-      ...p,
-      meetsFloors: meetsFloors(p, settings, buildingSettings),
-      indexable: isIndexable(p, settings, buildingSettings),
-    })),
+    pages: pages.map((p) => {
+      const parent = p.parentId ? parentById.get(String(p.parentId)) : undefined
+      return {
+        ...p,
+        meetsFloors: meetsFloors(p, settings, buildingSettings),
+        indexable: isIndexable(p, settings, buildingSettings),
+        parentName: parent ? `${parent.name} (${parent.cityName})` : null,
+        parentPath: parent ? `/${parent.citySlug}/${parent.slug}` : null,
+        subCount: subCountById.get(String(p._id)) ?? 0,
+      }
+    }),
   }
 }
 
 /** Public: an approved page, or null. */
 export async function getPublicNeighborhoodPage(citySlug: string, slug: string) {
-  const page = await NeighborhoodPageModel.findOne({ citySlug, slug, status: 'approved' }).lean<INeighborhoodPage>()
-  if (!page) return null
   const [settings, buildingSettings] = await Promise.all([
     getNeighborhoodPagesSettings(),
     getCondoBuildingPagesSettings(),
   ])
+  const pathOf = (p: INeighborhoodPage) => `/${p.citySlug}/${p.slug}`
+  const page = await NeighborhoodPageModel.findOne({ citySlug, slug }).lean<INeighborhoodPage>()
+  // A sub-neighborhood without its own page sends people to its master.
+  if (page?.parentId && !page.ownPage && page.status !== 'excluded') {
+    const parent = await NeighborhoodPageModel.findOne({ _id: page.parentId, status: 'approved' }).lean<INeighborhoodPage>()
+    if (parent && isPublic(parent, buildingSettings)) return { redirectTo: pathOf(parent) }
+  }
+  if (!page || page.status !== 'approved') {
+    // A merged-away page or an old URL redirects to the page that has it now.
+    if (!page) {
+      const moved = await NeighborhoodPageModel.findOne({
+        formerSlugs: { $elemMatch: { citySlug, slug } },
+        status: 'approved',
+      }).lean<INeighborhoodPage>()
+      if (moved && isPublic(moved, buildingSettings)) return { redirectTo: pathOf(moved) }
+    }
+    return null
+  }
   if (!isPublic(page, buildingSettings)) return null
-  return publicShape(page, settings, buildingSettings)
+  const [kids, parent] = await Promise.all([
+    NeighborhoodPageModel.find({ parentId: page._id }).sort({ activeCount: -1 }).lean<INeighborhoodPage[]>(),
+    page.parentId
+      ? NeighborhoodPageModel.findOne({ _id: page.parentId, status: 'approved' }).lean<INeighborhoodPage>()
+      : null,
+  ])
+  const link = (p: INeighborhoodPage) => ({
+    name: p.name,
+    citySlug: p.citySlug,
+    cityName: p.cityName,
+    slug: p.slug,
+    activeCount: p.activeCount,
+    medianSoldPrice12m: p.medianSoldPrice12m,
+  })
+  return {
+    ...publicShape(page, settings, buildingSettings),
+    // Where its homes are: a master covers every sub-neighborhood's names and cities.
+    coverage: {
+      cities: [...new Set([page.cityName, ...kids.map((k) => k.cityName)])],
+      mlsNames: [...new Set([...page.mlsNames, ...kids.flatMap((k) => k.mlsNames)])],
+    },
+    // Every sub-neighborhood by name; a link where it has its own page.
+    subNeighborhoods: kids
+      .filter((k) => k.status !== 'excluded')
+      .map((k) => ({ ...link(k), hasPage: !!k.ownPage && k.status === 'approved' && isPublic(k, buildingSettings) })),
+    parent: parent && isPublic(parent, buildingSettings) ? link(parent) : null,
+  }
 }
 
 /** Public: approved pages in a city (for city-page links), biggest first. */
@@ -571,7 +898,21 @@ export async function listPublicNeighborhoodPages(citySlug?: string) {
   const pages = await NeighborhoodPageModel.find({ status: 'approved', ...(citySlug ? { citySlug } : {}) })
     .sort({ activeCount: -1 })
     .lean<INeighborhoodPage[]>()
-  return pages.filter((p) => isPublic(p, buildingSettings)).map((p) => publicShape(p, settings, buildingSettings))
+  // Subs without their own page redirect, so they aren't listed; their master
+  // answers for their MLS names (listing pages link to it).
+  const folded = await NeighborhoodPageModel.find(
+    { parentId: { $in: pages.map((p) => p._id) }, ownPage: { $ne: true } },
+    { parentId: 1, mlsNames: 1 },
+  ).lean<INeighborhoodPage[]>()
+  const foldedNames = new Map<string, string[]>()
+  for (const k of folded) foldedNames.set(String(k.parentId), [...(foldedNames.get(String(k.parentId)) ?? []), ...k.mlsNames])
+  return pages
+    .filter((p) => isPublic(p, buildingSettings) && !(p.parentId && !p.ownPage))
+    .map((p) => {
+      const shape = publicShape(p, settings, buildingSettings)
+      const extra = foldedNames.get(String(p._id))
+      return extra ? { ...shape, mlsNames: [...new Set([...shape.mlsNames, ...extra])] } : shape
+    })
 }
 
 function publicShape(
