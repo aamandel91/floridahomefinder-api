@@ -48,7 +48,9 @@ export function buildSubTypeFilters(
       params.type = 'lease'
       break
     case 'land':
-      params.class = 'commercial'
+      // MLS property type Land (vacant lots, agriculture). Class "commercial"
+      // left out ~92% of land: most lots are filed as residential.
+      params.type = 'sale'
       params.propertyType = 'Land'
       break
     default:
@@ -143,7 +145,9 @@ export const allSubTypes: SubTypeConfig[] = [
     slug: 'no-hoa',
     label: 'No HOA Homes',
     filterType: 'residential',
-    params: { 'raw.AssociationYN': 'false' },
+    // Same as More Filters "No HOA": no fee on file and not flagged as having
+    // an HOA. AssociationYN=false alone missed board 177, which never sets it.
+    params: { maxMaintenanceFee: '0' },
   },
   {
     slug: 'ocean-access',

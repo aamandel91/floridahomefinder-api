@@ -37,3 +37,8 @@ test('"Condos for sale" niches count condos only unless admin picks home types',
     ['Townhouse'],
   )
 })
+
+test('Lots & Land is every MLS Land listing for sale, and No HOA matches More Filters', () => {
+  assert.deepEqual(buildSubTypeFilters(bySlug('land')), { type: 'sale', propertyType: 'Land' })
+  assert.deepEqual(buildSubTypeFilters(bySlug('no-hoa')), { type: 'sale', maxMaintenanceFee: '0' })
+})
