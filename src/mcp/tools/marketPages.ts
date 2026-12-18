@@ -13,12 +13,14 @@ import {
   setNeighborhoodParent,
   getNeighborhoodPagesSettings,
   listNeighborhoodPagesForAdmin,
+  matchingPageIds,
   mergeNeighborhoodPages,
   saveCondoBuildingPagesSettings,
   saveNeighborhoodPagesSettings,
   splitNeighborhoodName,
   updateNeighborhoodPage,
 } from '../../services/neighborhoodPages.js'
+import { neighborhoodPagePaths, rebuildWebPages } from '../../lib/webPageRebuild.js'
 import type { McpContext } from '../context.js'
 import { serverSite } from '../site.js'
 import { jsonResult, assertWrite, clampLimit, type McpAuth } from './helpers.js'
@@ -47,6 +49,15 @@ function unwrap<T>(r: T | { result: T }): T {
 }
 
 const kindLabel = { neighborhood: 'neighborhood', building: 'condo building' }
+
+/**
+ * Rebuild the live pages a change touched (paths read before it, plus these
+ * pages and their masters now), so the site shows it right away.
+ */
+async function refreshLive(before: string[], ids: unknown[]): Promise<string> {
+  const n = await rebuildWebPages([...before, ...(await neighborhoodPagePaths(ids))])
+  return n == null ? 'not refreshed now: the live pages update within a day' : `${n} live pages refreshed`
+}
 
 export function registerMarketPageTools(server: McpServer, _ctx: McpContext, auth: McpAuth): void {
   const actor = () => `mcp:${auth.keyName ?? 'api-key'}`
@@ -170,10 +181,11 @@ export function registerMarketPageTools(server: McpServer, _ctx: McpContext, aut
     },
     async ({ id, ...edit }) => {
       assertWrite(auth)
+      const was = await neighborhoodPagePaths([id])
       const r = await updateNeighborhoodPage(id, edit as never, actor())
       if (!r) throw new Error('No page with this id')
       if ('error' in r) throw new Error(r.error)
-      return jsonResult({ updated: r })
+      return jsonResult({ updated: r, livePages: await refreshLive(was, [id]) })
     },
   )
 
@@ -186,9 +198,11 @@ export function registerMarketPageTools(server: McpServer, _ctx: McpContext, aut
     },
     async ({ targetId, sourceIds }) => {
       assertWrite(auth)
+      // The merged-away addresses now redirect to the page kept.
+      const was = await neighborhoodPagePaths([targetId, ...sourceIds])
       const r = await mergeNeighborhoodPages(targetId, sourceIds)
       if (!r) throw new Error('No target page with this id')
-      return jsonResult({ merged: r })
+      return jsonResult({ merged: r, livePages: await refreshLive(was, [targetId]) })
     },
   )
 
@@ -209,9 +223,10 @@ export function registerMarketPageTools(server: McpServer, _ctx: McpContext, aut
     },
     async ({ ids, masterId }) => {
       assertWrite(auth)
+      const was = await neighborhoodPagePaths(ids)
       const r = await setNeighborhoodParent(ids, masterId)
       if ('error' in r) throw new Error(r.error)
-      return jsonResult(r)
+      return jsonResult({ ...r, livePages: await refreshLive(was, [...ids, masterId]) })
     },
   )
 
@@ -227,9 +242,10 @@ export function registerMarketPageTools(server: McpServer, _ctx: McpContext, aut
     },
     async ({ masterId }) => {
       assertWrite(auth)
+      const found = await matchingPageIds(masterId)
       const r = await attachMatchingPages(masterId)
       if ('error' in r) throw new Error(r.error)
-      return jsonResult(r)
+      return jsonResult({ ...r, livePages: await refreshLive([], [masterId, ...('ids' in found ? found.ids : [])]) })
     },
   )
 
@@ -247,7 +263,8 @@ export function registerMarketPageTools(server: McpServer, _ctx: McpContext, aut
     },
     async ({ ids, action }) => {
       assertWrite(auth)
-      return jsonResult(await bulkUpdateNeighborhoodPages(ids, action, actor()))
+      const r = await bulkUpdateNeighborhoodPages(ids, action, actor())
+      return jsonResult({ ...r, livePages: await refreshLive([], ids) })
     },
   )
 
@@ -262,7 +279,7 @@ export function registerMarketPageTools(server: McpServer, _ctx: McpContext, aut
       assertWrite(auth)
       const r = await splitNeighborhoodName(id, mlsName)
       if (!r) throw new Error('Page not found, the spelling is not on it, or it is the only spelling')
-      return jsonResult({ newPage: r })
+      return jsonResult({ newPage: r, livePages: await refreshLive([], [id]) })
     },
   )
 

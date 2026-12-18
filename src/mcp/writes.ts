@@ -4,6 +4,8 @@ import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js'
 import { jsonResult, clampLimit, hasScope, type McpAuth } from './tools/helpers.js'
+import { NeighborhoodPageModel } from '../models/NeighborhoodPage.js'
+import { neighborhoodPagePaths, rebuildWebPages } from '../lib/webPageRebuild.js'
 
 /**
  * Every MCP write goes through two steps (Ruuster's crm_change_preview /
@@ -455,7 +457,13 @@ export function registerChangeTools(server: McpServer, registry: WriteRegistry):
           const original = await col().findOne({ id: change.undoOf! })
           if (!original?.before || !original.after) throw new Error('The original change has no snapshots to undo')
           if (original.undoneBy) throw new Error(`Already undone by ${original.undoneBy}`)
+          // Neighborhood pages: rebuild the live pages on both sides of the undo.
+          const pageIds = original.before
+            .filter((t) => t.collection === NeighborhoodPageModel.collection.collectionName)
+            .map((t) => t.filter['_id'])
+          const was = pageIds.length ? await neighborhoodPagePaths(pageIds) : []
           await restoreSnapshots(original.before, original.after)
+          if (pageIds.length) await rebuildWebPages([...was, ...(await neighborhoodPagePaths(pageIds))])
           const appliedAt = new Date()
           await col().updateOne({ id: change.id }, { $set: { status: 'applied', appliedAt } })
           await col().updateOne({ id: original.id }, { $set: { undoneBy: change.id } })
