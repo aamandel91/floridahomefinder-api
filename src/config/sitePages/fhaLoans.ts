@@ -95,6 +95,8 @@ Always confirm the correct limits for your county and unit count using the HUD l
 
 ## FHA vs conventional in Florida. When FHA makes sense
 
+{LOAN_COMPARE}
+
 ### FHA can make sense when:
 
 - You want a lower down payment option

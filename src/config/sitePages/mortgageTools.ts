@@ -3,6 +3,12 @@
 export const MORTGAGE_HUB_MARKDOWN = `Buying in Broward, Palm Beach, Miami-Dade, Martin, or St. Lucie County? These guides explain the loan types South Florida buyers use most, what they cost, and what can slow a closing down here: condo approvals, roof and insurance requirements, and HOA reserves.
 
 Use the calculators to see a full monthly payment with South Florida property taxes, homeowners insurance, and HOA fees, not just principal and interest. When you're ready for real numbers, use the Get Pre Approved form on this page to talk with {LENDER}.
+
+{RATES}
+
+## FHA, VA or conventional on a $500,000 home
+
+{LOAN_COMPARE}
 `
 
 export const MORTGAGE_CALCULATOR_MARKDOWN = `## How this mortgage calculator works

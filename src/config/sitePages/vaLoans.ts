@@ -128,6 +128,8 @@ Official entitlement info: [Entitlement Details (VA.gov)](https://www.va.gov/hou
 
 ## VA vs FHA vs conventional in Florida
 
+{LOAN_COMPARE}
+
 Here is a simple comparison. The best loan depends on your credit, down payment, and your goals.
 
 - **VA**: Often 0% down, no monthly PMI, funding fee may apply

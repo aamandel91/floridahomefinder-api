@@ -94,6 +94,8 @@ Loan limits are updated annually, so always confirm current numbers when applyin
 
 ## Conventional vs FHA in Florida
 
+{LOAN_COMPARE}
+
 Many buyers compare these two options.
 
 ### Conventional may be better when:
