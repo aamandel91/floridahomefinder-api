@@ -32,7 +32,6 @@ const MagicLinkSchema = new Schema<IMagicLink>(
   },
 )
 
-MagicLinkSchema.index({ token: 1 })
 MagicLinkSchema.index({ userId: 1 })
 
 export const MagicLinkModel: Model<IMagicLink> =

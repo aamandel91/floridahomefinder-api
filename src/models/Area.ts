@@ -103,7 +103,6 @@ const AreaSchema = new Schema<IArea>(
   },
 )
 
-AreaSchema.index({ slug: 1 })
 AreaSchema.index({ status: 1, orderIndex: 1 })
 AreaSchema.index({ featured: 1 })
 

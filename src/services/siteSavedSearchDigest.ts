@@ -9,6 +9,7 @@
 import ExactSearchService, { type ExactSearchRequest } from './exactSearch.js'
 import { siteFiltersToSearch } from './siteSearchFilters.js'
 import type { Logger } from 'pino'
+import type { Types } from 'mongoose'
 import type { AppConfig } from '../config.js'
 import { tenant as backendTenant } from '../config/tenant.config.js'
 import { tenant as countryclubTenant } from '../config/tenants/countryclub.js'
@@ -726,7 +727,7 @@ export class SiteSavedSearchDigestService {
     opts: { snapshotPages?: number; spacedAt?: Date } = {},
   ): Promise<{ processed: number; emailed: number; skippedEmpty: number; errors: number }> {
     const total = { processed: 0, emailed: 0, skippedEmpty: 0, errors: 0 }
-    const seen: unknown[] = []
+    const seen: Types.ObjectId[] = []
     for (;;) {
       const due = await SavedSearchModel.find({ ...query, _id: { $nin: seen } })
         .sort({ lastAlertedAt: 1 })
@@ -1036,7 +1037,7 @@ export class SiteSavedSearchDigestService {
     let household: Array<{ email: string; role: CopyRole }> = []
     if (await emailEnabled('coBuyerAlertCopies')) {
       const coBuyers = user?.coBuyerIds?.length
-        ? await SiteUserModel.find({ _id: { $in: user.coBuyerIds } })
+        ? await SiteUserModel.find({ _id: { $in: user.coBuyerIds as Types.ObjectId[] } })
             .select({ email: 1, name: 1 })
             .lean()
         : []
@@ -1596,13 +1597,13 @@ export class SiteSavedSearchDigestService {
     const copyDoc = await SavedSearchModel.findOneAndUpdate(
       { _id: searchId, deliveryMode: 'site_digest', email: { $ne: lower } },
       { $addToSet: { copyStoppedEmails: lower } },
-      { new: true },
+      { returnDocument: 'after' },
     )
     if (copyDoc) return Object.assign(copyDoc, { stoppedCopy: true })
     const doc = await SavedSearchModel.findOneAndUpdate(
       { _id: searchId, email: email.toLowerCase(), deliveryMode: 'site_digest' },
       { $set: { deliveryStatus: 'paused', pausedReason: 'lead_stopped' } },
-      { new: true },
+      { returnDocument: 'after' },
     )
     // Same rule as a pause in update(): stopping the auto-search stops it for
     // good; stopping one of their own searches holds the auto-search.

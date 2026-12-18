@@ -110,7 +110,7 @@ router.patch('/aliases/:id', requireAdminApi, async (req: Request, res: Response
     const alias = await CommunityAliasModel.findByIdAndUpdate(
       req.params.id,
       { $set: update },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean()
 
     if (!alias) {
@@ -210,7 +210,7 @@ router.post('/aliases', requireAdminApi, async (req: Request, res: Response, nex
           autoDetectedAt: new Date(),
         },
       },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     ).lean()
 
     res.status(201).json({ alias })

@@ -57,7 +57,7 @@ export class LeadsRepository {
     const lead = await LeadModel.findOneAndUpdate(
       { _id: toObjectId(id), orgId: toObjectId(orgId) },
       updateData,
-      { new: true },
+      { returnDocument: 'after' },
     ).lean()
 
     return this.formatLead(lead!)
@@ -199,7 +199,8 @@ export class LeadsRepository {
     }
   }
 
-  private formatLead(lead: Record<string, unknown>): Lead {
+  private formatLead(lean: object): Lead {
+    const lead = lean as Record<string, unknown>
     const id = lead._id ?? lead.id
     return {
       id: String(id),
@@ -223,7 +224,8 @@ export class LeadsRepository {
     }
   }
 
-  private formatActivity(activity: Record<string, unknown>): LeadActivity {
+  private formatActivity(lean: object): LeadActivity {
+    const activity = lean as Record<string, unknown>
     const id = activity._id ?? activity.id
     return {
       id: String(id),

@@ -146,7 +146,6 @@ const ClubSchema = new Schema<IClub>(
   },
 )
 
-ClubSchema.index({ slug: 1 })
 ClubSchema.index({ areaId: 1, status: 1, orderIndex: 1 })
 ClubSchema.index({ featured: 1 })
 

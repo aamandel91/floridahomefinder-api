@@ -224,7 +224,7 @@ export function registerSettingsTools(server: McpServer, ctx: McpContext, auth: 
         'get_cta_settings) with your edits — this is a full-document replace, matching the ' +
         'admin panel behavior.',
       inputSchema: {
-        settings: z.record(z.unknown()).describe('Complete CTA settings object'),
+        settings: z.record(z.string(), z.unknown()).describe('Complete CTA settings object'),
       },
     },
     async ({ settings }) => {
@@ -260,8 +260,8 @@ export function registerSettingsTools(server: McpServer, ctx: McpContext, auth: 
         'Toggles internal-link sections and/or property-type pages. Pass only the keys you ' +
         'want to change — they are merged into the current settings.',
       inputSchema: {
-        sections: z.record(z.boolean()).optional(),
-        propertyTypes: z.record(z.boolean()).optional(),
+        sections: z.record(z.string(), z.boolean()).optional(),
+        propertyTypes: z.record(z.string(), z.boolean()).optional(),
       },
     },
     async ({ sections, propertyTypes }) => {
@@ -297,7 +297,7 @@ export function registerSettingsTools(server: McpServer, ctx: McpContext, auth: 
       title: 'Replace custom link sections',
       description: 'Replaces the full list of custom internal-link sections.',
       inputSchema: {
-        sections: z.array(z.record(z.unknown())).describe('Array of custom section objects'),
+        sections: z.array(z.record(z.string(), z.unknown())).describe('Array of custom section objects'),
       },
     },
     async ({ sections }) => {

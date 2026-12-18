@@ -32,7 +32,7 @@ export function formatTeamMember(doc: ITeamMember | Record<string, unknown>) {
   const row = doc as ITeamMember
   const updated = row.updatedAt ? new Date(row.updatedAt).toISOString() : new Date().toISOString()
   return {
-    id: String(row.id ?? (row as unknown as { _id?: unknown })._id),
+    id: String((row as unknown as { id?: unknown }).id ?? (row as unknown as { _id?: unknown })._id),
     tenant_scope: row.tenantScope,
     slug: row.slug,
     full_name: row.fullName,
@@ -165,7 +165,7 @@ router.patch('/:id', requireAdminApi, async (req: Request, res: Response, next: 
       slug,
     )
 
-    const updated = await TeamMemberModel.findByIdAndUpdate(current.id, nextDoc, { new: true })
+    const updated = await TeamMemberModel.findByIdAndUpdate(current.id, nextDoc, { returnDocument: 'after' })
     if (!updated) throw new ApiError('Team member not found', 404)
     res.json(formatTeamMember(updated))
   } catch (err) {

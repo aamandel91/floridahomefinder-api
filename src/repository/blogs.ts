@@ -112,7 +112,7 @@ export class BlogRepository {
     if (input.meta_keywords !== undefined) updateData.metaKeywords = input.meta_keywords
     if (input.published_at !== undefined) updateData.publishedAt = input.published_at
 
-    const blog = await BlogModel.findByIdAndUpdate(_id, updateData, { new: true }).lean()
+    const blog = await BlogModel.findByIdAndUpdate(_id, updateData, { returnDocument: 'after' }).lean()
     if (!blog) throw new ApiError('Blog not found', { status: 404 })
 
     return this.formatBlog(blog)
@@ -190,7 +190,7 @@ export class BlogRepository {
     const tag = await BlogTagModel.findOneAndUpdate(
       { slug },
       { $setOnInsert: { name, slug, createdAt: new Date() }, $inc: { usageCount: 1 } },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     ).lean()
     return this.formatTag(tag!)
   }
@@ -207,7 +207,7 @@ export class BlogRepository {
         $setOnInsert: { name, slug, description, createdAt: new Date() },
         $inc: { usageCount: 1 },
       },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     ).lean()
     return this.formatCategory(category!)
   }
@@ -282,7 +282,8 @@ export class BlogRepository {
     return rows.map((b) => this.formatBlog(b))
   }
 
-  private formatBlog(blog: Record<string, unknown>): Blog {
+  private formatBlog(lean: object): Blog {
+    const blog = lean as Record<string, unknown>
     const id = blog._id ?? blog.id
     return {
       id: blogDocumentId(id),
@@ -312,7 +313,8 @@ export class BlogRepository {
     }
   }
 
-  private formatTag(doc: Record<string, unknown>): BlogTag {
+  private formatTag(lean: object): BlogTag {
+    const doc = lean as Record<string, unknown>
     const id = doc._id ?? doc.id
     return {
       id: parseInt(String(id).slice(-8), 16),
@@ -323,7 +325,8 @@ export class BlogRepository {
     }
   }
 
-  private formatCategory(doc: Record<string, unknown>): BlogCategory {
+  private formatCategory(lean: object): BlogCategory {
+    const doc = lean as Record<string, unknown>
     const id = doc._id ?? doc.id
     return {
       id: parseInt(String(id).slice(-8), 16),

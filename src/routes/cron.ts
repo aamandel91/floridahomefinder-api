@@ -782,7 +782,7 @@ router.post('/city-counts-sync', requireCronSecret, async (req: Request, res: Re
             status: 'published',
           },
         },
-        { upsert: true, new: true },
+        { upsert: true, returnDocument: 'after' },
       )
 
       results.push({ city: entry.name, count, seeded })
@@ -1161,7 +1161,7 @@ router.post(
               status: 'published',
             },
           },
-          { upsert: true, new: true },
+          { upsert: true, returnDocument: 'after' },
         )
 
         results.push({
@@ -1570,7 +1570,7 @@ router.post(
               syncedAt: new Date(),
             },
           },
-          { upsert: true, new: true },
+          { upsert: true, returnDocument: 'after' },
         )
 
         results.push({

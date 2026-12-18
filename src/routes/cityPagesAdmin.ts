@@ -235,7 +235,7 @@ router.put('/:slug', async (req: Request, res: Response, next: NextFunction) => 
     const update: Record<string, unknown> = {}
     if (Object.keys($set).length) update.$set = $set
     if (Object.keys($unset).length) update.$unset = $unset
-    const city = await MlsCityModel.findOneAndUpdate({ slug: req.params.slug }, update, { new: true })
+    const city = await MlsCityModel.findOneAndUpdate({ slug: req.params.slug }, update, { returnDocument: 'after' })
       .select('slug')
       .lean()
     if (!city) {

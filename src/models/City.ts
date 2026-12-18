@@ -172,7 +172,6 @@ const CitySchema = new Schema<ICity>(
   },
 )
 
-CitySchema.index({ slug: 1 })
 CitySchema.index({ status: 1, county: 1, orderIndex: 1 })
 CitySchema.index({ featured: 1 })
 CitySchema.index({ county: 1 })

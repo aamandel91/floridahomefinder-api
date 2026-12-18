@@ -73,7 +73,7 @@ export class CitiesRepository {
     const doc = await AreaModel.findByIdAndUpdate(
       toObjectId(id),
       { $set: update },
-      { new: true },
+      { returnDocument: 'after' },
     )
     return doc ? this.format(doc.toObject() as unknown as Record<string, unknown>) : null
   }

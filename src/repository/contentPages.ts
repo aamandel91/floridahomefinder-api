@@ -80,7 +80,7 @@ export class ContentPagesRepository {
     const page = await ContentPageModel.findOneAndUpdate(
       { _id: toObjectId(id), orgId: toObjectId(orgId) },
       updateData,
-      { new: true },
+      { returnDocument: 'after' },
     ).lean()
 
     return this.formatPage(page!)
@@ -220,7 +220,8 @@ export class ContentPagesRepository {
     return this.createPage(orgId, input)
   }
 
-  private formatPage(page: Record<string, unknown>): ContentPage {
+  private formatPage(lean: object): ContentPage {
+    const page = lean as Record<string, unknown>
     const id = page._id ?? page.id
     return {
       id: BigInt(String(id)),

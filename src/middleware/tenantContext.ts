@@ -15,7 +15,7 @@ export async function findOrCreateDefaultOrgId(): Promise<string> {
   const created = await OrganizationModel.findOneAndUpdate(
     { slug: 'default' },
     { $setOnInsert: { slug: 'default', name: tenant.brand.siteName } },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   ).select('_id').lean()
   return created!._id.toString()
 }

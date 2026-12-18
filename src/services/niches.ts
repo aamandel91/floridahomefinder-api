@@ -86,7 +86,7 @@ export async function saveNiche(input: SavedNiche): Promise<Niche> {
   const doc = await NicheModel.findOneAndUpdate(
     { slug: input.slug },
     { $set: { ...input, updatedAt: new Date() } },
-    { upsert: true, new: true, lean: true },
+    { upsert: true, returnDocument: 'after', lean: true },
   )
   cache = null
   return fromSaved(doc as SavedNiche, allSubTypes.some((d) => d.slug === input.slug))
