@@ -31,6 +31,11 @@ export interface SubTypeConfig {
 /** Home types a "Condos for sale" niche shows when it names none (same as /{city}/condos). */
 export const CONDO_NICHE_STYLES = ['Condominium', 'Apartment', 'Stock Cooperative']
 
+/** Every Home type in the niche admin but Condos (FHA / VA Approved). */
+export const NON_CONDO_NICHE_STYLES = [
+  'Single Family Residence', 'Townhouse', 'Villa', 'Multi Family', 'Duplex', 'Triplex', 'Quadruplex',
+]
+
 /**
  * Build Repliers search query params from a subtype config.
  * Mirrors buildSubTypeFilters() in frontend/src/services/pageGeneration.ts.
@@ -192,13 +197,16 @@ export const allSubTypes: SubTypeConfig[] = [
   {
     slug: 'fha-approved',
     label: 'FHA Approved',
-    filterType: 'condo',
+    filterType: 'residential',
+    // Every home type but condos (Andy, 2026-12-18), financing accepted FHA.
+    style: NON_CONDO_NICHE_STYLES,
     params: { 'raw.ListingTerms': 'contains:FHA' },
   },
   {
     slug: 'va-approved',
     label: 'VA Approved',
     filterType: 'residential',
+    style: NON_CONDO_NICHE_STYLES,
     params: { 'raw.ListingTerms': 'contains:VaLoan' },
   },
   // Found in listing descriptions (web page-generation.ts has the FAQ copy).
@@ -243,7 +251,8 @@ export const allSubTypes: SubTypeConfig[] = [
     slug: 'fixer-upper-homes',
     label: 'Fixer-Upper Homes',
     filterType: 'residential',
-    params: { overallQuality: ['poor', 'below average'] },
+    // Lots score "poor" on photos too: leave land out (Andy, 2026-12-18).
+    params: { overallQuality: ['poor', 'below average'], propertyType: 'not:Land' },
   },
   { slug: 'rentals', label: 'Rentals', filterType: 'rental' },
   // Month fields set to Seasonal OR "seasonal" in remarks (Andy, 2026-12-17).

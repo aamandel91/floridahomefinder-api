@@ -175,7 +175,7 @@ const mergeOperatorValues = (
  * different AND groups are accumulated (with operator=and:<field>) instead of
  * overwriting — otherwise only the last feature group survives.
  */
-const mergeQueryClause = (
+export const mergeQueryClause = (
   base: Record<string, unknown>,
   choice: Record<string, unknown>,
 ): Record<string, unknown> => {
