@@ -26,3 +26,14 @@ test('usesPhotoScores spots quality params, including admin-saved niches', () =>
   assert.equal(usesPhotoScores({ slug: 'x', label: 'X', filterType: 'residential', params: { minQuality: '5' } }), true)
   assert.equal(usesPhotoScores({ slug: 'y', label: 'Y', filterType: 'condo' }), false)
 })
+
+test('"Condos for sale" niches count condos only unless admin picks home types', () => {
+  const condo = ['Condominium', 'Apartment', 'Stock Cooperative']
+  assert.deepEqual(buildSubTypeFilters(bySlug('pet-friendly-condos')).style, condo)
+  assert.deepEqual(buildSubTypeFilters(bySlug('fha-approved')).style, condo)
+  assert.equal(buildSubTypeFilters(bySlug('pool-homes')).style, undefined)
+  assert.deepEqual(
+    buildSubTypeFilters({ slug: 'x', label: 'X', filterType: 'condo', style: ['Townhouse'] }).style,
+    ['Townhouse'],
+  )
+})

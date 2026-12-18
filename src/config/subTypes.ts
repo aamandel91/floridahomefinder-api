@@ -28,6 +28,9 @@ export interface SubTypeConfig {
   params?: Record<string, string | string[]>
 }
 
+/** Home types a "Condos for sale" niche shows when it names none (same as /{city}/condos). */
+export const CONDO_NICHE_STYLES = ['Condominium', 'Apartment', 'Stock Cooperative']
+
 /**
  * Build Repliers search query params from a subtype config.
  * Mirrors buildSubTypeFilters() in frontend/src/services/pageGeneration.ts.
@@ -55,6 +58,8 @@ export function buildSubTypeFilters(
 
   if (subType.style)
     params.style = Array.isArray(subType.style) ? subType.style : [subType.style]
+  // "Condos for sale" means condos: without this it counted houses too.
+  else if (subType.filterType === 'condo') params.style = CONDO_NICHE_STYLES
   if (subType.minPrice) params.minPrice = subType.minPrice
   if (subType.waterfront) params.waterfront = subType.waterfront
   if (subType.swimmingPool) params.swimmingPool = subType.swimmingPool
