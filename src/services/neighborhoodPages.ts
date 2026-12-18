@@ -428,7 +428,7 @@ export async function splitNeighborhoodName(id: string, mlsName: string): Promis
 export type NeighborhoodPageEdit = Partial<
   Pick<
     INeighborhoodPage,
-    'name' | 'slug' | 'status' | 'kind' | 'writeUp' | 'writeUpStatus' | 'mlsNames' | 'newMlsNames'
+    'name' | 'slug' | 'status' | 'kind' | 'writeUp' | 'writeUpStatus' | 'mlsNames' | 'newMlsNames' | 'seoTitle' | 'seoDescription'
   >
 >
 
@@ -552,6 +552,8 @@ function publicShape(
     medianSoldPriceLong: page.medianSoldPriceLong ?? null,
     salesWindowMonths: buildingSettings.months,
     writeUp: page.writeUpStatus === 'approved' ? (page.writeUp ?? null) : null,
+    seoTitle: page.seoTitle || null,
+    seoDescription: page.seoDescription || null,
     indexable: isIndexable(page, settings, buildingSettings),
     updatedAt: page.updatedAt,
   }
