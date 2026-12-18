@@ -59,6 +59,12 @@ export interface INeighborhoodPage {
    * Empty = the master's name.
    */
   matchWords?: string[]
+  /**
+   * A sub-neighborhood drawn on the map in admin (Andy 2026-12-18): its homes
+   * are the ones inside this outline, not MLS names. `[lng, lat]` rings, the
+   * first ring is the outline. Always has its own page under its master.
+   */
+  boundary?: [number, number][][] | null
   /** Old addresses (merged-away pages, renamed URLs) that redirect here. */
   formerSlugs?: Array<{ citySlug: string; slug: string }>
   activeCount: number
@@ -100,6 +106,7 @@ const NeighborhoodPageSchema = new Schema<INeighborhoodPage>(
     autoMasterKey: { type: String },
     ownPage: { type: Boolean, default: false },
     matchWords: { type: [String], default: [] },
+    boundary: { type: Schema.Types.Mixed, default: null },
     formerSlugs: { type: [{ _id: false, citySlug: String, slug: String }], default: [] },
     activeCount: { type: Number, default: 0 },
     soldCount12m: { type: Number, default: 0 },

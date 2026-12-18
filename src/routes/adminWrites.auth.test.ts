@@ -29,6 +29,7 @@ import analyticsRouter from './analytics.js'
 import adminRouter from './admin.js'
 import adminToolsRouter from './adminTools.js'
 import schoolZonesRouter from './schoolZones.js'
+import neighborhoodPagesRouter from './neighborhoodPages.js'
 import areaPagesAdminRouter from './areaPagesAdmin.js'
 import { requireAdminApi } from '../middleware/auth.js'
 
@@ -93,6 +94,8 @@ const WRITES: Array<[string, string]> = [
   ['POST', '/school-zones/admin/sync'],
   ['GET', '/area-pages-admin/zip'],
   ['PUT', '/area-pages-admin/school/parkland/abc'],
+  ['POST', '/neighborhood-pages/admin/drawn'],
+  ['PUT', '/neighborhood-pages/admin/0123456789abcdef01234567'],
 ]
 
 /** Need a signed-in agent (or a signed client link): 401 otherwise, never a 500. */
@@ -128,6 +131,7 @@ before(async () => {
   app.use('/admin', requireAdminApi, adminToolsRouter)
   app.use('/school-zones', schoolZonesRouter)
   app.use('/area-pages-admin', requireAdminApi, areaPagesAdminRouter)
+  app.use('/neighborhood-pages', neighborhoodPagesRouter)
   server = createServer(app)
   await new Promise<void>((resolve) => server.listen(0, resolve))
   const addr = server.address()
