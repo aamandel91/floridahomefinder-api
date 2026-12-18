@@ -2,6 +2,8 @@ import './testEnv.js'
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import mongoose from 'mongoose'
+import http from 'node:http'
+import crypto from 'node:crypto'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { createMcpServer } from './server.js'
@@ -231,6 +233,83 @@ describe('MCP writes: preview, apply, undo', { skip }, () => {
     const r = await call('apply_change', { change_id: p.json.change_id, confirm: true })
     assert.equal(r.isError, true)
     assert.match(r.text, /Refusing/)
+  })
+
+  it('neighborhood master groups and bulk changes preview, apply and undo', async () => {
+    const pages = db().collection('neighborhood_pages')
+    const page = (name: string, city: string) => ({
+      _id: new mongoose.Types.ObjectId(),
+      citySlug: city.toLowerCase().replace(/ /g, '-'),
+      cityName: city,
+      name,
+      slug: name.toLowerCase().replace(/ /g, '-'),
+      mlsNames: [name.toUpperCase()],
+      status: 'suggested',
+      kind: 'neighborhood',
+      parentId: null,
+    })
+    const master = page('Heron Bay', 'Parkland')
+    const east = page('Heron Bay East', 'Parkland')
+    const two = page('Heron Bay Two', 'Coral Springs')
+    const other = page('Pine Ridge', 'Parkland')
+    await pages.insertMany([master, east, two, other])
+    const ids = [east, two].map((p) => String(p._id))
+
+    // A stand-in website that records which live pages it was asked to rebuild.
+    const rebuilt: string[][] = []
+    const web = http.createServer((req, res) => {
+      let body = ''
+      req.on('data', (c) => (body += c))
+      req.on('end', () => {
+        const paths = JSON.parse(body).paths as string[]
+        rebuilt.push(paths)
+        res.end(JSON.stringify({ revalidated: paths.length }))
+      })
+    })
+    await new Promise<void>((r) => web.listen(0, r))
+    const keys = { JWT_PRIVATE_KEY: process.env['JWT_PRIVATE_KEY'], WEB_URL: process.env['WEB_URL'] }
+    process.env['JWT_PRIVATE_KEY'] = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }) as string
+    process.env['WEB_URL'] = `http://127.0.0.1:${(web.address() as { port: number }).port}`
+
+    const p = await call('set_neighborhood_master', { ids, masterId: String(master._id) })
+    assert.equal(p.isError, false, p.text)
+    assert.equal(await pages.countDocuments({ parentId: master._id }), 0, 'preview changes nothing')
+    const a = await call('apply_change', { change_id: p.json.change_id, confirm: true })
+    assert.equal(a.isError, false, a.text)
+    assert.equal(await pages.countDocuments({ parentId: master._id, parentSource: 'admin' }), 2)
+    assert.match(a.text, /3 live pages refreshed/)
+    assert.deepEqual(rebuilt.pop()?.sort(), ['/coral-springs/heron-bay-two', '/parkland/heron-bay', '/parkland/heron-bay-east'])
+    const listed = await call('neighborhood_pages', { group: 'pages' })
+    assert.deepEqual(listed.json.pages.map((x: { name: string }) => x.name).sort(), ['Heron Bay', 'Pine Ridge'])
+    assert.equal(listed.json.pages.find((x: { name: string }) => x.name === 'Heron Bay').subCount, 2)
+    const u = await call('undo_change', { change_id: p.json.change_id })
+    assert.equal(u.isError, false, u.text)
+    assert.equal((await call('apply_change', { change_id: u.json.change_id, confirm: true })).isError, false)
+    assert.equal(await pages.countDocuments({ parentId: master._id }), 0)
+    assert.equal(rebuilt.pop()?.length, 3, 'undo rebuilds the live pages too')
+
+    // "Add every match now": the preview shows the pages it would move.
+    const m = await call('attach_matching_to_master', { masterId: String(master._id) })
+    assert.equal(m.isError, false, m.text)
+    const shown = m.json.current.map((c: { doc: { name: string } }) => c.doc.name).sort()
+    assert.deepEqual(shown, ['Heron Bay', 'Heron Bay East'], 'same city only, Pine Ridge left out')
+    await call('apply_change', { change_id: m.json.change_id, confirm: true })
+    assert.equal((await pages.findOne({ _id: east._id }))?.['parentId']?.toString(), String(master._id))
+    assert.equal((await pages.findOne({ _id: two._id }))?.['parentId'], null)
+
+    const b = await call('bulk_update_neighborhood_pages', { ids: [String(other._id)], action: 'approve' })
+    await call('apply_change', { change_id: b.json.change_id, confirm: true })
+    assert.equal((await pages.findOne({ _id: other._id }))?.['status'], 'approved')
+    const bu = await call('undo_change', { change_id: b.json.change_id })
+    await call('apply_change', { change_id: bu.json.change_id, confirm: true })
+    assert.equal((await pages.findOne({ _id: other._id }))?.['status'], 'suggested')
+    assert.deepEqual(rebuilt.pop(), ['/parkland/pine-ridge'])
+
+    web.close()
+    for (const [k, v] of Object.entries(keys)) {
+      if (v == null) delete process.env[k]
+      else process.env[k] = v
+    }
   })
 
   it('list_changes shows the log, newest first', async () => {

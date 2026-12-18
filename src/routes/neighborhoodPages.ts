@@ -96,6 +96,7 @@ router.get('/admin', requireAdminApi, async (req: Request, res: Response, next: 
         q: typeof q['q'] === 'string' ? q['q'].slice(0, 100) : undefined,
         group: typeof q['group'] === 'string' ? q['group'] : undefined,
         parentId: typeof q['parent'] === 'string' && /^[a-f0-9]{24}$/.test(q['parent']) ? q['parent'] : undefined,
+        limit: Number(q['limit']) || undefined,
       }),
     )
   } catch (err) {

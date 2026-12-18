@@ -6,15 +6,21 @@ import { ZipProfileModel } from '../../models/ZipProfile.js'
 import { activeCities, slugify } from '../../config/activeMarkets.js'
 import { countySlugToName } from '../../validate/stats.js'
 import {
+  attachMatchingPages,
+  bulkUpdateNeighborhoodPages,
   getCondoBuildingPagesSettings,
+  NEIGHBORHOOD_BULK_ACTIONS,
+  setNeighborhoodParent,
   getNeighborhoodPagesSettings,
   listNeighborhoodPagesForAdmin,
+  matchingPageIds,
   mergeNeighborhoodPages,
   saveCondoBuildingPagesSettings,
   saveNeighborhoodPagesSettings,
   splitNeighborhoodName,
   updateNeighborhoodPage,
 } from '../../services/neighborhoodPages.js'
+import { neighborhoodPagePaths, rebuildWebPages } from '../../lib/webPageRebuild.js'
 import type { McpContext } from '../context.js'
 import { serverSite } from '../site.js'
 import { jsonResult, assertWrite, clampLimit, type McpAuth } from './helpers.js'
@@ -43,6 +49,15 @@ function unwrap<T>(r: T | { result: T }): T {
 }
 
 const kindLabel = { neighborhood: 'neighborhood', building: 'condo building' }
+
+/**
+ * Rebuild the live pages a change touched (paths read before it, plus these
+ * pages and their masters now), so the site shows it right away.
+ */
+async function refreshLive(before: string[], ids: unknown[]): Promise<string> {
+  const n = await rebuildWebPages([...before, ...(await neighborhoodPagePaths(ids))])
+  return n == null ? 'not refreshed now: the live pages update within a day' : `${n} live pages refreshed`
+}
 
 export function registerMarketPageTools(server: McpServer, _ctx: McpContext, auth: McpAuth): void {
   const actor = () => `mcp:${auth.keyName ?? 'api-key'}`
@@ -115,20 +130,27 @@ export function registerMarketPageTools(server: McpServer, _ctx: McpContext, aut
       title: 'Neighborhood and condo building pages',
       description:
         'MLS neighborhood and condo building pages with status (suggested, approved, excluded), stats, whether they ' +
-        'meet the price/inventory floors and are indexed. Filter by city, status, kind or text. Also returns the floors.',
+        'meet the price/inventory floors and are indexed. Filter by city, status, kind or text. Also returns the floors. ' +
+        'Each page shows its master community (parentName) and how many sub-neighborhoods it has (subCount). A ' +
+        "sub-neighborhood has no page of its own: its address goes to its master's page.",
       inputSchema: {
         city: z.string().optional().describe('City name or slug'),
         status: z.enum(['suggested', 'approved', 'excluded']).optional(),
         kind: z.enum(['neighborhood', 'building']).optional(),
         qualifies: z.boolean().optional().describe('Only pages that meet the floors'),
         q: z.string().optional(),
+        group: z
+          .enum(['pages', 'master', 'sub', 'none'])
+          .optional()
+          .describe('pages: masters and stand-alone pages (one row per live page); master: has sub-neighborhoods; sub: under a master; none: neither'),
+        masterId: z.string().regex(/^[a-f0-9]{24}$/).optional().describe("Only this master's sub-neighborhoods"),
         limit: z.number().int().min(1).max(500).optional(),
       },
     },
-    async ({ city, status, kind, qualifies, q, limit }) => {
+    async ({ city, status, kind, qualifies, q, group, masterId, limit }) => {
       const citySlug = city ? (await resolveCity(city))?.slug ?? slugify(city) : undefined
-      const res = await listNeighborhoodPagesForAdmin({ citySlug, status, kind, qualifies, q })
       const max = clampLimit(limit, 100, 500)
+      const res = await listNeighborhoodPagesForAdmin({ citySlug, status, kind, qualifies, q, group, parentId: masterId, limit: max })
       return jsonResult({
         settings: res.settings,
         buildingSettings: res.buildingSettings,
@@ -142,7 +164,9 @@ export function registerMarketPageTools(server: McpServer, _ctx: McpContext, aut
     'update_neighborhood_page',
     {
       title: 'Change a neighborhood or building page',
-      description: 'Approve, exclude or rename a page, change its URL slug, kind, write-up, or which MLS spellings it covers.',
+      description:
+        'Approve, exclude or rename a page, change its URL slug, kind, write-up, or which MLS spellings it covers. ' +
+        "On a master community, matchWords are the words that put new MLS names under it in the nightly check.",
       inputSchema: {
         id: z.string(),
         name: z.string().min(2).max(120).optional(),
@@ -152,14 +176,16 @@ export function registerMarketPageTools(server: McpServer, _ctx: McpContext, aut
         writeUp: z.string().max(10000).optional(),
         writeUpStatus: z.enum(['none', 'draft', 'approved']).optional(),
         mlsNames: z.array(z.string()).min(1).max(50).optional(),
+        matchWords: z.array(z.string().trim().min(3).max(60)).max(20).optional(),
       },
     },
     async ({ id, ...edit }) => {
       assertWrite(auth)
+      const was = await neighborhoodPagePaths([id])
       const r = await updateNeighborhoodPage(id, edit as never, actor())
       if (!r) throw new Error('No page with this id')
       if ('error' in r) throw new Error(r.error)
-      return jsonResult({ updated: r })
+      return jsonResult({ updated: r, livePages: await refreshLive(was, [id]) })
     },
   )
 
@@ -172,9 +198,73 @@ export function registerMarketPageTools(server: McpServer, _ctx: McpContext, aut
     },
     async ({ targetId, sourceIds }) => {
       assertWrite(auth)
+      // The merged-away addresses now redirect to the page kept.
+      const was = await neighborhoodPagePaths([targetId, ...sourceIds])
       const r = await mergeNeighborhoodPages(targetId, sourceIds)
       if (!r) throw new Error('No target page with this id')
-      return jsonResult({ merged: r })
+      return jsonResult({ merged: r, livePages: await refreshLive(was, [targetId]) })
+    },
+  )
+
+  server.registerTool(
+    'set_neighborhood_master',
+    {
+      title: 'Put neighborhood pages under a master community',
+      description:
+        'One page per master community (Heron Bay over Heron Bay East, The Falls at Heron Bay, ...): the master page ' +
+        "shows every sub-neighborhood's homes, in any city, and a sub's address goes to the master. masterId: the " +
+        'master (any page in any city that is not itself under one), or null to take the pages off their master. To ' +
+        'make a sub the new master, pass the old master and its other subs as ids. The nightly MLS check never undoes ' +
+        "this. Counts update on apply.",
+      inputSchema: {
+        ids: z.array(z.string().regex(/^[a-f0-9]{24}$/)).min(1).max(500),
+        masterId: z.string().regex(/^[a-f0-9]{24}$/).nullable(),
+      },
+    },
+    async ({ ids, masterId }) => {
+      assertWrite(auth)
+      const was = await neighborhoodPagePaths(ids)
+      const r = await setNeighborhoodParent(ids, masterId)
+      if ('error' in r) throw new Error(r.error)
+      return jsonResult({ ...r, livePages: await refreshLive(was, [...ids, masterId]) })
+    },
+  )
+
+  server.registerTool(
+    'attach_matching_to_master',
+    {
+      title: "Put every page with a master's match words under it",
+      description:
+        "Admin \"Add every match now\": every page in the master's cities whose name or MLS names have its match words " +
+        '(or its name) goes under it. Pages already under a master, masters and excluded pages stay put. The preview ' +
+        'lists the pages it would move.',
+      inputSchema: { masterId: z.string().regex(/^[a-f0-9]{24}$/) },
+    },
+    async ({ masterId }) => {
+      assertWrite(auth)
+      const found = await matchingPageIds(masterId)
+      const r = await attachMatchingPages(masterId)
+      if ('error' in r) throw new Error(r.error)
+      return jsonResult({ ...r, livePages: await refreshLive([], [masterId, ...('ids' in found ? found.ids : [])]) })
+    },
+  )
+
+  server.registerTool(
+    'bulk_update_neighborhood_pages',
+    {
+      title: 'Change many neighborhood pages at once',
+      description:
+        'One change to up to 500 pages: approve (make live), exclude (take off the site), review (back to suggested), ' +
+        'kind-neighborhood, kind-building, or approve-write-up (only pages that have a write-up).',
+      inputSchema: {
+        ids: z.array(z.string().regex(/^[a-f0-9]{24}$/)).min(1).max(500),
+        action: z.enum(NEIGHBORHOOD_BULK_ACTIONS),
+      },
+    },
+    async ({ ids, action }) => {
+      assertWrite(auth)
+      const r = await bulkUpdateNeighborhoodPages(ids, action, actor())
+      return jsonResult({ ...r, livePages: await refreshLive([], ids) })
     },
   )
 
@@ -189,7 +279,7 @@ export function registerMarketPageTools(server: McpServer, _ctx: McpContext, aut
       assertWrite(auth)
       const r = await splitNeighborhoodName(id, mlsName)
       if (!r) throw new Error('Page not found, the spelling is not on it, or it is the only spelling')
-      return jsonResult({ newPage: r })
+      return jsonResult({ newPage: r, livePages: await refreshLive([], [id]) })
     },
   )
 
