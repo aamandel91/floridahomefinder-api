@@ -310,6 +310,10 @@ export class BlogRepository {
       published_at: blog.publishedAt ? new Date(blog.publishedAt as Date) : null,
       created_at: new Date(blog.createdAt as Date),
       updated_at: new Date(blog.updatedAt as Date),
+      faq: ((blog.faq as { question: string; answer: string }[]) ?? []).map((f) => ({
+        question: f.question,
+        answer: f.answer,
+      })),
     }
   }
 
