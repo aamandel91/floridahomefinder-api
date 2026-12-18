@@ -53,7 +53,6 @@
     "addresser": "github:Repliers-io/addresser",
     "axios": "^1.15.2",
     "bcryptjs": "^3.0.3",
-    "cloud-pine": "^2.0.1",
     "cloudinary": "^2.8.0",
     "compression": "^1.8.0",
     "cookie-parser": "^1.4.7",
@@ -81,7 +80,6 @@
     "pino": "^9.6.0",
     "pino-pretty": "^13.0.0",
     "polygon-clipping": "^0.15.7",
-    "swagger-jsdoc": "^6.2.8",
     "swagger-ui-express": "^5.0.1",
     "web-push": "^3.6.7",
     "xss": "^1.0.15",
@@ -102,13 +100,12 @@
     "@types/node": "^20.17.47",
     "@types/node-cron": "^3.0.11",
     "@types/nodemailer": "^8.0.2",
-    "@types/swagger-jsdoc": "^6.0.4",
     "@types/swagger-ui-express": "^4.1.8",
     "@types/web-push": "^3.6.4",
     "concurrently": "^9.1.2",
     "cross-env": "^7.0.3",
     "nodemon": "^3.1.10",
-    "rimraf": "^6.0.1",
+    "rimraf": "^6.1.5",
     "ts-node": "^11.0.0-beta.1",
     "tsx": "^4.23.11",
     "typescript": "^5.8.3"
@@ -116,6 +113,9 @@
   "overrides": {
     "mongoose": {
       "mongodb": "^6.22.0"
+    },
+    "nodemon": {
+      "minimatch": "^11.0.8"
     }
   }
 }
