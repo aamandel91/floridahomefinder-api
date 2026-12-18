@@ -186,8 +186,8 @@ router.put('/', async (req: Request, res: Response, next: NextFunction) => {
     let rule
     try {
       rule = value.id
-        ? await LeadTagRuleModel.findByIdAndUpdate(value.id, update, { new: true, runValidators: true }).lean()
-        : await LeadTagRuleModel.findOneAndUpdate(filter, update, { upsert: true, new: true, runValidators: true }).lean()
+        ? await LeadTagRuleModel.findByIdAndUpdate(value.id, update, { returnDocument: 'after', runValidators: true }).lean()
+        : await LeadTagRuleModel.findOneAndUpdate(filter, update, { upsert: true, returnDocument: 'after', runValidators: true }).lean()
     } catch (err) {
       if ((err as { code?: number }).code === 11000) {
         return res.status(400).json({ error: 'This page already has tags for those forms. Edit that row instead.' })

@@ -117,7 +117,6 @@ const CmaReportSchema = new Schema<ICmaReport>(
   },
 )
 
-CmaReportSchema.index({ token: 1 }, { unique: true })
 CmaReportSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 })
 
 export const CmaReportModel: Model<ICmaReport> =

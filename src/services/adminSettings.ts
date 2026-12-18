@@ -64,7 +64,7 @@ export default class AdminSettingsService {
       const record = await AdminSettingModel.findOneAndUpdate(
         { key },
         { value, updatedBy },
-        { new: true, upsert: true },
+        { returnDocument: 'after', upsert: true },
       ).lean()
       return record ? this.mapRecord(record) : null
     } catch (err) {

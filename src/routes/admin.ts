@@ -907,7 +907,7 @@ router.patch(
       }
 
       const user = await AdminUserModel.findByIdAndUpdate(id, updates, {
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
       })
         .select('email firstName lastName role createdAt updatedAt')

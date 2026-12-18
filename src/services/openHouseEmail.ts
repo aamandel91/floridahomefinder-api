@@ -15,6 +15,7 @@
  * Admin switch: openHouseEmails.
  */
 import { tenant as backendTenant } from '../config/tenant.config.js'
+import type { Types } from 'mongoose'
 import { SavedSearchModel } from '../models/SavedSearch.js'
 import { SiteUserModel } from '../models/SiteUser.js'
 import { applyClubCommunityScope } from '../lib/clubCommunityScope.js'
@@ -171,7 +172,7 @@ async function runOpenHouseEmails(
 ): Promise<OpenHouseRunResult> {
   const searches = await SavedSearchModel.find(
     {
-      userId: { $in: users.map((u) => u._id) },
+      userId: { $in: users.map((u) => u._id as Types.ObjectId) },
       deliveryMode: 'site_digest',
       deliveryStatus: 'active',
       pausedReason: { $in: [null, ''] },

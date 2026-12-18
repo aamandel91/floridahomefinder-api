@@ -61,7 +61,7 @@ export class OrganizationRepository {
     const org = await OrganizationModel.findByIdAndUpdate(
       toObjectId(id),
       updateData,
-      { new: true },
+      { returnDocument: 'after' },
     ).lean()
 
     return this.formatOrganization(org!)
@@ -99,7 +99,7 @@ export class OrganizationRepository {
     const member = await OrganizationMemberModel.findOneAndUpdate(
       { orgId: toObjectId(orgId), email },
       { role },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean()
     return this.formatMember(member!)
   }
@@ -146,7 +146,7 @@ export class OrganizationRepository {
     const invitation = await InvitationModel.findOneAndUpdate(
       { token },
       { acceptedAt: new Date() },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean()
     return this.formatInvitation(invitation!)
   }
@@ -174,7 +174,8 @@ export class OrganizationRepository {
     return agent ? this.formatAgent(agent) : null
   }
 
-  private formatOrganization(doc: Record<string, unknown>): Organization {
+  private formatOrganization(lean: object): Organization {
+    const doc = lean as Record<string, unknown>
     const id = doc._id ?? doc.id
     return {
       id: BigInt(String(id)),
@@ -195,7 +196,8 @@ export class OrganizationRepository {
     }
   }
 
-  private formatMember(doc: Record<string, unknown>): OrganizationMember {
+  private formatMember(lean: object): OrganizationMember {
+    const doc = lean as Record<string, unknown>
     const id = doc._id ?? doc.id
     return {
       id: BigInt(String(id)),
@@ -209,7 +211,8 @@ export class OrganizationRepository {
     }
   }
 
-  private formatInvitation(doc: Record<string, unknown>): Invitation {
+  private formatInvitation(lean: object): Invitation {
+    const doc = lean as Record<string, unknown>
     const id = doc._id ?? doc.id
     return {
       id: BigInt(String(id)),
@@ -224,7 +227,8 @@ export class OrganizationRepository {
     }
   }
 
-  private formatAgent(doc: Record<string, unknown>): AgentSubdomain {
+  private formatAgent(lean: object): AgentSubdomain {
+    const doc = lean as Record<string, unknown>
     const id = doc._id ?? doc.id
     return {
       id: BigInt(String(id)),

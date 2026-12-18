@@ -19,6 +19,7 @@ import type { IMarketTimelineEntry } from '../models/CityMarketStats.js'
 import { ClubModel } from '../models/Club.js'
 import { CommunityAliasModel } from '../models/CommunityAlias.js'
 import type { MergeType } from '../models/CommunityAlias.js'
+import { importSierraPosts, type ImportPost } from '../services/blogImport.js'
 import { activeCities, activeCounties, mlsPlaceName, slugify } from '../config/activeMarkets.js'
 import { countyIsSelected } from '../lib/countyName.js'
 import { PHOTO_SCORE_MIN_COVERAGE, buildSubTypeFilters, usesPhotoScores } from '../config/subTypes.js'
@@ -30,6 +31,7 @@ import { priceSegments, type PriceRange } from '../lib/repliersPriceSegments.js'
 import { ES_SYNC_FIELDS, after429, boundsToMapParam, isListingExcluded } from '../lib/esListingSync.js'
 import { setInRedis, invalidatePattern, getFromRedis, setListingSingleInRedis } from '../lib/listingsRedisCache.js'
 import { refreshListingSitemapEsCache } from '../services/listingSitemapEs.js'
+import { redisAvailable } from '../providers/redis.js'
 import { runSoldListingIndexSync } from '../services/soldListingIndex.js'
 import { syncAllNeighborhoodPages } from '../services/neighborhoodPages.js'
 import { syncZipProfiles } from '../services/zipProfiles.js'
@@ -130,6 +132,32 @@ function requireCronSecret(req: Request, res: Response, next: () => void) {
  *
  * Auth: x-cron-secret: <CRON_SECRET>
  */
+/**
+ * POST /cron/blog-import: one-time import of the old Sierra blog posts.
+ * Body: { posts: ImportPost[] } (an array, so the global XSS filter leaves the
+ * HTML to cleanPostHtml, which keeps YouTube/Vimeo videos). Send in batches
+ * under the 10 MB body limit. Auth: x-cron-secret: <CRON_SECRET>
+ */
+router.post('/blog-import', requireCronSecret, async (req: Request, res: Response) => {
+  const posts = req.body?.posts
+  if (!Array.isArray(posts) || posts.length === 0) {
+    res.status(400).json({ error: 'Body must be { posts: [...] }' })
+    return
+  }
+  const bad = posts.find(
+    (p: Partial<ImportPost>) => !p?.slug || !p.title || !p.description || !p.content || !p.publishedAt,
+  )
+  if (bad) {
+    res.status(400).json({ error: `Post is missing slug, title, description, content or publishedAt: ${bad?.slug ?? '?'}` })
+    return
+  }
+  try {
+    res.json(await importSierraPosts(posts as ImportPost[]))
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) })
+  }
+})
+
 /**
  * POST /cron/runs — the website's Vercel crons report their runs here.
  * Body: { job, status: 'ok'|'failed', startedAt, finishedAt?, httpStatus?, error?, trigger? }
@@ -491,6 +519,13 @@ router.get('/listings-sync/status', requireCronSecret, async (_req: Request, res
  */
 router.post('/listings-sitemap-es-refresh', requireCronSecret, async (_req, res) => {
   const startedAt = Date.now()
+  // The cache lives in Redis. Without it the full Elasticsearch walk stores
+  // nothing (hourly, plus once per sitemap publish), and the website's
+  // publish builds listing sitemaps from /listings/sitemap instead.
+  if (!redisAvailable()) {
+    res.json({ ok: true, skipped: 'Redis not configured' })
+    return
+  }
   try {
     const meta = await refreshListingSitemapEsCache(elasticsearchListingsService)
     res.json({ ok: true, ...meta, durationMs: Date.now() - startedAt })
@@ -782,7 +817,7 @@ router.post('/city-counts-sync', requireCronSecret, async (req: Request, res: Re
             status: 'published',
           },
         },
-        { upsert: true, new: true },
+        { upsert: true, returnDocument: 'after' },
       )
 
       results.push({ city: entry.name, count, seeded })
@@ -1161,7 +1196,7 @@ router.post(
               status: 'published',
             },
           },
-          { upsert: true, new: true },
+          { upsert: true, returnDocument: 'after' },
         )
 
         results.push({
@@ -1570,7 +1605,7 @@ router.post(
               syncedAt: new Date(),
             },
           },
-          { upsert: true, new: true },
+          { upsert: true, returnDocument: 'after' },
         )
 
         results.push({

@@ -33,7 +33,7 @@ const AREAS = [
     },
     featured: true,
     orderIndex: 0,
-    status: 'published',
+    status: 'published' as const,
     metaTitle: 'Boca Raton Real Estate | Luxury Homes & Country Clubs',
     metaDescription:
       'Explore luxury homes, golf communities, and country clubs in Boca Raton, FL. Browse the latest listings updated in real time.',
@@ -64,7 +64,7 @@ const AREAS = [
     },
     featured: true,
     orderIndex: 1,
-    status: 'published',
+    status: 'published' as const,
     metaTitle: 'Palm Beach Gardens Real Estate | Golf Communities & Homes',
     metaDescription:
       'Find homes in Palm Beach Gardens, FL. Browse golf communities, gated neighborhoods, and luxury real estate near PGA National.',
@@ -96,7 +96,7 @@ const AREAS = [
     },
     featured: true,
     orderIndex: 2,
-    status: 'published',
+    status: 'published' as const,
     metaTitle: 'Coral Springs Real Estate | Homes, Golf & Gated Communities',
     metaDescription:
       'Search homes for sale in Coral Springs, FL. Discover gated communities, golf estates, and family-friendly neighborhoods in Broward County.',
@@ -117,7 +117,7 @@ async function seed() {
     const existing = await AreaModel.findOne({ slug: area.slug })
     if (existing) {
       console.log(`  ↳ Updating existing area: ${area.name}`)
-      await AreaModel.findOneAndUpdate({ slug: area.slug }, { $set: area }, { new: true })
+      await AreaModel.findOneAndUpdate({ slug: area.slug }, { $set: area }, { returnDocument: 'after' })
     } else {
       console.log(`  ↳ Creating new area: ${area.name}`)
       await AreaModel.create(area)

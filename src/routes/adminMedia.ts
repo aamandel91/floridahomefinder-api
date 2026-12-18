@@ -84,6 +84,30 @@ router.post('/media', upload.single('file'), async (req: Request, res: Response,
   }
 })
 
+/**
+ * A signed upload ticket so an admin's browser can send files straight to
+ * Cloudinary (used to copy old Sierra blog photos, which only a browser can
+ * read). Valid for one hour; files keep their own names in fhf/{folder}.
+ */
+router.post('/media/upload-signature', (req: Request, res: Response) => {
+  if (!cloudinaryConfigured()) {
+    return res.status(503).json({ message: 'Cloudinary is not set up on Render.' })
+  }
+  const params = {
+    folder: `fhf/${mediaFolder(req.body?.folder)}`,
+    timestamp: Math.round(Date.now() / 1000),
+    unique_filename: false,
+    use_filename: true,
+  }
+  const signature = cloudinary.utils.api_sign_request(params, process.env['CLOUDINARY_API_SECRET'] || '')
+  res.json({
+    ...params,
+    signature,
+    apiKey: process.env['CLOUDINARY_API_KEY'],
+    uploadUrl: `https://api.cloudinary.com/v1_1/${process.env['CLOUDINARY_CLOUD_NAME']}/image/upload`,
+  })
+})
+
 // Removes the library entry and the Cloudinary file. Pages still using the
 // URL will show a broken image, so the admin page asks first.
 router.delete('/media/:id', async (req: Request, res: Response, next: NextFunction) => {

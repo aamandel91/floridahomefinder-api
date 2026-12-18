@@ -495,7 +495,7 @@ export default class MlsSubdivisionCurationService {
     const doc = await MlsSubdivisionGroupModel.findByIdAndUpdate(
       groupId,
       { $set: { clubId: oid, updatedBy } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean()
     if (!doc) return null
     await SubdivisionContentModel.updateMany(
@@ -942,7 +942,7 @@ export default class MlsSubdivisionCurationService {
             updatedBy,
           },
         },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       )
     }
 
@@ -991,7 +991,7 @@ export default class MlsSubdivisionCurationService {
     const doc = await MlsSubdivisionGroupModel.findByIdAndUpdate(
       id,
       { $set: update },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean()
     if (!doc) return null
 
@@ -1179,7 +1179,7 @@ export default class MlsSubdivisionCurationService {
       ? await SubdivisionContentModel.findByIdAndUpdate(
           existing._id,
           { $set: fields },
-          { new: true }
+          { returnDocument: 'after' }
         ).lean()
       : await SubdivisionContentModel.create(fields)
 

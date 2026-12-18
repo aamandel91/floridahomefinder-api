@@ -122,7 +122,6 @@ const MarketReportSchema = new Schema<IMarketReport>(
   },
 )
 
-MarketReportSchema.index({ token: 1 }, { unique: true })
 MarketReportSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 })
 
 export const MarketReportModel: Model<IMarketReport> =

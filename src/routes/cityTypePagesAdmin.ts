@@ -89,7 +89,7 @@ router.put('/:city/:niche', async (req: Request, res: Response, next: NextFuncti
     const doc = await MlsCityModel.findOneAndUpdate(
       { slug: city },
       { ...(Object.keys($set).length ? { $set } : {}), ...(Object.keys($unset).length ? { $unset } : {}) },
-      { new: true },
+      { returnDocument: 'after' },
     )
       .select('slug')
       .lean()

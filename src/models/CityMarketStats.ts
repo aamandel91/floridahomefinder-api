@@ -62,7 +62,6 @@ const CityMarketStatsSchema = new Schema<ICityMarketStats>(
   },
 )
 
-CityMarketStatsSchema.index({ citySlug: 1 })
 CityMarketStatsSchema.index({ county: 1 })
 
 export const CityMarketStatsModel: Model<ICityMarketStats> =

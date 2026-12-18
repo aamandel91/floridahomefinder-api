@@ -54,7 +54,7 @@ export class NavigationRepository {
     const item = await NavigationItemModel.findOneAndUpdate(
       { _id: toObjectId(id), orgId: toObjectId(orgId) },
       updateData,
-      { new: true },
+      { returnDocument: 'after' },
     ).lean()
 
     return this.formatItem(item!)
@@ -108,7 +108,8 @@ export class NavigationRepository {
     )
   }
 
-  private formatItem(item: Record<string, unknown>): NavigationItem {
+  private formatItem(lean: object): NavigationItem {
+    const item = lean as Record<string, unknown>
     const id = item._id ?? item.id
     return {
       id: BigInt(String(id)),
