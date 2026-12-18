@@ -17,7 +17,9 @@ const MLS_NAME_MAX = 25
 const TRAILING = new RegExp(
   '\\s+(?:' +
     [
-      '(?:unit|un|sec|sect|section|ph|phase|pod|parcel|par|plat|replat|tract|tr|blk|block|bldg|building|no|add|addition|amd|amended|rev|revised|pt|part)(?:[\\s.-]*[a-z0-9]{1,4})?',
+      // The number needs a space or must be digits: "Tr 2", "Sec3", never the
+      // "ace" of "Eagle Trace" or the "c" of "Town Parc".
+      '(?:unit|un|sec|sect|section|ph|phase|pod|parcel|par|plat|replat|tract|tr|blk|block|bldg|building|no|add|addition|amd|amended|rev|revised|pt|part)(?:[\\s.-]+[a-z0-9]{1,4}|\\d{1,4}[a-z]?)?',
       'condo(?:minium)?s?|cond|con|co|pud|pu|sub|subdivision|subd|apts?|in|of|and|at|the',
       '\\d+[a-z]?',
       '[ivx]{1,5}',

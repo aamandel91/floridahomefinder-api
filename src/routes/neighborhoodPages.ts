@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express'
 import joi from 'joi'
 import { requireAdminApi } from '../middleware/auth.js'
+import { cleanBoundary } from '../lib/neighborhoodBoundary.js'
 import {
   getCondoBuildingPagesSettings,
   getNeighborhoodPagesSettings,
@@ -10,6 +11,7 @@ import {
   NEIGHBORHOOD_BULK_ACTIONS,
   bulkUpdateNeighborhoodPages,
   attachMatchingPages,
+  createDrawnSubPage,
   mergeNeighborhoodPages,
   setNeighborhoodParent,
   saveCondoBuildingPagesSettings,
@@ -34,6 +36,7 @@ import {
  *   POST /neighborhood-pages/admin/bulk        admin: { ids, action } one change to many pages
  *   POST /neighborhood-pages/admin/merge       admin: { targetId, sourceIds }
  *   POST /neighborhood-pages/admin/parent      admin: { ids, parentId|null } put under / take off a master community
+ *   POST /neighborhood-pages/admin/drawn       admin: { parentId, name, boundary } a sub-neighborhood drawn on the map
  *   POST /neighborhood-pages/admin/:id/attach-matching   admin: put every page with the master's match words under it
  *   POST /neighborhood-pages/admin/:id/split   admin: { mlsName } moves one spelling to its own page
  *   POST /neighborhood-pages/admin/sync        admin: refresh suggestions + stats now
@@ -74,8 +77,12 @@ const editSchema = joi
     newMlsNames: joi.array().items(joi.string().trim().min(1).max(100)).max(200),
     ownPage: joi.boolean(),
     matchWords: joi.array().items(joi.string().trim().min(3).max(60)).max(20),
+    // Checked by cleanBoundary.
+    boundary: joi.array().max(10),
   })
   .min(1)
+
+const BAD_OUTLINE = 'Draw an outline with at least 3 points in Florida'
 
 router.get('/admin', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -180,6 +187,22 @@ router.post('/admin/parent', requireAdminApi, async (req: Request, res: Response
   }
 })
 
+router.post('/admin/drawn', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { error, value } = joi
+      .object({ parentId: id.required(), name: joi.string().trim().min(2).max(80).required(), boundary: joi.array().max(10).required() })
+      .validate(req.body ?? {})
+    if (error) return res.status(400).json({ error: error.message })
+    const boundary = cleanBoundary(value.boundary)
+    if (!boundary) return res.status(400).json({ error: BAD_OUTLINE })
+    const result = await createDrawnSubPage(value.parentId, value.name, boundary, req.user?.email)
+    if ('error' in result) return res.status(400).json(result)
+    res.json({ page: result })
+  } catch (err) {
+    next(err)
+  }
+})
+
 router.post('/admin/:id/attach-matching', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { error, value } = id.required().validate(req.params['id'])
@@ -211,6 +234,10 @@ router.put('/admin/:id', requireAdminApi, async (req: Request, res: Response, ne
     if (id.validate(req.params['id']).error) return res.status(400).json({ error: 'Invalid id' })
     const { error, value } = editSchema.validate(req.body ?? {})
     if (error) return res.status(400).json({ error: error.message })
+    if (value.boundary) {
+      value.boundary = cleanBoundary(value.boundary)
+      if (!value.boundary) return res.status(400).json({ error: BAD_OUTLINE })
+    }
     const result = await updateNeighborhoodPage(req.params['id']!, value, req.user?.email)
     if (!result) return res.status(404).json({ error: 'Page not found' })
     if ('error' in result) return res.status(409).json(result)
