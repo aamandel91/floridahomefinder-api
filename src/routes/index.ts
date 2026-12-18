@@ -60,6 +60,7 @@ import unsubscribeRouter from './unsubscribe.js'
 import communitiesRouter from './communities.js'
 import walkScoresRouter from './walkScores.js'
 import googleReviewsRouter from './googleReviews.js'
+import zillowReviewsRouter from './zillowReviews.js'
 import exactSearchRouter from './exactSearch.js'
 import suresendRouter from './suresend.js'
 import emailEngagementRouter from './emailEngagement.js'
@@ -156,6 +157,7 @@ router.use('/unsubscribe', unsubscribeRouter)
 router.use('/communities', communitiesRouter)
 router.use('/walk-scores', walkScoresRouter)
 router.use('/google-reviews', googleReviewsRouter)
+router.use('/zillow-reviews', zillowReviewsRouter)
 router.use('/suresend', suresendRouter)
 router.use('/lead-tag-rules', leadTagRulesRouter)
 router.use('/email-engagement', emailEngagementRouter)
