@@ -28,7 +28,9 @@ import { repliersListings } from './instances.js'
 
 // v2 (2026-12-14): rows also carry neighborhood + soldPrice, so the
 // backfill restarts once from the current month to fill them in.
-const STATE_ID = 'sold-sitemap-v2'
+// v3 (2026-12-17): the walk no longer drops sales the MLS marks displayPublic N
+// (about 2 in 3 sales), so the backfill restarts once more to add them.
+const STATE_ID = 'sold-sitemap-v3'
 const RECENT_DAYS = 14
 const RECENT_EVERY_MS = 20 * 60 * 60 * 1000
 const DEFAULT_SINCE = '2016-01-01'
