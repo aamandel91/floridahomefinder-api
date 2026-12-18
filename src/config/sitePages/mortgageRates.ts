@@ -1,7 +1,9 @@
 // Copied from Andy's AgentLoft page /mortgage/current-mortgage-rates-florida (2026-12-18).
-// The page draws this week's Freddie Mac averages above this text once the daily
-// rate sync has data (AgentLoft's rates box was missing). Fixed: $600k 6.5% vs 6.75% is about $99/month, not $96.
-export const MORTGAGE_RATES_MARKDOWN = `Mortgage rates change every day. Sometimes multiple times per day. The weekly national averages show where the market stands right now. But rates alone don't tell the full story. Your actual rate depends on your credit score, loan type, down payment, and the property you're buying.
+// {RATES} draws this week's Freddie Mac averages and the rate history chart
+// (AgentLoft's rates box was missing). Fixed: $600k 6.5% vs 6.75% is about $99/month, not $96.
+export const MORTGAGE_RATES_MARKDOWN = `{RATES}
+
+Mortgage rates change every day. Sometimes multiple times per day. The weekly national averages show where the market stands right now. But rates alone don't tell the full story. Your actual rate depends on your credit score, loan type, down payment, and the property you're buying.
 
 If you're planning to buy in South Florida, understanding how rates work can save you thousands over the life of your loan.
 

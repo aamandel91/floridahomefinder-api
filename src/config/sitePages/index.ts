@@ -12,7 +12,9 @@ import { VA_LOANS_MARKDOWN } from './vaLoans.js'
  * Built-in content pages (Admin > Content Pages). An admin edit is saved in
  * the SitePage collection and replaces the built-in copy; "Reset" deletes it.
  * Admins can also add pages. The text is Markdown; `{LENDER}` becomes the
- * mortgage partner set in Admin > Buttons & Offers.
+ * mortgage partner set in Admin > Buttons & Offers. On a line of its own,
+ * `{RATES}` draws this week's Freddie Mac rates with the rate history chart and
+ * `{LOAN_COMPARE}` the FHA / VA / conventional chart for a $500,000 home.
  *
  * Only sections the website has a route for can hold pages.
  */
