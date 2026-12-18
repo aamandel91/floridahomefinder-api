@@ -31,6 +31,9 @@ export interface Blog {
   published_at: Date | null
   created_at: Date
   updated_at: Date
+
+  /** FAQPage schema entries for the post page. */
+  faq: { question: string; answer: string }[]
 }
 
 /**

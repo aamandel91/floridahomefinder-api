@@ -19,6 +19,7 @@ import type { IMarketTimelineEntry } from '../models/CityMarketStats.js'
 import { ClubModel } from '../models/Club.js'
 import { CommunityAliasModel } from '../models/CommunityAlias.js'
 import type { MergeType } from '../models/CommunityAlias.js'
+import { importSierraPosts, type ImportPost } from '../services/blogImport.js'
 import { activeCities, activeCounties, mlsPlaceName, slugify } from '../config/activeMarkets.js'
 import { countyIsSelected } from '../lib/countyName.js'
 import { PHOTO_SCORE_MIN_COVERAGE, buildSubTypeFilters, usesPhotoScores } from '../config/subTypes.js'
@@ -130,6 +131,32 @@ function requireCronSecret(req: Request, res: Response, next: () => void) {
  *
  * Auth: x-cron-secret: <CRON_SECRET>
  */
+/**
+ * POST /cron/blog-import: one-time import of the old Sierra blog posts.
+ * Body: { posts: ImportPost[] } (an array, so the global XSS filter leaves the
+ * HTML to cleanPostHtml, which keeps YouTube/Vimeo videos). Send in batches
+ * under the 10 MB body limit. Auth: x-cron-secret: <CRON_SECRET>
+ */
+router.post('/blog-import', requireCronSecret, async (req: Request, res: Response) => {
+  const posts = req.body?.posts
+  if (!Array.isArray(posts) || posts.length === 0) {
+    res.status(400).json({ error: 'Body must be { posts: [...] }' })
+    return
+  }
+  const bad = posts.find(
+    (p: Partial<ImportPost>) => !p?.slug || !p.title || !p.description || !p.content || !p.publishedAt,
+  )
+  if (bad) {
+    res.status(400).json({ error: `Post is missing slug, title, description, content or publishedAt: ${bad?.slug ?? '?'}` })
+    return
+  }
+  try {
+    res.json(await importSierraPosts(posts as ImportPost[]))
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) })
+  }
+})
+
 /**
  * POST /cron/runs — the website's Vercel crons report their runs here.
  * Body: { job, status: 'ok'|'failed', startedAt, finishedAt?, httpStatus?, error?, trigger? }

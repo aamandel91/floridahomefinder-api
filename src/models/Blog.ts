@@ -42,6 +42,8 @@ export interface IBlog extends Document {
   rejectedTags: string[]
   autoTaggedAt?: Date
   publishedAt?: Date
+  /** Question/answer pairs shown to Google as FAQPage schema (moved out of old Sierra post bodies). */
+  faq: { question: string; answer: string }[]
   orgId?: mongoose.Types.ObjectId
   createdAt: Date
   updatedAt: Date
@@ -69,6 +71,10 @@ const BlogSchema = new Schema<IBlog>(
     rejectedTags: { type: [String], default: [] },
     autoTaggedAt: { type: Date },
     publishedAt: { type: Date },
+    faq: {
+      type: [{ _id: false, question: { type: String, required: true }, answer: { type: String, required: true } }],
+      default: [],
+    },
     orgId: { type: Schema.Types.ObjectId, ref: 'Organization' },
   },
   {
