@@ -48,6 +48,7 @@ import citiesAdminRouter from './citiesAdmin.js'
 import cityPagesAdminRouter from './cityPagesAdmin.js'
 import cityTypePagesAdminRouter from './cityTypePagesAdmin.js'
 import areaPagesAdminRouter from './areaPagesAdmin.js'
+import { sitePagesAdminRouter, sitePagesPublicRouter } from './sitePages.js'
 import cityHierarchyRouter from './cityHierarchy.js'
 import clubsRouter from './clubs.js'
 import citiesRouter from './cities.js'
@@ -141,6 +142,9 @@ router.use('/cities-admin', citiesAdminRouter)
 router.use('/city-pages-admin', requireAdminApi, cityPagesAdminRouter)
 router.use('/city-type-pages-admin', requireAdminApi, cityTypePagesAdminRouter)
 router.use('/area-pages-admin', requireAdminApi, areaPagesAdminRouter)
+// Content pages (/mortgage ...) and Admin > Content Pages.
+router.use('/site-pages', sitePagesPublicRouter)
+router.use('/site-pages-admin', requireAdminApi, sitePagesAdminRouter)
 router.use('/clubs', clubsRouter)
 router.use('/seo-pages', seoPagesRouter)
 // Hierarchy endpoints under /cities (by-slug, :id/clubs). Mounted before the
