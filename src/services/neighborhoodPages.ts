@@ -28,6 +28,7 @@ import { RplClass, RplLastStatus, RplStandardStatus, RplStatus, RplType } from '
 import { neighborhoodSlug, suggestNeighborhoodGroups } from '../lib/neighborhoodNames.js'
 import { adminSettingsService, repliersListings } from './instances.js'
 import { salesByName, syncNeighborhoodSales, type Sale } from './neighborhoodSales.js'
+import { syncSchoolZonePages } from './schoolZonePages.js'
 
 export const NEIGHBORHOOD_PAGES_SETTINGS_KEY = 'neighborhood_pages'
 export const CONDO_BUILDING_PAGES_SETTINGS_KEY = 'condo_building_pages'
@@ -529,6 +530,12 @@ export function syncAllNeighborhoodPages(): Promise<unknown> {
       } catch (err) {
         results.push({ master: String(masterId), error: err instanceof Error ? err.message : String(err) })
       }
+    }
+    // School attendance zone pages ride the same nightly run (same MLS window).
+    try {
+      results.push({ schoolZones: await syncSchoolZonePages() })
+    } catch (err) {
+      results.push({ schoolZones: { error: err instanceof Error ? err.message : String(err) } })
     }
     return results
   })().finally(() => {

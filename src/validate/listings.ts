@@ -229,6 +229,10 @@ export interface RplListingsSearchDto {
   ['raw.PoolFeatures']?: string | string[]
   /** Private Rooftop Terrace. Rooftop on patio and porch features. */
   ['raw.PatioAndPorchFeatures']?: string | string[]
+  /** School attendance zone pages: the MLS school spellings (repeated = OR). */
+  ['raw.ElementarySchool']?: string | string[]
+  ['raw.MiddleOrJuniorSchool']?: string | string[]
+  ['raw.HighSchool']?: string | string[]
   /** F-15: Pets allowed multi-value (CatsOK, DogsOK). OR of contains: tokens. */
   ['raw.PetsAllowed']?: string | string[]
   /** All Amenities tokens that the amenities parameter cannot match. AND of contains: tokens. */
@@ -463,6 +467,10 @@ export const listingSearchSchemaKeys = {
   ['raw.PoolFeatures']: stringArraySchema,
   // Private Rooftop Terrace — Rooftop on raw.PatioAndPorchFeatures.
   ['raw.PatioAndPorchFeatures']: stringArraySchema,
+  // School attendance zone pages — the MLS school spellings (repeated = OR).
+  ['raw.ElementarySchool']: stringArraySchema,
+  ['raw.MiddleOrJuniorSchool']: stringArraySchema,
+  ['raw.HighSchool']: stringArraySchema,
   // F-15: Pets multi-value (CatsOK, DogsOK) — OR of contains: tokens.
   ['raw.PetsAllowed']: stringArraySchema,
   // All Amenities tokens that the amenities parameter cannot match — AND of contains: tokens.

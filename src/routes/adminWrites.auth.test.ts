@@ -28,6 +28,8 @@ import agentRouter from './agent.js'
 import analyticsRouter from './analytics.js'
 import adminRouter from './admin.js'
 import adminToolsRouter from './adminTools.js'
+import schoolZonesRouter from './schoolZones.js'
+import areaPagesAdminRouter from './areaPagesAdmin.js'
 import { requireAdminApi } from '../middleware/auth.js'
 
 const WRITES: Array<[string, string]> = [
@@ -85,6 +87,12 @@ const WRITES: Array<[string, string]> = [
   ['GET', '/admin/lead-activity'],
   ['GET', '/admin/lead-activity/abc'],
   ['GET', '/admin/reverse-prospecting'],
+  ['GET', '/school-zones/admin'],
+  ['PUT', '/school-zones/admin/abc'],
+  ['POST', '/school-zones/admin/merge'],
+  ['POST', '/school-zones/admin/sync'],
+  ['GET', '/area-pages-admin/zip'],
+  ['PUT', '/area-pages-admin/school/parkland/abc'],
 ]
 
 /** Need a signed-in agent (or a signed client link): 401 otherwise, never a 500. */
@@ -118,6 +126,8 @@ before(async () => {
   app.use('/analytics', analyticsRouter)
   app.use('/admin', requireAdminApi, adminRouter)
   app.use('/admin', requireAdminApi, adminToolsRouter)
+  app.use('/school-zones', schoolZonesRouter)
+  app.use('/area-pages-admin', requireAdminApi, areaPagesAdminRouter)
   server = createServer(app)
   await new Promise<void>((resolve) => server.listen(0, resolve))
   const addr = server.address()

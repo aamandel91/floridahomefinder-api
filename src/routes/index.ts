@@ -40,6 +40,7 @@ import seoMetaTemplatesRouter from './seoMetaTemplates.js'
 import nichesRouter from './niches.js'
 import leadTagRulesRouter from './leadTagRules.js'
 import neighborhoodPagesRouter from './neighborhoodPages.js'
+import schoolZonesRouter from './schoolZones.js'
 import zipsRouter from './zips.js'
 import relatedBlogPostsRouter from './relatedBlogPosts.js'
 import areasRouter from './areas.js'
@@ -128,6 +129,7 @@ router.use('/search', requireSiteOrigin, searchWithSchoolsRouter)
 router.use('/seo-meta-templates', seoMetaTemplatesRouter)
 router.use('/niches', nichesRouter)
 router.use('/neighborhood-pages', neighborhoodPagesRouter)
+router.use('/school-zones', schoolZonesRouter)
 router.use('/zips', zipsRouter)
 router.use('/related-blog-posts', relatedBlogPostsRouter)
 router.use('/areas', areasRouter)
