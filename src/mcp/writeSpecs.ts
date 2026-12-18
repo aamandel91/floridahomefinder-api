@@ -10,7 +10,11 @@ import { REGISTRATION_GATE_KEY } from '../services/registrationGate.js'
 import { HomeValueSubscriptionModel } from '../models/HomeValueSubscription.js'
 import { SavedSearchModel } from '../models/SavedSearch.js'
 import { NeighborhoodPageModel } from '../models/NeighborhoodPage.js'
-import { NEIGHBORHOOD_PAGES_SETTINGS_KEY, CONDO_BUILDING_PAGES_SETTINGS_KEY } from '../services/neighborhoodPages.js'
+import {
+  NEIGHBORHOOD_PAGES_SETTINGS_KEY,
+  CONDO_BUILDING_PAGES_SETTINGS_KEY,
+  matchingPageIds,
+} from '../services/neighborhoodPages.js'
 import { createdIdFrom, oid, type SnapshotTarget, type WriteSpec } from './writes.js'
 
 /**
@@ -132,6 +136,15 @@ function idsIn(model: mongoose.Model<any>, ids: unknown[]): SnapshotTarget[] {
   return ids.flatMap((id) => byId(model, id))
 }
 
+/** These pages, the masters they sit under now, and any extra pages (a new master): their counts change too. */
+async function pagesWithMasters(ids: unknown, extra: unknown[] = []): Promise<SnapshotTarget[]> {
+  const list = (Array.isArray(ids) ? ids : []).filter((id): id is string => typeof id === 'string' && mongoose.Types.ObjectId.isValid(id))
+  const masters: unknown[] = list.length
+    ? await NeighborhoodPageModel.distinct('parentId', { _id: { $in: list.map(oid) }, parentId: { $ne: null } })
+    : []
+  return idsIn(NeighborhoodPageModel, [...new Set([...list, ...extra.filter((x) => typeof x === 'string'), ...masters.map(String)])])
+}
+
 /** Write tools added with the MCP upgrade (2026-12-17). */
 export const NEW_WRITE_SPECS: Record<string, WriteSpec> = {
   // Home value alerts
@@ -186,6 +199,25 @@ export const NEW_WRITE_SPECS: Record<string, WriteSpec> = {
     destructive: true,
     targets: async (a) => idsIn(NeighborhoodPageModel, [a['targetId'], ...((a['sourceIds'] as unknown[]) ?? [])]),
     summary: (a) => `Merge ${(a['sourceIds'] as unknown[])?.length ?? 0} pages into ${a['targetId']}`,
+  },
+  set_neighborhood_master: {
+    targets: (a) => pagesWithMasters(a['ids'], [a['masterId']]),
+    summary: (a) =>
+      a['masterId']
+        ? `Put ${(a['ids'] as unknown[])?.length ?? 0} pages under master ${a['masterId']}`
+        : `Take ${(a['ids'] as unknown[])?.length ?? 0} pages off their master`,
+  },
+  attach_matching_to_master: {
+    targets: async (a) => {
+      if (typeof a['masterId'] !== 'string') return []
+      const found = await matchingPageIds(a['masterId'])
+      return pagesWithMasters('ids' in found ? found.ids : [], [a['masterId']])
+    },
+    summary: (a) => `Put every page with master ${a['masterId']}'s match words under it`,
+  },
+  bulk_update_neighborhood_pages: {
+    targets: async (a) => idsIn(NeighborhoodPageModel, Array.isArray(a['ids']) ? a['ids'] : []),
+    summary: (a) => `${a['action']} on ${(a['ids'] as unknown[])?.length ?? 0} neighborhood pages`,
   },
   split_neighborhood_name: {
     targets: async (a) => byId(NeighborhoodPageModel, a['id']),

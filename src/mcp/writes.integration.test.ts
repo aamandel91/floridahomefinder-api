@@ -233,6 +233,57 @@ describe('MCP writes: preview, apply, undo', { skip }, () => {
     assert.match(r.text, /Refusing/)
   })
 
+  it('neighborhood master groups and bulk changes preview, apply and undo', async () => {
+    const pages = db().collection('neighborhood_pages')
+    const page = (name: string, city: string) => ({
+      _id: new mongoose.Types.ObjectId(),
+      citySlug: city.toLowerCase().replace(/ /g, '-'),
+      cityName: city,
+      name,
+      slug: name.toLowerCase().replace(/ /g, '-'),
+      mlsNames: [name.toUpperCase()],
+      status: 'suggested',
+      kind: 'neighborhood',
+      parentId: null,
+    })
+    const master = page('Heron Bay', 'Parkland')
+    const east = page('Heron Bay East', 'Parkland')
+    const two = page('Heron Bay Two', 'Coral Springs')
+    const other = page('Pine Ridge', 'Parkland')
+    await pages.insertMany([master, east, two, other])
+    const ids = [east, two].map((p) => String(p._id))
+
+    const p = await call('set_neighborhood_master', { ids, masterId: String(master._id) })
+    assert.equal(p.isError, false, p.text)
+    assert.equal(await pages.countDocuments({ parentId: master._id }), 0, 'preview changes nothing')
+    const a = await call('apply_change', { change_id: p.json.change_id, confirm: true })
+    assert.equal(a.isError, false, a.text)
+    assert.equal(await pages.countDocuments({ parentId: master._id, parentSource: 'admin' }), 2)
+    const listed = await call('neighborhood_pages', { group: 'pages' })
+    assert.deepEqual(listed.json.pages.map((x: { name: string }) => x.name).sort(), ['Heron Bay', 'Pine Ridge'])
+    assert.equal(listed.json.pages.find((x: { name: string }) => x.name === 'Heron Bay').subCount, 2)
+    const u = await call('undo_change', { change_id: p.json.change_id })
+    assert.equal(u.isError, false, u.text)
+    assert.equal((await call('apply_change', { change_id: u.json.change_id, confirm: true })).isError, false)
+    assert.equal(await pages.countDocuments({ parentId: master._id }), 0)
+
+    // "Add every match now": the preview shows the pages it would move.
+    const m = await call('attach_matching_to_master', { masterId: String(master._id) })
+    assert.equal(m.isError, false, m.text)
+    const shown = m.json.current.map((c: { doc: { name: string } }) => c.doc.name).sort()
+    assert.deepEqual(shown, ['Heron Bay', 'Heron Bay East'], 'same city only, Pine Ridge left out')
+    await call('apply_change', { change_id: m.json.change_id, confirm: true })
+    assert.equal((await pages.findOne({ _id: east._id }))?.['parentId']?.toString(), String(master._id))
+    assert.equal((await pages.findOne({ _id: two._id }))?.['parentId'], null)
+
+    const b = await call('bulk_update_neighborhood_pages', { ids: [String(other._id)], action: 'approve' })
+    await call('apply_change', { change_id: b.json.change_id, confirm: true })
+    assert.equal((await pages.findOne({ _id: other._id }))?.['status'], 'approved')
+    const bu = await call('undo_change', { change_id: b.json.change_id })
+    await call('apply_change', { change_id: bu.json.change_id, confirm: true })
+    assert.equal((await pages.findOne({ _id: other._id }))?.['status'], 'suggested')
+  })
+
   it('list_changes shows the log, newest first', async () => {
     const r = await call('list_changes', { limit: 5 })
     assert.equal(r.isError, false)

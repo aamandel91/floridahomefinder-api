@@ -466,6 +466,15 @@ function masterFor(names: string[], masters: INeighborhoodPage[]): INeighborhood
  * already under a master, masters and excluded pages stay as they are.
  */
 export async function attachMatchingPages(masterId: string): Promise<{ added: number } | { error: string }> {
+  const found = await matchingPageIds(masterId)
+  if ('error' in found) return found
+  if (!found.ids.length) return { added: 0 }
+  const result = await setNeighborhoodParent(found.ids, masterId)
+  return 'error' in result ? result : { added: result.modified }
+}
+
+/** The pages "Add every match now" would put under this master (also what an MCP preview shows). */
+export async function matchingPageIds(masterId: string): Promise<{ ids: string[] } | { error: string }> {
   const master = await NeighborhoodPageModel.findById(masterId).lean<INeighborhoodPage>()
   if (!master) return { error: 'Master community not found' }
   if (master.parentId) return { error: `"${master.name}" is itself under a master community` }
@@ -481,9 +490,7 @@ export async function attachMatchingPages(masterId: string): Promise<{ added: nu
   const ids = candidates
     .filter((p) => !masterIds.includes(String(p._id)) && masterFor([p.name, ...p.mlsNames], [master]))
     .map((p) => String(p._id))
-  if (!ids.length) return { added: 0 }
-  const result = await setNeighborhoodParent(ids, String(master._id))
-  return 'error' in result ? result : { added: result.modified }
+  return { ids }
 }
 
 export async function syncCityNeighborhoods(
