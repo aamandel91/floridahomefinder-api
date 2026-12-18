@@ -38,8 +38,19 @@ export interface INeighborhoodPage {
    */
   parentId?: mongoose.Types.ObjectId | null
   /**
+   * Who put this page under its master: 'auto' = the nightly sync read it
+   * from the MLS names (and may move it again); 'admin' = a person (or a
+   * master's match words), which the sync never changes.
+   */
+  parentSource?: 'auto' | 'admin' | null
+  /** A master the nightly sync made from a name inside other names ("Polo Club"). */
+  autoMaster?: boolean
+  /** Its key in the sync's grouping, so a rename in admin keeps the same page. */
+  autoMasterKey?: string
+  /**
    * A sub-neighborhood keeps its own page when true; when false its URL
-   * redirects to the master (AgentLoft's merge). Set per sub in admin.
+   * redirects to the master (AgentLoft's merge). Andy 2026-12-18: one page
+   * per master for now, so every sub is false.
    */
   ownPage?: boolean
   /**
@@ -84,6 +95,9 @@ const NeighborhoodPageSchema = new Schema<INeighborhoodPage>(
     kind: { type: String, enum: ['neighborhood', 'building'], default: 'neighborhood' },
     legacySierra: { type: Boolean, default: false },
     parentId: { type: Schema.Types.ObjectId, default: null },
+    parentSource: { type: String, enum: ['auto', 'admin', null], default: null },
+    autoMaster: { type: Boolean, default: false },
+    autoMasterKey: { type: String },
     ownPage: { type: Boolean, default: false },
     matchWords: { type: [String], default: [] },
     formerSlugs: { type: [{ _id: false, citySlug: String, slug: String }], default: [] },
