@@ -3,6 +3,7 @@ import { MlsCityModel } from '../models/City.js'
 import { CityMarketStatsModel } from '../models/CityMarketStats.js'
 import { adminSettingsService } from '../services/instances.js'
 import { getClubCities } from '../lib/clubCommunityScope.js'
+import { offTypeSlugs } from '../lib/cityTypePages.js'
 
 const router = Router()
 
@@ -266,12 +267,12 @@ function newestCityLastmod(...values: Array<Date | string | null | undefined>): 
  * subTypeCounts are the nightly per-niche active counts, so the niche sitemap
  * can list only /{city}/{niche} pages with enough listings.
  *
- * Shape: { entries: Array<{ slug, lastmod, zipCodes, zipCounts, subTypeCounts }>, hiddenSlugs: string[] }
+ * Shape: { entries: Array<{ slug, lastmod, zipCodes, zipCounts, subTypeCounts, offTypes }>, hiddenSlugs: string[] }
  */
 router.get('/sitemap', async (_req: Request, res: Response, next: NextFunction) => {
   try {
     const all = await MlsCityModel.find({ status: 'published' })
-      .select('slug hidden pageDataUpdatedAt listingCountUpdatedAt updatedAt zipCodes zipCounts subTypeCounts neighborhoods.stats.statsUpdatedAt')
+      .select('slug hidden pageDataUpdatedAt listingCountUpdatedAt updatedAt zipCodes zipCounts subTypeCounts typePages neighborhoods.stats.statsUpdatedAt')
       .lean()
     // Hidden city pages (Admin > Cities) leave the sitemap; hiddenSlugs lets
     // the website drop them from its built-in city list too.
@@ -301,6 +302,8 @@ router.get('/sitemap', async (_req: Request, res: Response, next: NextFunction) 
         zipCodes: (c.zipCodes ?? []).filter((zip) => /^\d{5}$/.test(zip)),
         zipCounts: c.zipCounts ?? {},
         subTypeCounts: c.subTypeCounts ?? {},
+        // Admin > City Type Pages: type pages turned off for this city.
+        offTypes: offTypeSlugs(c.typePages),
       }
     })
 

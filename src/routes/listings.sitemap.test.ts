@@ -10,7 +10,7 @@ import { after, before, describe, it } from 'node:test'
 import express from 'express'
 import listingsRouter from './listings.js'
 import { repliersListings } from '../services/instances.js'
-import { resetListingSitemapPlanCache } from '../services/listingSitemap.js'
+import { collectSoldRows, resetListingSitemapPlanCache } from '../services/listingSitemap.js'
 import { getElasticsearchClient } from '../providers/elasticsearch.js'
 import { tenant } from '../config/tenant.config.js'
 import { CURRENT_INQUIRY_MAX_RESULTS, SOLD_INQUIRY_MAX_RESULTS } from '../services/scrubber/soldGate.js'
@@ -139,12 +139,23 @@ repliersListings.search = (async (params: SearchParams) => {
 
   const pageNum = Number(params['pageNum'] || 1)
   const size = Number(params['resultsPerPage'] || 500)
+  const sold = Array.isArray(params['standardStatus']) && params['standardStatus'].includes('Closed')
+  const rows = pageListings(pageNum, size)
   return {
     count: INVENTORY,
     page: pageNum,
     pageSize: size,
     numPages: Math.ceil(INVENTORY / size),
-    listings: pageListings(pageNum, size),
+    listings: sold
+      ? // Most closed sales come back displayPublic N from the MLS.
+        rows.map((r) => ({
+          ...r,
+          standardStatus: 'Closed',
+          status: 'U',
+          soldDate: '2026-03-10',
+          permissions: { ...(r.permissions as Record<string, string>), displayPublic: 'N' },
+        }))
+      : rows,
   }
 }) as typeof repliersListings.search
 
@@ -315,5 +326,15 @@ describe('listings sitemap and search regression', () => {
     assert.equal(body.count, SOLD_INQUIRY_MAX_RESULTS)
     assert.deepEqual(body.listings, [])
     assert.equal(calls.length, 0)
+  })
+
+  it('sold walk keeps sales the MLS marks displayPublic N (2 in 3 sales)', async () => {
+    calls.length = 0
+    const rows = await collectSoldRows([BOARD], '2026-03-01', '2026-03-31')
+    // 1,200 rows minus the hidden-address one and two address twins.
+    assert.ok(rows.length >= 1196, `only ${rows.length} sold rows kept`)
+    const pages = calls.filter((call) => call['listings'] === true)
+    assert.ok(pages.length > 0)
+    assert.ok(pages.every((call) => call['displayPublic'] === undefined && call['displayAddressOnInternet'] === 'Y'))
   })
 })

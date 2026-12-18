@@ -1031,9 +1031,15 @@ router.post(
         // 4. Per-subtype counts and median prices
         const subTypeCounts: Record<string, number> = {}
         const subTypeMedianPrices: Record<string, number> = {}
+        // A count that fails twice keeps last night's number. Dropping it made
+        // the city page stop linking the type (Plantation had 198 single
+        // family homes and 111 pool homes on 2026-12-17 but no stored count).
+        const previous = await MlsCityModel.findOne({ slug })
+          .select('subTypeCounts subTypeMedianPrices')
+          .lean()
         for (const subType of niches) {
           if (!photoScoresCovered && usesPhotoScores(subType)) continue
-          try {
+          for (let attempt = 1; attempt <= 2; attempt++) try {
             const filters = buildSubTypeFilters(subType)
             // buildSubTypeFilters supplies type (sale/lease) + style etc. —
             // spread last so rental/land subtypes override the sale base scope.
@@ -1060,9 +1066,18 @@ router.post(
               const med = stResult.statistics?.listPrice?.med
               if (med) subTypeMedianPrices[subType.slug] = med
             }
+            break
           } catch (stErr: unknown) {
+            if (attempt === 1) {
+              await new Promise((resolve) => setTimeout(resolve, 3_000))
+              continue
+            }
             const msg = stErr instanceof Error ? stErr.message : String(stErr)
             errors.push(`${entry.name}/${subType.slug}: ${msg}`)
+            const lastCount = previous?.subTypeCounts?.[subType.slug]
+            if (lastCount) subTypeCounts[subType.slug] = lastCount
+            const lastMedian = previous?.subTypeMedianPrices?.[subType.slug]
+            if (lastMedian) subTypeMedianPrices[subType.slug] = lastMedian
           }
         }
 

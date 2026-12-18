@@ -55,6 +55,7 @@ import {
   type RankedSitemapRow,
 } from './listingSitemapRows.js'
 import { applySellerFlagsToListing, isIdxWithheld } from './scrubber/sellerFlags.js'
+import { isSoldListing } from './scrubber/soldGate.js'
 import { isPhotoHidden } from './hiddenListingPhotos.js'
 import { StaleOnFailureCache } from './staleOnFailureCache.js'
 import { runAsBackground } from '../lib/repliersContext.js'
@@ -168,17 +169,27 @@ function applySegment(params: Record<string, unknown>, segment: SegmentFilter): 
   if (segment.maxPrice != null) params['maxPrice'] = segment.maxPrice
 }
 
+function isClosedWalk(status: StatusParams): boolean {
+  const std = status['standardStatus']
+  return Array.isArray(std) && std.includes(RplStandardStatus.Closed)
+}
+
 async function repliersSearch(
   segment: SegmentFilter,
   extra: Record<string, unknown>,
   listingType: RplType,
   status: StatusParams,
 ): Promise<Record<string, unknown>> {
+  // The MLS marks about 2 in 3 closed sales displayPublic N (2026-12-17: 30,158
+  // of 90,613 sales in 12 months were Y), yet every sold home has a public page
+  // (scrubber: sold listings are public; only the address flag counts). So the
+  // sold walk does not filter on displayPublic, or the sold sitemap misses most
+  // sales. Active listings keep the filter.
+  const sold = isClosedWalk(status)
   const params: Record<string, unknown> = {
     ...status,
     type: [listingType],
-    displayPublic: RplYesNo.Y,
-    displayInternetEntireListing: RplYesNo.Y,
+    ...(sold ? {} : { displayPublic: RplYesNo.Y, displayInternetEntireListing: RplYesNo.Y }),
     // Hidden-address listings have no indexable URL (see header) — exclude
     // them in the query so `total`/segment counts match emitted URLs.
     displayAddressOnInternet: RplYesNo.Y,
@@ -306,8 +317,11 @@ function toRow(listing: Record<string, unknown>): ListingSitemapRow | null {
   applySellerFlagsToListing(listing as never)
 
   const permissions = listing['permissions'] as Record<string, string> | undefined
-  if (permissions?.['displayPublic'] === RplYesNo.N) return null
-  if (permissions?.['displayInternetEntireListing'] === RplYesNo.N) return null
+  // A sold home's page is public whatever displayPublic says (see repliersSearch).
+  if (!isSoldListing(listing as never)) {
+    if (permissions?.['displayPublic'] === RplYesNo.N) return null
+    if (permissions?.['displayInternetEntireListing'] === RplYesNo.N) return null
+  }
 
   const images = Array.isArray(listing['images']) && !(listing['status'] !== 'A' && isPhotoHidden(mlsNumber))
     ? listing['images'].filter((image): image is string => typeof image === 'string' && image.length > 0).slice(0, 5)

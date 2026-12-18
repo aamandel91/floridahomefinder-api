@@ -1,3 +1,4 @@
+import type { CityTypePageSettings } from '../lib/cityTypePages.js'
 import mongoose, { Schema, Document, Model } from 'mongoose'
 import { defaultSchemaOptions } from './schemaOptions.js'
 
@@ -95,6 +96,8 @@ export interface ICity extends Document {
   hidden: boolean
   /** Admin: a city added from the MLS list, synced nightly along with the built-in cities. */
   addedByAdmin: boolean
+  /** Admin > City Type Pages: per-type on/off, intro and Google text, keyed by niche slug (lib/cityTypePages.ts). */
+  typePages?: Record<string, CityTypePageSettings> | null
   createdAt: Date
   updatedAt: Date
 }
@@ -154,6 +157,7 @@ const CitySchema = new Schema<ICity>(
     lifestyle: { type: Schema.Types.Mixed, default: null },
     hidden: { type: Boolean, default: false },
     addedByAdmin: { type: Boolean, default: false },
+    typePages: { type: Schema.Types.Mixed, default: undefined },
   },
   {
     timestamps: true,

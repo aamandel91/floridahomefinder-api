@@ -7,6 +7,8 @@ import {
   getPublicNeighborhoodPage,
   listNeighborhoodPagesForAdmin,
   listPublicNeighborhoodPages,
+  NEIGHBORHOOD_BULK_ACTIONS,
+  bulkUpdateNeighborhoodPages,
   mergeNeighborhoodPages,
   saveCondoBuildingPagesSettings,
   saveNeighborhoodPagesSettings,
@@ -27,6 +29,7 @@ import {
  *   GET  /neighborhood-pages/admin/building-settings   admin: condo building floor
  *   PUT  /neighborhood-pages/admin/building-settings
  *   PUT  /neighborhood-pages/admin/:id         admin: rename / URL / status / write-up / spellings
+ *   POST /neighborhood-pages/admin/bulk        admin: { ids, action } one change to many pages
  *   POST /neighborhood-pages/admin/merge       admin: { targetId, sourceIds }
  *   POST /neighborhood-pages/admin/:id/split   admin: { mlsName } moves one spelling to its own page
  *   POST /neighborhood-pages/admin/sync        admin: refresh suggestions + stats now
@@ -61,6 +64,8 @@ const editSchema = joi
     kind: joi.string().valid('neighborhood', 'building'),
     writeUp: joi.string().allow('').max(20_000),
     writeUpStatus: joi.string().valid('none', 'draft', 'approved'),
+    seoTitle: joi.string().allow('').max(200),
+    seoDescription: joi.string().allow('').max(400),
     mlsNames: joi.array().items(joi.string().trim().min(1).max(100)).min(1).max(200),
     newMlsNames: joi.array().items(joi.string().trim().min(1).max(100)).max(200),
   })
@@ -122,6 +127,21 @@ router.put('/admin/building-settings', requireAdminApi, async (req: Request, res
 router.post('/admin/sync', requireAdminApi, (_req: Request, res: Response) => {
   void syncAllNeighborhoodPages().catch((err) => console.error('[neighborhood-pages] sync failed', err))
   res.status(202).json({ started: true })
+})
+
+const bulkSchema = joi.object({
+  ids: joi.array().items(id).min(1).max(5000).required(),
+  action: joi.string().valid(...NEIGHBORHOOD_BULK_ACTIONS).required(),
+})
+
+router.post('/admin/bulk', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { error, value } = bulkSchema.validate(req.body ?? {})
+    if (error) return res.status(400).json({ error: error.message })
+    res.json(await bulkUpdateNeighborhoodPages(value.ids, value.action, req.user?.email))
+  } catch (err) {
+    next(err)
+  }
 })
 
 router.post('/admin/merge', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
