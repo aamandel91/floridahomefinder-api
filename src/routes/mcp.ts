@@ -2,14 +2,18 @@ import { Router, Request, Response } from 'express'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { createMcpServer } from '../mcp/server.js'
 import { verifyApiKey, extractBearerToken } from '../mcp/apiKeys.js'
+import { verifyMcpAccessToken, mcpResourceMetadataUrl } from '../mcp/oauth.js'
 import { effectiveScopes } from '../models/ApiKey.js'
 import { hit, REQUESTS_PER_MINUTE } from '../mcp/rateLimit.js'
 
 /**
  * MCP over Streamable HTTP — mounted at /api/mcp.
  *
- * Remote MCP clients (Claude.ai, Claude Code, mcp-remote) connect with:
- *   Authorization: Bearer fc_live_...
+ * Remote MCP clients connect with either:
+ *   Authorization: Bearer fc_live_...   (an MCP key: Claude Code, scripts)
+ *   Authorization: Bearer fc_oat_...    (an OAuth token: Claude chat custom
+ *                                         connectors, see src/mcp/oauth.ts)
+ * Both run as the same MCP key, with its scopes.
  *
  * The transport runs in STATELESS mode (sessionIdGenerator: undefined): a
  * fresh server+transport pair per POST, so no session state is kept between
@@ -25,10 +29,11 @@ const UNAUTHORIZED = {
 }
 
 router.post('/', async (req: Request, res: Response) => {
-  const key = await verifyApiKey(extractBearerToken(req.headers.authorization))
+  const token = extractBearerToken(req.headers.authorization)
+  const key = (await verifyApiKey(token)) ?? (await verifyMcpAccessToken(token))
   if (!key) {
-    // RFC 6750 — tells MCP clients a Bearer token is expected here.
-    res.setHeader('WWW-Authenticate', 'Bearer realm="mcp"')
+    // RFC 6750 + RFC 9728: a Bearer token is expected; OAuth clients start sign-in from resource_metadata.
+    res.setHeader('WWW-Authenticate', `Bearer realm="mcp", resource_metadata="${mcpResourceMetadataUrl()}"`)
     res.status(401).json(UNAUTHORIZED)
     return
   }
