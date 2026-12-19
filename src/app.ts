@@ -9,6 +9,7 @@ import { errorHandler } from './middleware/errorHandler.js'
 import { ApiError } from './lib/errors.js'
 import config from './config.js'
 import { repliersContextMiddleware } from './lib/repliersContext.js'
+import { mcpOAuthRouter } from './mcp/oauth.js'
 
 const app = express()
 
@@ -19,6 +20,11 @@ app.set('trust proxy', 1)
 // Security & compression
 app.use(helmet({ contentSecurityPolicy: false }))
 app.use(compression())
+
+// OAuth for MCP custom connectors (/.well-known/*, /register, /authorize,
+// /token, /revoke, /oauth/approve). Before CORS: Claude's servers and the
+// sign-in page's own form call these; they parse their own bodies.
+app.use(mcpOAuthRouter())
 
 // CORS
 const validOrigins = config.app.cors.validDomains
