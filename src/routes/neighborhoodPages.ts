@@ -162,12 +162,24 @@ router.post('/admin/bulk', requireAdminApi, async (req: Request, res: Response, 
 
 router.post('/admin/merge', requireAdminApi, async (req: Request, res: Response, next: NextFunction) => {
   try {
+    // The final page's name and details come with the merge (Andy 2026-12-18): no merging first, fixing after.
+    const finalSchema = joi.object({
+      name: editSchema.extract('name').required(),
+      ...Object.fromEntries(
+        (['slug', 'kind', 'writeUp', 'writeUpStatus', 'seoTitle', 'seoDescription'] as const).map((k) => [k, editSchema.extract(k)]),
+      ),
+    })
     const { error, value } = joi
-      .object({ targetId: id.required(), sourceIds: joi.array().items(id).min(1).max(50).required() })
+      .object({
+        targetId: id.required(),
+        sourceIds: joi.array().items(id).min(1).max(50).required(),
+        final: finalSchema.required().messages({ 'any.required': 'Pick the final page name before merging' }),
+      })
       .validate(req.body ?? {})
     if (error) return res.status(400).json({ error: error.message })
-    const page = await mergeNeighborhoodPages(value.targetId, value.sourceIds)
+    const page = await mergeNeighborhoodPages(value.targetId, value.sourceIds, value.final, req.user?.email)
     if (!page) return res.status(404).json({ error: 'Page not found' })
+    if ('error' in page) return res.status(409).json(page)
     res.json({ page })
   } catch (err) {
     next(err)

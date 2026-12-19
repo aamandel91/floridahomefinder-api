@@ -197,14 +197,25 @@ export const NEW_WRITE_SPECS: Record<string, WriteSpec> = {
   },
   merge_neighborhood_pages: {
     destructive: true,
-    targets: async (a) => idsIn(NeighborhoodPageModel, [a['targetId'], ...((a['sourceIds'] as unknown[]) ?? [])]),
-    summary: (a) => `Merge ${(a['sourceIds'] as unknown[])?.length ?? 0} pages into ${a['targetId']}`,
+    // The pages, their masters, and the merged pages' sub-neighborhoods (they move to the page kept).
+    targets: async (a) => {
+      const ids = [a['targetId'], ...((a['sourceIds'] as unknown[]) ?? [])].filter(
+        (x): x is string => typeof x === 'string' && mongoose.Types.ObjectId.isValid(x),
+      )
+      const subs: unknown[] = ids.length ? await NeighborhoodPageModel.distinct('_id', { parentId: { $in: ids.map(oid) } }) : []
+      return pagesWithMasters([...ids, ...subs.map(String)])
+    },
+    summary: (a) => `Merge ${(a['sourceIds'] as unknown[])?.length ?? 0} pages into ${a['targetId']} as "${a['name']}"`,
   },
   set_neighborhood_master: {
-    targets: (a) => pagesWithMasters(a['ids'], [a['masterId']]),
+    targets: async (a) => {
+      // Checked here so the preview, not the apply, asks for it (Andy 2026-12-18: name first, then group).
+      if (a['masterId'] && !a['masterName']) throw new Error("Pick the master page's final name first (masterName)")
+      return pagesWithMasters(a['ids'], [a['masterId']])
+    },
     summary: (a) =>
       a['masterId']
-        ? `Put ${(a['ids'] as unknown[])?.length ?? 0} pages under master ${a['masterId']}`
+        ? `Put ${(a['ids'] as unknown[])?.length ?? 0} pages under master ${a['masterId']}, named "${a['masterName']}"`
         : `Take ${(a['ids'] as unknown[])?.length ?? 0} pages off their master`,
   },
   attach_matching_to_master: {

@@ -730,7 +730,20 @@ export function syncAllNeighborhoodPages(): Promise<unknown> {
 
 // ── Admin edits ────────────────────────────────────────────────────────────
 
-export async function mergeNeighborhoodPages(targetId: string, sourceIds: string[]): Promise<INeighborhoodPage | null> {
+/**
+ * The page a merge leaves (Andy 2026-12-18): chosen before anything merges,
+ * so nobody has to go back and fix the name and details after.
+ */
+export type MergeFinalPage = Pick<NeighborhoodPageEdit, 'slug' | 'kind' | 'writeUp' | 'writeUpStatus' | 'seoTitle' | 'seoDescription'> & {
+  name: string
+}
+
+export async function mergeNeighborhoodPages(
+  targetId: string,
+  sourceIds: string[],
+  final: MergeFinalPage,
+  reviewedBy?: string,
+): Promise<INeighborhoodPage | { error: string } | null> {
   const sources = await NeighborhoodPageModel.find({ _id: { $in: sourceIds } }).lean<INeighborhoodPage[]>()
   const target = await NeighborhoodPageModel.findById(targetId)
   if (!target) return null
@@ -738,6 +751,15 @@ export async function mergeNeighborhoodPages(targetId: string, sourceIds: string
   const others = target.boundary
     ? []
     : sources.filter((s) => String(s._id) !== String(target._id) && s.citySlug === target.citySlug && !s.boundary)
+  // The final URL may be one of the merged pages' (they go away); any other page's is refused before anything changes.
+  if (final.slug && final.slug !== target.slug) {
+    const taken = await NeighborhoodPageModel.exists({
+      citySlug: target.citySlug,
+      slug: final.slug,
+      _id: { $nin: [target._id, ...others.map((o) => o._id)] },
+    })
+    if (taken) return { error: 'Another page in this city already uses that URL' }
+  }
   target.mlsNames = [...new Set([...target.mlsNames, ...others.flatMap((s) => s.mlsNames)])]
   target.activeCount += others.reduce((sum, s) => sum + (s.activeCount ?? 0), 0)
   // Their old addresses redirect to the page kept (AgentLoft does the same).
@@ -755,12 +777,22 @@ export async function mergeNeighborhoodPages(targetId: string, sourceIds: string
     { $set: { parentId: target.parentId ? null : target._id } },
   )
   await NeighborhoodPageModel.deleteMany({ _id: { $in: gone } })
+  // The name and details picked for the page kept. A merged page's old URL
+  // taken by the kept page is no longer a redirect.
+  const kept = await updateNeighborhoodPage(String(target._id), final, reviewedBy)
+  if (final.slug) {
+    await NeighborhoodPageModel.updateOne(
+      { _id: target._id },
+      { $pull: { formerSlugs: { citySlug: target.citySlug, slug: final.slug } } },
+    )
+  }
   if (target.parentId) {
     await refreshMasterStats(target.parentId).catch((err) =>
       console.warn('[neighborhood-pages] master stats refresh failed; nightly sync will redo it', err),
     )
   }
-  return target.toObject() as INeighborhoodPage
+  if (kept && 'error' in kept) return kept
+  return (await NeighborhoodPageModel.findById(target._id).lean<INeighborhoodPage>())!
 }
 
 /**

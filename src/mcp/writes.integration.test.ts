@@ -271,7 +271,10 @@ describe('MCP writes: preview, apply, undo', { skip }, () => {
     process.env['JWT_PRIVATE_KEY'] = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }) as string
     process.env['WEB_URL'] = `http://127.0.0.1:${(web.address() as { port: number }).port}`
 
-    const p = await call('set_neighborhood_master', { ids, masterId: String(master._id) })
+    const noName = await call('set_neighborhood_master', { ids, masterId: String(master._id) })
+    assert.equal(noName.isError, true)
+    assert.match(noName.text, /final name/)
+    const p = await call('set_neighborhood_master', { ids, masterId: String(master._id), masterName: 'Heron Bay' })
     assert.equal(p.isError, false, p.text)
     assert.equal(await pages.countDocuments({ parentId: master._id }), 0, 'preview changes nothing')
     const a = await call('apply_change', { change_id: p.json.change_id, confirm: true })
@@ -304,6 +307,28 @@ describe('MCP writes: preview, apply, undo', { skip }, () => {
     await call('apply_change', { change_id: bu.json.change_id, confirm: true })
     assert.equal((await pages.findOne({ _id: other._id }))?.['status'], 'suggested')
     assert.deepEqual(rebuilt.pop(), ['/parkland/pine-ridge'])
+
+    // Merge: the final name and URL are picked in the same step (Andy 2026-12-18).
+    const isles = page('Heron Isles', 'Parkland')
+    const isles2 = page('Heron Isles Sec 2', 'Parkland')
+    await pages.insertMany([isles, isles2])
+    const merge = { targetId: String(isles._id), sourceIds: [String(isles2._id)] }
+    assert.equal((await call('merge_neighborhood_pages', merge)).isError, true, 'no final name, no merge')
+    const mp = await call('merge_neighborhood_pages', { ...merge, name: 'The Isles at Heron Bay', slug: 'heron-isles-sec-2', seoTitle: 'Isles homes' })
+    assert.equal(mp.isError, false, mp.text)
+    const ma = await call('apply_change', { change_id: mp.json.change_id, confirm: true })
+    assert.equal(ma.isError, false, ma.text)
+    const kept = await pages.findOne({ _id: isles._id })
+    assert.equal(kept?.['name'], 'The Isles at Heron Bay')
+    assert.equal(kept?.['slug'], 'heron-isles-sec-2', "a merged page's URL can be the final one")
+    assert.equal(kept?.['seoTitle'], 'Isles homes')
+    assert.deepEqual(kept?.['mlsNames'], ['HERON ISLES', 'HERON ISLES SEC 2'])
+    assert.deepEqual(kept?.['formerSlugs'], [{ citySlug: 'parkland', slug: 'heron-isles' }], 'old URL redirects, the new one is not a redirect')
+    assert.equal(await pages.countDocuments({ _id: isles2._id }), 0)
+    const taken = await call('merge_neighborhood_pages', { targetId: String(other._id), sourceIds: [String(isles._id)], name: 'X Y', slug: 'heron-bay' })
+    const takenApply = await call('apply_change', { change_id: taken.json.change_id, confirm: true })
+    assert.match(takenApply.text, /already uses that URL/)
+    assert.equal(await pages.countDocuments({ _id: isles._id }), 1, 'a taken URL stops the merge before anything changes')
 
     web.close()
     for (const [k, v] of Object.entries(keys)) {
