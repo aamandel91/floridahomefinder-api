@@ -1,5 +1,6 @@
 import RepliersService from './repliers.js'
 import { getFromRedis, setInRedis } from '../lib/listingsRedisCache.js'
+import { SEARCH_CACHE_VERSION } from '../lib/searchCacheVersion.js'
 import { CACHE_IO_TIMEOUT_MS, withTimeout } from '../lib/withTimeout.js'
 import type {
   RplListingsCountDto,
@@ -347,7 +348,8 @@ export default class ListingsService {
     const { fields: _cacheFields, displayInternetEntireListing: _diel, ...cacheParams } = rplParams as any
     // Lean results lack photos/history, so they never share a full result's key.
     // A caller-trimmed result holds only its own fields, so its key includes them.
-    const cacheKey = JSON.stringify(
+    // Keyed by the deployed commit too: no answer saved before a deploy is reused.
+    const cacheKey = SEARCH_CACHE_VERSION + JSON.stringify(
       trimToCallerFields
         ? { ...cacheParams, fields: _cacheFields }
         : lean === true ? { ...cacheParams, lean: true } : cacheParams,
@@ -476,7 +478,7 @@ export default class ListingsService {
     // // this is a hack to remove statistics for listings that are not in the requested timeframe
     // return this.ensureStatisticsCorrect(results, params);
   }
-  @cached('listings:count', config.cache.listingscount.ttl_ms)
+  @cached(`listings:count:${SEARCH_CACHE_VERSION}`, config.cache.listingscount.ttl_ms)
   async count(params: RplListingsCountDto) {
     await applyClubCommunityScope(params as Record<string, unknown>)
     if (!hasNonMapGeoConstraint(params)) {

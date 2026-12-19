@@ -196,3 +196,27 @@ test('a row shows its closing date as the sold date', () => {
   applyClosingDate(active)
   assert.equal(active.soldDate, null)
 })
+
+test('Complete storm protection also matches board 175 impact glass, never partial glass', () => {
+  const STORM = 'raw.CustomProperty_StormProtection'
+  const glass = { [STORM]: ['contains:ImpactGlass', 'notContains:PartialImpactGlass'], operator: [`and:${STORM}`] }
+  for (const value of ['contains:Complete', 'contains:CompleteImpactGlass']) {
+    const p = run({ type: 'sale', [STORM]: value })
+    assert.equal(p[STORM], undefined)
+    assert.deepEqual(
+      p.body.queries.map((q: Record<string, unknown>) => ({ ...q, ...(q.operator ? { operator: [q.operator].flat() } : {}) })),
+      [{ [STORM]: value }, glass],
+    )
+  }
+})
+
+test('Maintenance Grounds and Beach Access amenities also match board 177 community features', () => {
+  assert.deepEqual(run({ amenities: ['Maintenance Grounds'] }).body.queries, [
+    { amenities: ['Maintenance Grounds'] },
+    { 'raw.CommunityFeatures': 'contains:MaintainedCommunity' },
+  ])
+  assert.deepEqual(run({ amenities: ['Beach Access'] }).body.queries, [
+    { amenities: ['Beach Access'] },
+    { 'raw.CommunityFeatures': 'contains:Beach' },
+  ])
+})

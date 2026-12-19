@@ -49,7 +49,7 @@ export type SchoolGroup = {
   alsoKeys: string[]
 }
 
-type LiveBySchool = { slug: string; citySlug: string; county: string; name: string }
+type LiveBySchool = { slug: string; citySlug: string; county: string; name: string; type?: 'public' | 'charter' | 'private' }
 
 function emptyCounts(): LevelCounts {
   return { elementary: {}, middle: {}, high: {} }
@@ -96,9 +96,9 @@ export function groupSchoolCounts(rows: readonly SchoolCount[]): SchoolGroup[] {
   return [...groups.values()]
 }
 
-const liveByIndex = (() => {
+function buildLiveByIndex(schools: readonly LiveBySchool[]): Map<string, LiveBySchool> {
   const idx = new Map<string, LiveBySchool>()
-  for (const s of livebySchools as LiveBySchool[]) {
+  for (const s of schools) {
     const words = schoolKey(s.name)
     if (!words) continue
     const level = levelFromName(s.name)
@@ -106,12 +106,32 @@ const liveByIndex = (() => {
     if (!idx.has(`${s.county}|any|${words}`)) idx.set(`${s.county}|any|${words}`, s)
   }
   return idx
-})()
+}
 
-/** The LiveBy school a group is, by county, level and name words. */
-export function liveByMatch(group: Pick<SchoolGroup, 'key' | 'county' | 'level'>): LiveBySchool | null {
+const isPublic = (s: LiveBySchool) => !s.type || s.type === 'public'
+const liveByIndex = buildLiveByIndex((livebySchools as LiveBySchool[]).filter(isPublic))
+const nonPublicIndex = buildLiveByIndex((livebySchools as LiveBySchool[]).filter((s) => !isPublic(s)))
+
+function lookup(idx: Map<string, LiveBySchool>, group: Pick<SchoolGroup, 'key' | 'county' | 'level'>): LiveBySchool | null {
   const words = group.key.split('|')[2] ?? ''
-  return liveByIndex.get(group.key) ?? liveByIndex.get(`${group.county}|any|${words}`) ?? null
+  return idx.get(group.key) ?? idx.get(`${group.county}|any|${words}`) ?? null
+}
+
+/** The public LiveBy school a group is, by county, level and name words. */
+export function liveByMatch(group: Pick<SchoolGroup, 'key' | 'county' | 'level'>): LiveBySchool | null {
+  return lookup(liveByIndex, group)
+}
+
+/**
+ * School pages are for public schools only (Andy 2026-12-19: "only give it the
+ * option for public schools, no charters"). A group is a charter or private
+ * school when LiveBy says so and no public school has that name, or when an
+ * MLS spelling says "charter".
+ */
+export function isNonPublicSchool(group: Pick<SchoolGroup, 'key' | 'county' | 'level' | 'spellings'>): boolean {
+  if (liveByMatch(group)) return false
+  if (lookup(nonPublicIndex, group)) return true
+  return [...group.spellings.keys()].some((n) => /\bcharter\b/i.test(n))
 }
 
 export function qualifies(active: number, sold: number, known: boolean): boolean {
@@ -220,6 +240,8 @@ export function syncSchoolZonePages(cities: readonly CityEntry[] = activeCities,
     let created = 0
 
     for (const g of groups) {
+      // No pages for charter or private schools; an existing one drops to 0 homes below and loses its page.
+      if (isNonPublicSchool(g)) continue
       const alsoKeys = g.alsoKeys
       let page = byKey.get(g.key) ?? alsoKeys.map((k) => byKey.get(k)).find(Boolean) ?? null
       const lb = liveByMatch(g)

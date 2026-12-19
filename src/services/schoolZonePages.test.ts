@@ -1,7 +1,8 @@
 import './reverseProspecting.env.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { groupSchoolCounts, liveByMatch, qualifies, type SchoolCount } from './schoolZonePages.js'
+import { groupSchoolCounts, isNonPublicSchool, liveByMatch, qualifies, type SchoolCount } from './schoolZonePages.js'
+import { schoolKey } from '../lib/schoolNames.js'
 
 const row = (cityName: string, level: SchoolCount['level'], name: string, active: number, sold: number, county = 'Broward'): SchoolCount => ({
   cityName,
@@ -50,4 +51,23 @@ test('page floors: 3 homes for a known school, 10 for an MLS-only name', () => {
   assert.equal(qualifies(1, 1, true), false)
   assert.equal(qualifies(2, 7, false), false)
   assert.equal(qualifies(0, 10, false), true)
+})
+
+test('public schools only: no zone page for a charter or private school (Andy 2026-12-19)', () => {
+  const group = (county: string, level: SchoolCount['level'], name: string) => ({
+    key: `${county}|${level}|${schoolKey(name)}`,
+    county,
+    level,
+    spellings: new Map([[name, 5]]),
+  })
+  // LiveBy says charter / private.
+  assert.equal(isNonPublicSchool(group('Broward', 'high', 'Coral Springs Charter School')), true)
+  assert.equal(isNonPublicSchool(group('Broward', 'high', 'Pine Crest School')), true)
+  assert.equal(liveByMatch(group('Broward', 'high', 'Pine Crest School')), null)
+  // MLS-only name that says charter.
+  assert.equal(isNonPublicSchool(group('Palm Beach', 'elementary', 'Palm Beach Maritime Charter')), true)
+  // Public schools, and MLS-only names that are not known charters, keep their pages.
+  assert.equal(isNonPublicSchool(group('Broward', 'high', 'Marjory Stoneman Douglas')), false)
+  assert.equal(isNonPublicSchool(group('Broward', 'elementary', 'park trails')), false)
+  assert.equal(isNonPublicSchool(group('Broward', 'elementary', 'Some New Elementary')), false)
 })
