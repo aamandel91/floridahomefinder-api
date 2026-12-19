@@ -193,15 +193,29 @@ export function registerMarketPageTools(server: McpServer, _ctx: McpContext, aut
     'merge_neighborhood_pages',
     {
       title: 'Merge neighborhood pages',
-      description: 'Moves the MLS spellings of the source pages (same city) into the target page and deletes the sources.',
-      inputSchema: { targetId: z.string(), sourceIds: z.array(z.string()).min(1).max(20) },
+      description:
+        'Moves the MLS spellings of the source pages (same city) into the target page and deletes the sources. ' +
+        "Ask the person for the final page's name first (and URL, kind, Google title/description, write-up if they " +
+        'want them changed): the merge sets them in the same step. Old URLs redirect to the page kept.',
+      inputSchema: {
+        targetId: z.string(),
+        sourceIds: z.array(z.string()).min(1).max(20),
+        name: z.string().trim().min(2).max(80).describe('Final page name, as the person picked it'),
+        slug: z.string().regex(/^[a-z0-9-]+$/).max(80).optional().describe('Final URL slug (may be a merged page\'s)'),
+        kind: z.enum(['neighborhood', 'building']).optional(),
+        seoTitle: z.string().max(200).optional(),
+        seoDescription: z.string().max(400).optional(),
+        writeUp: z.string().max(10000).optional(),
+        writeUpStatus: z.enum(['none', 'draft', 'approved']).optional(),
+      },
     },
-    async ({ targetId, sourceIds }) => {
+    async ({ targetId, sourceIds, ...final }) => {
       assertWrite(auth)
       // The merged-away addresses now redirect to the page kept.
       const was = await neighborhoodPagePaths([targetId, ...sourceIds])
-      const r = await mergeNeighborhoodPages(targetId, sourceIds)
+      const r = await mergeNeighborhoodPages(targetId, sourceIds, final, actor())
       if (!r) throw new Error('No target page with this id')
+      if ('error' in r) throw new Error(r.error)
       return jsonResult({ merged: r, livePages: await refreshLive(was, [targetId]) })
     },
   )
@@ -215,15 +229,36 @@ export function registerMarketPageTools(server: McpServer, _ctx: McpContext, aut
         "shows every sub-neighborhood's homes, in any city, and a sub's address goes to the master. masterId: the " +
         'master (any page in any city that is not itself under one), or null to take the pages off their master. To ' +
         'make a sub the new master, pass the old master and its other subs as ids. The nightly MLS check never undoes ' +
-        "this. Counts update on apply.",
+        "this. Counts update on apply. Ask the person for the master page's final name first (and URL, Google " +
+        'title/description if they want them changed): they are set in the same step. Its current name is fine if they say so.',
       inputSchema: {
         ids: z.array(z.string().regex(/^[a-f0-9]{24}$/)).min(1).max(500),
         masterId: z.string().regex(/^[a-f0-9]{24}$/).nullable(),
+        masterName: z.string().trim().min(2).max(80).optional().describe("The master page's final name (needed with a masterId)"),
+        masterSlug: z.string().regex(/^[a-z0-9-]+$/).max(80).optional(),
+        masterSeoTitle: z.string().max(200).optional(),
+        masterSeoDescription: z.string().max(400).optional(),
       },
     },
-    async ({ ids, masterId }) => {
+    async ({ ids, masterId, masterName, masterSlug, masterSeoTitle, masterSeoDescription }) => {
       assertWrite(auth)
-      const was = await neighborhoodPagePaths(ids)
+      if (masterId && !masterName) throw new Error("Pick the master page's final name first (masterName)")
+      const was = await neighborhoodPagePaths([...ids, ...(masterId ? [masterId] : [])])
+      // The master's name and details first: a taken URL stops everything before any page moves.
+      if (masterId) {
+        const m = await updateNeighborhoodPage(
+          masterId,
+          {
+            name: masterName,
+            ...(masterSlug ? { slug: masterSlug } : {}),
+            ...(masterSeoTitle != null ? { seoTitle: masterSeoTitle } : {}),
+            ...(masterSeoDescription != null ? { seoDescription: masterSeoDescription } : {}),
+          },
+          actor(),
+        )
+        if (!m) throw new Error('Master community not found')
+        if ('error' in m) throw new Error(m.error)
+      }
       const r = await setNeighborhoodParent(ids, masterId)
       if ('error' in r) throw new Error(r.error)
       return jsonResult({ ...r, livePages: await refreshLive(was, [...ids, masterId]) })
