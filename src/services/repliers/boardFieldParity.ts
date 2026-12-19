@@ -33,6 +33,11 @@ const EXT = 'raw.ExteriorFeatures'
 const STORM = 'raw.CustomProperty_StormProtection'
 const RESTRICT = 'raw.CustomProperty_Restrictions'
 const has = (field: string, token: string): Query => ({ [field]: `contains:${token}` })
+/** Impact glass that is not partial (board 177 spells out Complete / Partial; 175 never does). */
+const IMPACT_GLASS_NOT_PARTIAL: Query = {
+  [STORM]: ['contains:ImpactGlass', 'notContains:PartialImpactGlass'],
+  operator: `and:${STORM}`,
+}
 
 /**
  * A token on a comma-list raw field (sent as `contains:Token`, or
@@ -74,7 +79,10 @@ const TOKEN_ALIASES: Array<{ field: string; token: string; also: Query[] }> = [
   { field: EXT, token: 'SecurityHighImpactDoors', also: [has(STORM, 'ImpactResistantDoors')] }, // 0 / 7,407
   { field: EXT, token: 'StormSecurityShutters', also: [has(STORM, 'Shutters')] }, // 0 / 3,067
   // 0 / 2,884: board 175 only says "ImpactGlass", never complete or partial.
-  { field: STORM, token: 'CompleteImpactGlass', also: [has(STORM, 'ImpactGlass')] },
+  // contains:ImpactGlass alone also matched board 177's PartialImpactGlass.
+  { field: STORM, token: 'CompleteImpactGlass', also: [IMPACT_GLASS_NOT_PARTIAL] },
+  // More Filters "Complete" (contains:Complete): 0 / 4,256, the same fact on board 175.
+  { field: STORM, token: 'Complete', also: [IMPACT_GLASS_NOT_PARTIAL] },
   { field: 'raw.View', token: 'Skyline', also: [has('raw.View', 'City')] }, // 5 / 2,287
   { field: 'raw.View', token: 'City', also: [has('raw.View', 'Skyline')] },
   // Rules and terms.
@@ -91,6 +99,8 @@ const AMENITY_ALIASES: Record<string, Query[]> = {
   gated: [has(CF, 'Gated'), has(SF, 'Gated')],
   'golf course': [has(CF, 'Golf')],
   security: [has(SF, 'SecurityGuard')],
+  'maintenance grounds': [has(CF, 'MaintainedCommunity')], // 3,129 / 0
+  'beach access': [has(CF, 'Beach')], // 1,335 / 0
 }
 
 /** Exact single values: home levels. */
